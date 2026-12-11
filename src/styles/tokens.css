@@ -1,0 +1,180 @@
+/*
+ * VELORA Design Tokens
+ * Default Theme: Velora Crimson (calibrated directly against the 3-screen visual reference)
+ * Secondary Theme: Ember Glass (Appendix A Section 3.2 complete implementation)
+ * Zero Midnight Studio turquoise tokens are permitted in the default UI.
+ */
+
+:root,
+[data-theme='velora-crimson'] {
+  /* Core backgrounds calibrated from reference crops */
+  --v-bg: #10080b;
+  --v-bg-secondary: #180a10;
+  --v-bg-deep: #0a0b0e;
+  --v-burgundy-deep: #260d18;
+  --v-burgundy-wash: #3e1817;
+  --v-sidebar-bg: #12090c;
+  --v-surface: #281119;
+  --v-surface-solid: #210e15;
+  --v-surface-elevated: #381822;
+  --v-popup-bg: #2a131b;
+  --v-tooltip-bg: #361923;
+
+  /* Reference-sampled Crimson / Coral Accents */
+  --v-accent: #ef3646;
+  --v-accent-nav: #f14143;
+  --v-accent-coral: #d33738;
+  --v-accent-waveform: #c4474d;
+  --v-accent-secondary: #f45a70;
+  --v-accent-soft: #ff8a9b;
+  --v-accent-hover: #ff4a5a;
+  --v-accent-pressed: #d12838;
+  --v-accent-surface: rgba(239, 54, 70, 0.16);
+  --v-accent-border: rgba(239, 54, 70, 0.42);
+  --v-orb-gradient: radial-gradient(circle at 34% 30%, #ee6761 0%, #c6353a 48%, #5b171d 85%, #2b0d10 100%);
+  --v-glow: rgba(239, 54, 70, 0.28);
+  --v-glow-soft: rgba(196, 71, 77, 0.2);
+  --v-glow-strong: rgba(239, 54, 70, 0.44);
+  --v-glow-inner: rgba(255, 168, 178, 0.24);
+  --v-glow-sheen: rgba(255, 180, 190, 0.34);
+  --v-glow-border: rgba(255, 148, 160, 0.62);
+
+  /* Typography colors */
+  --v-text-primary: #ffffff;
+  --v-text-secondary: #d9c5cb;
+  --v-text-muted: #9e838d;
+  --v-text-disabled: #68525b;
+
+  /* Borders & Hairlines */
+  --v-border: rgba(255, 255, 255, 0.09);
+  --v-border-strong: rgba(255, 255, 255, 0.16);
+  --v-divider: rgba(255, 255, 255, 0.06);
+
+  /* Selective Liquid Glass */
+  --v-glass-bg: rgba(32, 16, 20, 0.72);
+  --v-glass-strong: rgba(28, 12, 17, 0.86);
+  --v-glass-pill: rgba(255, 255, 255, 0.055);
+  --v-glass-border: rgba(255, 255, 255, 0.12);
+  --v-glass-inner: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --v-glass-shadow: 0 12px 40px rgba(0, 0, 0, 0.38);
+
+  /* Atmospheric Layer */
+  --v-atmosphere: radial-gradient(ellipse 90% 55% at 50% 0%, rgba(76, 34, 35, 0.55) 0%, rgba(38, 13, 24, 0.3) 45%, transparent 78%);
+  --v-hero-overlay: linear-gradient(180deg, rgba(16, 8, 11, 0.05) 0%, rgba(28, 13, 17, 0.78) 65%, rgba(24, 10, 14, 0.94) 100%);
+
+  /* Status Colors (readable on dark burgundy) */
+  --v-success: #69d6a7;
+  --v-warning: #f0c779;
+  --v-error: #ff6b78;
+  --v-info: #93c5fd;
+}
+
+[data-theme='ember-glass'] {
+  /* Appendix A Section 3.2: Theme B - EMBER GLASS */
+  --v-bg: #0d0a09;
+  --v-bg-secondary: #100d0b;
+  --v-bg-deep: #090706;
+  --v-burgundy-deep: #1c130d;
+  --v-burgundy-wash: #291c12;
+  --v-sidebar-bg: #0b0908;
+  --v-surface: #1c1511;
+  --v-surface-solid: #17120f;
+  --v-surface-elevated: #251b15;
+  --v-popup-bg: #2a1f18;
+  --v-tooltip-bg: #32251d;
+
+  /* Warm Amber Accent */
+  --v-accent: #f4b36a;
+  --v-accent-nav: #f4b36a;
+  --v-accent-coral: #e59e50;
+  --v-accent-waveform: #d8964d;
+  --v-accent-secondary: #ffd09b;
+  --v-accent-soft: #ffdcb2;
+  --v-accent-hover: #ffc27f;
+  --v-accent-pressed: #d8964d;
+  --v-accent-surface: #382719;
+  --v-accent-border: #76502d;
+  --v-orb-gradient: radial-gradient(circle at 34% 30%, #ffd09b 0%, #d8964d 48%, #5e3b1c 85%, #24160b 100%);
+  --v-glow: rgba(244, 179, 106, 0.26);
+  --v-glow-soft: rgba(244, 179, 106, 0.18);
+  --v-glow-strong: rgba(244, 179, 106, 0.4);
+  --v-glow-inner: rgba(255, 224, 182, 0.22);
+  --v-glow-sheen: rgba(255, 228, 192, 0.32);
+  --v-glow-border: rgba(255, 204, 138, 0.62);
+
+  /* Typography colors */
+  --v-text-primary: #fff7f0;
+  --v-text-secondary: #d0bdb0;
+  --v-text-muted: #998779;
+  --v-text-disabled: #65584f;
+
+  /* Borders */
+  --v-border: rgba(255, 247, 240, 0.085);
+  --v-border-strong: rgba(255, 247, 240, 0.16);
+  --v-divider: rgba(255, 247, 240, 0.055);
+
+  /* Liquid Glass */
+  --v-glass-bg: rgba(28, 21, 17, 0.78);
+  --v-glass-strong: rgba(22, 16, 13, 0.9);
+  --v-glass-pill: rgba(255, 247, 240, 0.055);
+  --v-glass-border: rgba(255, 247, 240, 0.12);
+  --v-glass-inner: inset 0 1px 0 rgba(255, 247, 240, 0.06);
+  --v-glass-shadow: 0 12px 40px rgba(0, 0, 0, 0.38);
+
+  --v-atmosphere: radial-gradient(ellipse 90% 55% at 50% 0%, rgba(92, 60, 32, 0.42) 0%, rgba(28, 19, 13, 0.25) 45%, transparent 78%);
+  --v-hero-overlay: linear-gradient(180deg, rgba(13, 10, 9, 0.06) 0%, rgba(28, 21, 17, 0.8) 65%, rgba(23, 18, 15, 0.95) 100%);
+
+  --v-success: #69d6a7;
+  --v-warning: #f4b36a;
+  --v-error: #f07882;
+  --v-info: #83b7ed;
+}
+
+:root {
+  /* Typography */
+  --v-font-sans: 'Inter', 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+
+  /* 4px Spacing Scale */
+  --v-space-1: 4px;
+  --v-space-2: 8px;
+  --v-space-3: 12px;
+  --v-space-4: 16px;
+  --v-space-5: 20px;
+  --v-space-6: 24px;
+  --v-space-8: 32px;
+  --v-space-10: 40px;
+  --v-space-12: 48px;
+  --v-space-14: 56px;
+  --v-space-16: 64px;
+  --v-space-20: 80px;
+
+  /* Radii */
+  --v-radius-control: 8px;
+  --v-radius-input: 12px;
+  --v-radius-card-sm: 12px;
+  --v-radius-card: 16px;
+  --v-radius-surface: 20px;
+  --v-radius-modal: 24px;
+  --v-radius-pill: 999px;
+
+  /* Motion Durations & Easing */
+  --v-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --v-ease-enter: cubic-bezier(0, 0, 0.2, 1);
+  --v-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --v-dur-micro: 120ms;
+  --v-dur-button: 150ms;
+  --v-dur-hover: 170ms;
+  --v-dur-card: 210ms;
+  --v-dur-dropdown: 180ms;
+  --v-dur-modal: 240ms;
+  --v-dur-page: 260ms;
+  --v-dur-player: 320ms;
+  --v-dur-theme: 280ms;
+
+  /* Layout Dimensions */
+  --v-sidebar-width: 248px;
+  --v-sidebar-collapsed-width: 76px;
+  --v-desktop-player-height: 82px;
+  --v-mobile-nav-height: 64px;
+  --v-mobile-mini-height: 60px;
+}

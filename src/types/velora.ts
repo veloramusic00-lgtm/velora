@@ -1,0 +1,245 @@
+export type ThemeId = 'velora-crimson' | 'ember-glass';
+
+export type QualityBadgeType =
+  | 'MP3'
+  | 'AAC'
+  | 'Opus'
+  | 'FLAC'
+  | 'ALAC'
+  | 'WAV'
+  | 'Lossless'
+  | 'High Resolution';
+
+export type RepeatMode = 'off' | 'all' | 'one';
+
+export type AudioSourceKind = 'demo-synth' | 'local-file';
+
+export interface AudioMetadata {
+  codec: string;
+  bitDepth: string;
+  sampleRate: string;
+  bitrate: string;
+  fileSize: string;
+  audioSource: string;
+  playbackFormat: string;
+  badges: QualityBadgeType[];
+  isDemonstration: boolean;
+  notes?: string;
+}
+
+export interface Track {
+  id: string;
+  title: string;
+  artistId: string;
+  artistName: string;
+  albumId: string;
+  albumTitle: string;
+  durationSec: number;
+  artworkUrl: string;
+  genreIds: string[];
+  language: 'English' | 'Hindi' | 'Instrumental';
+  releaseYear: number;
+  trackNumber?: number;
+  waveformPeaks: number[];
+  audioMetadata: AudioMetadata;
+  lyrics?: string[];
+  hasVerifiedSync?: boolean;
+  sourceKind: AudioSourceKind;
+  localObjectUrl?: string;
+  synthFrequencyHz?: number;
+  synthChordHz?: number[];
+  isTrending?: boolean;
+  isPopular?: boolean;
+  isNewRelease?: boolean;
+}
+
+export interface Artist {
+  id: string;
+  name: string;
+  origin: 'Indian' | 'International';
+  bio: string;
+  imageUrl: string;
+  monthlyListenersLabel: string;
+  genres: string[];
+  isFollowing?: boolean;
+  popularTrackIds: string[];
+  albumIds: string[];
+  singleIds: string[];
+  collaborationTrackIds: string[];
+  relatedArtistIds: string[];
+}
+
+export interface Album {
+  id: string;
+  title: string;
+  artistId: string;
+  artistName: string;
+  releaseYear: number;
+  albumType: 'Album' | 'EP' | 'Single' | 'Live';
+  artworkUrl: string;
+  genreIds: string[];
+  language: 'English' | 'Hindi' | 'Instrumental';
+  description: string;
+  trackIds: string[];
+  relatedAlbumIds: string[];
+  isTrending?: boolean;
+  isNewRelease?: boolean;
+  isSaved?: boolean;
+}
+
+export interface Playlist {
+  id: string;
+  title: string;
+  description: string;
+  creatorName: string;
+  artworkUrl: string;
+  category: 'User' | 'Recommended' | 'Curated' | 'System';
+  trackIds: string[];
+  isTrending?: boolean;
+  isFeatured?: boolean;
+  tagLabel?: string;
+}
+
+export interface Genre {
+  id: string;
+  name: string;
+  description: string;
+  accentTint: string;
+  artworkUrl: string;
+  featuredTrackIds: string[];
+  albumIds: string[];
+}
+
+export interface OutputDevice {
+  id: string;
+  name: string;
+  kind: 'speakers' | 'wired' | 'usb-dac' | 'bluetooth';
+  connectionType: string;
+  connectionStatus: 'Connected' | 'Disconnected' | 'Connecting' | 'Unavailable';
+  outputFormat: string;
+  sampleRate: string;
+  bitDepth: string;
+  supportedRates: string[];
+  supportedBitDepths: string[];
+  supportedFormats: string[];
+  isDemonstration: boolean;
+}
+
+export interface PlaybackQueue {
+  currentTrackId: string | null;
+  upNextIds: string[];
+  historyIds: string[];
+}
+
+export interface UserProfile {
+  id: string;
+  displayName: string;
+  handle: string;
+  email: string;
+  avatarUrl: string;
+  accountMode: 'Local Demo Profile' | 'Local Guest';
+  favouriteGenres: string[];
+  memberSince: string;
+}
+
+export interface ListeningHistoryEntry {
+  id: string;
+  trackId: string;
+  playedAtIso: string;
+  durationListenedSec: number;
+}
+
+export type EqualizerBandFreq =
+  | '31 Hz'
+  | '62 Hz'
+  | '125 Hz'
+  | '250 Hz'
+  | '500 Hz'
+  | '1 kHz'
+  | '2 kHz'
+  | '4 kHz'
+  | '8 kHz'
+  | '16 kHz';
+
+export interface EqualizerPreset {
+  id: string;
+  name: string;
+  gains: number[];
+  isCustom?: boolean;
+}
+
+export interface EqualizerState {
+  enabled: boolean;
+  activePresetId: string;
+  gains: number[]; // 10 bands, -12 to +12 dB
+  customPresets: EqualizerPreset[];
+}
+
+export interface DownloadItem {
+  id: string;
+  trackId: string;
+  status: 'queued' | 'downloading' | 'paused' | 'failed' | 'demo-cached';
+  progressPct: number;
+  sizeLabel: string;
+  errorMessage?: string;
+}
+
+export interface AppSettings {
+  general: {
+    language: 'English' | 'Hindi';
+    startScreen: 'Home' | 'Explore' | 'Library';
+    demoOfflineMode: boolean;
+  };
+  appearance: {
+    theme: ThemeId;
+    followSystemPreference: boolean;
+    reducedMotionOverride: boolean;
+    compactDensity: boolean;
+  };
+  playback: {
+    autoplay: boolean;
+    crossfadeSec: number;
+    gaplessPlayback: boolean;
+    volumeNormalisation: boolean;
+    defaultQualityPreference: 'High Resolution (Demo)' | 'Lossless (Demo)' | 'Balanced (AAC/Opus)';
+    demoAudioSynthEnabled: boolean;
+  };
+  audioQuality: {
+    preferLosslessBadges: boolean;
+    showCodecInPlayerBar: boolean;
+  };
+  library: {
+    defaultViewMode: 'grid' | 'list';
+    showDemoItemsInLibrary: boolean;
+  };
+  storage: {
+    maxDemoCacheMb: number;
+  };
+  downloads: {
+    wifiOnlyPreference: boolean;
+    preferredFormat: 'FLAC (Demo)' | 'AAC 320 (Demo)';
+  };
+  notifications: {
+    showActionToasts: boolean;
+    newReleaseAlerts: boolean;
+  };
+  privacy: {
+    saveListeningHistory: boolean;
+    saveRecentSearches: boolean;
+  };
+}
+
+export interface ToastMessage {
+  id: string;
+  text: string;
+  tone: 'info' | 'success' | 'warning' | 'error';
+}
+
+export interface PreferenceTestAnswers {
+  bassQuantity: number; // 1..5
+  vocalPresentation: number; // 1..5
+  treble: number; // 1..5
+  soundstage: number; // 1..5
+  instrumentSeparation: number; // 1..5
+  overallStyle: 'Warm & Musical' | 'Neutral Reference' | 'Energetic & Detailed' | 'Vocal Intimate';
+}

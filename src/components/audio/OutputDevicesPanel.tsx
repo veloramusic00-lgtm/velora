@@ -1,0 +1,68 @@
+import { Bluetooth, CheckCircle2, Headphones, Speaker, Usb } from 'lucide-react';
+import { usePlayer } from '../../context/PlayerContext';
+import { QualityBadge } from '../ui/QualityBadge';
+
+export function OutputDevicesPanel() {
+  const { outputDevices, activeOutputDevice, selectOutputDevice } = usePlayer();
+
+  const getIcon = (kind: (typeof outputDevices)[number]['kind']) => {
+    if (kind === 'usb-dac') return Usb;
+    if (kind === 'bluetooth') return Bluetooth;
+    if (kind === 'wired') return Headphones;
+    return Speaker;
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div className="v-card" style={{ padding: 14, fontSize: 13, color: 'var(--v-text-secondary)' }}>
+        <strong style={{ color: 'var(--v-warning)' }}>Demonstration Output Profiles:</strong> Standard web browsers
+        cannot enumerate arbitrary USB DAC hardware capabilities directly. Switching devices below updates VELORA's
+        demonstration output routing profile honestly without claiming OS-level hardware control.
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: 12 }}>
+        {outputDevices.map((dev) => {
+          const Icon = getIcon(dev.kind);
+          const selected = dev.id === activeOutputDevice.id;
+          return (
+            <button
+              key={dev.id}
+              type="button"
+              onClick={() => selectOutputDevice(dev.id)}
+              aria-pressed={selected}
+              className="v-card v-card--interactive"
+              style={{
+                padding: 16,
+                textAlign: 'left',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+                borderColor: selected ? 'var(--v-accent)' : undefined,
+                backgroundColor: selected ? 'var(--v-accent-surface)' : undefined,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontWeight: 600, fontSize: 14 }}>
+                  <Icon size={18} color={selected ? 'var(--v-accent-soft)' : 'currentColor'} />
+                  {dev.name}
+                </span>
+                {selected && <CheckCircle2 size={17} color="var(--v-accent-soft)" />}
+              </div>
+
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                <QualityBadge badge="Demo" />
+                <span className="v-badge">{dev.connectionStatus}</span>
+              </div>
+
+              <div className="tabular-nums" style={{ fontSize: 12, color: 'var(--v-text-secondary)', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                <span>Connection: {dev.connectionType}</span>
+                <span>Format: {dev.outputFormat}</span>
+                <span>Rate / Depth: {dev.sampleRate} • {dev.bitDepth}</span>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
