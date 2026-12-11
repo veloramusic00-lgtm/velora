@@ -1,4 +1,5 @@
 import type { VerifiedTrackAudioProperties } from '../audio/types/audio.types';
+import type { MetadataVerificationStatus } from '../music/metadata/types/metadata.types';
 
 export type ThemeId = 'velora-crimson' | 'ember-glass';
 
@@ -65,6 +66,17 @@ export interface Track {
   localFile?: File;
   audioUrl?: string | null;
   signedUrlExpiresAt?: string | number | null;
+  storageBucket?: string | null;
+  storagePath?: string | null;
+  externalIdentifier?: string | null;
+  musicbrainzRecordingId?: string | null;
+  isrc?: string | null;
+  editionTag?: string | null;
+  metadataStatus?: MetadataVerificationStatus;
+  metadataConfidence?: number | null;
+  licenseName?: string | null;
+  licenseUrl?: string | null;
+  downloadEligible?: boolean;
   audioProperties?: VerifiedTrackAudioProperties;
   synthFrequencyHz?: number;
   synthChordHz?: number[];
@@ -87,6 +99,8 @@ export interface Artist {
   singleIds: string[];
   collaborationTrackIds: string[];
   relatedArtistIds: string[];
+  musicbrainzArtistId?: string | null;
+  country?: string | null;
 }
 
 export interface Album {
@@ -105,6 +119,9 @@ export interface Album {
   isTrending?: boolean;
   isNewRelease?: boolean;
   isSaved?: boolean;
+  musicbrainzReleaseId?: string | null;
+  musicbrainzReleaseGroupId?: string | null;
+  artworkAttribution?: string | null;
 }
 
 export interface Playlist {

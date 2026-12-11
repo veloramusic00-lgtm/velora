@@ -55,6 +55,7 @@ export type Database = {
         Row: {
           album_type: string
           artist_id: string
+          artwork_provenance: NonNullable<Json>
           artwork_url: string | null
           created_at: string
           description: string
@@ -64,6 +65,8 @@ export type Database = {
           is_trending: boolean
           language: string
           metadata: NonNullable<Json>
+          musicbrainz_release_group_id: string | null
+          musicbrainz_release_id: string | null
           related_album_slugs: string[]
           release_date: string | null
           slug: string
@@ -74,6 +77,7 @@ export type Database = {
         Insert: {
           album_type?: string
           artist_id: string
+          artwork_provenance?: NonNullable<Json>
           artwork_url?: string | null
           created_at?: string
           description?: string
@@ -83,6 +87,8 @@ export type Database = {
           is_trending?: boolean
           language?: string
           metadata?: NonNullable<Json>
+          musicbrainz_release_group_id?: string | null
+          musicbrainz_release_id?: string | null
           related_album_slugs?: string[]
           release_date?: string | null
           slug: string
@@ -92,6 +98,7 @@ export type Database = {
         Update: {
           album_type?: string
           artist_id?: string
+          artwork_provenance?: NonNullable<Json>
           artwork_url?: string | null
           created_at?: string
           description?: string
@@ -101,6 +108,8 @@ export type Database = {
           is_trending?: boolean
           language?: string
           metadata?: NonNullable<Json>
+          musicbrainz_release_group_id?: string | null
+          musicbrainz_release_id?: string | null
           related_album_slugs?: string[]
           release_date?: string | null
           slug?: string
@@ -122,13 +131,16 @@ export type Database = {
           biography: string
           country: string | null
           created_at: string
+          external_identifiers: NonNullable<Json>
           id: string
           image_url: string | null
           metadata: NonNullable<Json>
           monthly_listeners_label: string
+          musicbrainz_artist_id: string | null
           name: string
           origin: string
           slug: string
+          sort_name: string | null
           updated_at: string
         }
         ComputedFields: never
@@ -136,29 +148,134 @@ export type Database = {
           biography?: string
           country?: string | null
           created_at?: string
+          external_identifiers?: NonNullable<Json>
           id?: string
           image_url?: string | null
           metadata?: NonNullable<Json>
           monthly_listeners_label?: string
+          musicbrainz_artist_id?: string | null
           name: string
           origin?: string
           slug: string
+          sort_name?: string | null
           updated_at?: string
         }
         Update: {
           biography?: string
           country?: string | null
           created_at?: string
+          external_identifiers?: NonNullable<Json>
           id?: string
           image_url?: string | null
           metadata?: NonNullable<Json>
           monthly_listeners_label?: string
+          musicbrainz_artist_id?: string | null
           name?: string
           origin?: string
           slug?: string
+          sort_name?: string | null
           updated_at?: string
         }
         Relationships: []
+      }
+      audio_assets: {
+        Row: {
+          attribution: string | null
+          availability_status: string
+          bit_depth: number | null
+          bitrate_kbps: number | null
+          channels: number | null
+          codec: string
+          container_format: string
+          created_at: string
+          download_eligible: boolean
+          duration_seconds: number | null
+          external_url: string | null
+          file_sha256: string | null
+          file_size_bytes: number | null
+          id: string
+          is_lossless: boolean
+          license_name: string | null
+          license_url: string | null
+          owner_user_id: string | null
+          ownership_class: string
+          sample_rate_hz: number | null
+          source_key: string
+          storage_bucket: string | null
+          storage_path: string | null
+          storage_provider: string
+          track_id: string | null
+          updated_at: string
+          verified_by_signature: boolean
+        }
+        ComputedFields: never
+        Insert: {
+          attribution?: string | null
+          availability_status?: string
+          bit_depth?: number | null
+          bitrate_kbps?: number | null
+          channels?: number | null
+          codec?: string
+          container_format?: string
+          created_at?: string
+          download_eligible?: boolean
+          duration_seconds?: number | null
+          external_url?: string | null
+          file_sha256?: string | null
+          file_size_bytes?: number | null
+          id?: string
+          is_lossless?: boolean
+          license_name?: string | null
+          license_url?: string | null
+          owner_user_id?: string | null
+          ownership_class?: string
+          sample_rate_hz?: number | null
+          source_key: string
+          storage_bucket?: string | null
+          storage_path?: string | null
+          storage_provider: string
+          track_id?: string | null
+          updated_at?: string
+          verified_by_signature?: boolean
+        }
+        Update: {
+          attribution?: string | null
+          availability_status?: string
+          bit_depth?: number | null
+          bitrate_kbps?: number | null
+          channels?: number | null
+          codec?: string
+          container_format?: string
+          created_at?: string
+          download_eligible?: boolean
+          duration_seconds?: number | null
+          external_url?: string | null
+          file_sha256?: string | null
+          file_size_bytes?: number | null
+          id?: string
+          is_lossless?: boolean
+          license_name?: string | null
+          license_url?: string | null
+          owner_user_id?: string | null
+          ownership_class?: string
+          sample_rate_hz?: number | null
+          source_key?: string
+          storage_bucket?: string | null
+          storage_path?: string | null
+          storage_provider?: string
+          track_id?: string | null
+          updated_at?: string
+          verified_by_signature?: boolean
+        }
+        Relationships: [
+          {
+            foreignKeyName: "audio_assets_track_id_fkey"
+            columns: ["track_id"]
+            isOneToOne: false
+            referencedRelation: "tracks"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       genres: {
         Row: {
@@ -280,6 +397,61 @@ export type Database = {
             columns: ["user_id"]
             isOneToOne: false
             referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      metadata_review_queue: {
+        Row: {
+          audio_asset_id: string | null
+          candidate_payload: NonNullable<Json>
+          confidence: number
+          created_at: string
+          id: string
+          local_file_name: string
+          review_status: string
+          track_id: string | null
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          audio_asset_id?: string | null
+          candidate_payload?: NonNullable<Json>
+          confidence?: number
+          created_at?: string
+          id?: string
+          local_file_name: string
+          review_status?: string
+          track_id?: string | null
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          audio_asset_id?: string | null
+          candidate_payload?: NonNullable<Json>
+          confidence?: number
+          created_at?: string
+          id?: string
+          local_file_name?: string
+          review_status?: string
+          track_id?: string | null
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "metadata_review_queue_audio_asset_id_fkey"
+            columns: ["audio_asset_id"]
+            isOneToOne: false
+            referencedRelation: "audio_assets"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "metadata_review_queue_track_id_fkey"
+            columns: ["track_id"]
+            isOneToOne: false
+            referencedRelation: "tracks"
             referencedColumns: ["id"]
           },
         ]
@@ -433,6 +605,109 @@ export type Database = {
         }
         Relationships: []
       }
+      release_tracks: {
+        Row: {
+          disc_number: number
+          position: number
+          release_id: string
+          track_id: string
+          track_number: number
+        }
+        ComputedFields: never
+        Insert: {
+          disc_number?: number
+          position?: number
+          release_id: string
+          track_id: string
+          track_number: number
+        }
+        Update: {
+          disc_number?: number
+          position?: number
+          release_id?: string
+          track_id?: string
+          track_number?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "release_tracks_release_id_fkey"
+            columns: ["release_id"]
+            isOneToOne: false
+            referencedRelation: "releases"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "release_tracks_track_id_fkey"
+            columns: ["track_id"]
+            isOneToOne: false
+            referencedRelation: "tracks"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      releases: {
+        Row: {
+          album_id: string | null
+          artist_display_name: string
+          artwork_provenance: NonNullable<Json>
+          artwork_url: string | null
+          barcode: string | null
+          country: string | null
+          created_at: string
+          edition_tag: string | null
+          id: string
+          label: string | null
+          musicbrainz_release_group_id: string | null
+          musicbrainz_release_id: string | null
+          release_date: string | null
+          title: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          album_id?: string | null
+          artist_display_name: string
+          artwork_provenance?: NonNullable<Json>
+          artwork_url?: string | null
+          barcode?: string | null
+          country?: string | null
+          created_at?: string
+          edition_tag?: string | null
+          id?: string
+          label?: string | null
+          musicbrainz_release_group_id?: string | null
+          musicbrainz_release_id?: string | null
+          release_date?: string | null
+          title: string
+          updated_at?: string
+        }
+        Update: {
+          album_id?: string | null
+          artist_display_name?: string
+          artwork_provenance?: NonNullable<Json>
+          artwork_url?: string | null
+          barcode?: string | null
+          country?: string | null
+          created_at?: string
+          edition_tag?: string | null
+          id?: string
+          label?: string | null
+          musicbrainz_release_group_id?: string | null
+          musicbrainz_release_id?: string | null
+          release_date?: string | null
+          title?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "releases_album_id_fkey"
+            columns: ["album_id"]
+            isOneToOne: false
+            referencedRelation: "albums"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       track_artists: {
         Row: {
           artist_id: string
@@ -527,6 +802,7 @@ export type Database = {
           created_at: string
           disc_number: number
           duration_seconds: number
+          edition_tag: string | null
           explicit: boolean
           genre_slugs: string[]
           has_verified_sync: boolean
@@ -537,6 +813,10 @@ export type Database = {
           isrc: string | null
           language: string
           lyrics: NonNullable<Json>
+          metadata_confidence: number | null
+          metadata_provenance: NonNullable<Json>
+          metadata_status: string
+          musicbrainz_recording_id: string | null
           slug: string
           synth_chord_hz: NonNullable<Json>
           title: string
@@ -553,6 +833,7 @@ export type Database = {
           created_at?: string
           disc_number?: number
           duration_seconds: number
+          edition_tag?: string | null
           explicit?: boolean
           genre_slugs?: string[]
           has_verified_sync?: boolean
@@ -563,6 +844,10 @@ export type Database = {
           isrc?: string | null
           language?: string
           lyrics?: NonNullable<Json>
+          metadata_confidence?: number | null
+          metadata_provenance?: NonNullable<Json>
+          metadata_status?: string
+          musicbrainz_recording_id?: string | null
           slug: string
           synth_chord_hz?: NonNullable<Json>
           title: string
@@ -578,6 +863,7 @@ export type Database = {
           created_at?: string
           disc_number?: number
           duration_seconds?: number
+          edition_tag?: string | null
           explicit?: boolean
           genre_slugs?: string[]
           has_verified_sync?: boolean
@@ -588,6 +874,10 @@ export type Database = {
           isrc?: string | null
           language?: string
           lyrics?: NonNullable<Json>
+          metadata_confidence?: number | null
+          metadata_provenance?: NonNullable<Json>
+          metadata_status?: string
+          musicbrainz_recording_id?: string | null
           slug?: string
           synth_chord_hz?: NonNullable<Json>
           title?: string
@@ -640,6 +930,67 @@ export type Database = {
             columns: ["user_id"]
             isOneToOne: false
             referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      user_library_items: {
+        Row: {
+          album_override: string | null
+          artist_override: string | null
+          audio_asset_id: string | null
+          date_added: string
+          id: string
+          last_played_at: string | null
+          play_count: number
+          title_override: string | null
+          track_id: string | null
+          updated_at: string
+          user_id: string
+          user_metadata_overrides: NonNullable<Json>
+        }
+        ComputedFields: never
+        Insert: {
+          album_override?: string | null
+          artist_override?: string | null
+          audio_asset_id?: string | null
+          date_added?: string
+          id?: string
+          last_played_at?: string | null
+          play_count?: number
+          title_override?: string | null
+          track_id?: string | null
+          updated_at?: string
+          user_id: string
+          user_metadata_overrides?: NonNullable<Json>
+        }
+        Update: {
+          album_override?: string | null
+          artist_override?: string | null
+          audio_asset_id?: string | null
+          date_added?: string
+          id?: string
+          last_played_at?: string | null
+          play_count?: number
+          title_override?: string | null
+          track_id?: string | null
+          updated_at?: string
+          user_id?: string
+          user_metadata_overrides?: NonNullable<Json>
+        }
+        Relationships: [
+          {
+            foreignKeyName: "user_library_items_audio_asset_id_fkey"
+            columns: ["audio_asset_id"]
+            isOneToOne: false
+            referencedRelation: "audio_assets"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "user_library_items_track_id_fkey"
+            columns: ["track_id"]
+            isOneToOne: false
+            referencedRelation: "tracks"
             referencedColumns: ["id"]
           },
         ]

@@ -13,13 +13,21 @@ import { LocalMusicSection } from './LocalMusicPage';
 
 type LibraryTab = 'all' | 'playlists' | 'songs' | 'albums' | 'artists' | 'downloads' | 'local';
 type SortMode = 'recent' | 'title' | 'artist';
-type FilterMode = 'all' | 'Hindi' | 'English' | 'lossless';
+type FilterMode =
+  | 'all'
+  | 'Hindi'
+  | 'English'
+  | 'lossless'
+  | 'hires'
+  | 'offline'
+  | 'missing-metadata'
+  | 'unavailable';
 
 export function LibraryPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const { savedAlbumIds, followedArtistIds, settings } = useAppState();
-  const { allTracks, playlists, likedTrackIds, isLoadingLibrary, createPlaylist } = usePlayer();
+  const { allTracks, playlists, likedTrackIds, offlineAssets, isLoadingLibrary, createPlaylist } = usePlayer();
 
   const tab = (searchParams.get('tab') as LibraryTab) || 'all';
   const [sortBy, setSortBy] = useState<SortMode>('recent');
@@ -36,11 +44,27 @@ export function LibraryPage() {
 
   const q = query.trim().toLowerCase();
 
+  const offlineIdSet = useMemo(() => new Set(offlineAssets.map((a) => a.trackId)), [offlineAssets]);
+
   const filteredTracks = useMemo(() => {
     let list = allTracks.filter((t) => {
       if (filterBy === 'Hindi' && t.language !== 'Hindi') return false;
       if (filterBy === 'English' && t.language !== 'English') return false;
       if (filterBy === 'lossless' && !t.audioMetadata.badges.includes('Lossless')) return false;
+      if (filterBy === 'hires' && !t.audioMetadata.badges.includes('High Resolution')) return false;
+      if (filterBy === 'offline' && !offlineIdSet.has(t.id) && t.sourceKind !== 'local-file') return false;
+      if (
+        filterBy === 'missing-metadata' &&
+        (t.metadataStatus === 'verified' || t.metadataStatus === 'high_confidence')
+      ) {
+        return false;
+      }
+      if (
+        filterBy === 'unavailable' &&
+        (t.sourceKind === 'local-file' || Boolean(t.audioUrl) || offlineIdSet.has(t.id))
+      ) {
+        return false;
+      }
       if (q) {
         return (
           t.title.toLowerCase().includes(q) ||
@@ -53,7 +77,7 @@ export function LibraryPage() {
     if (sortBy === 'title') list = [...list].sort((a, b) => a.title.localeCompare(b.title));
     if (sortBy === 'artist') list = [...list].sort((a, b) => a.artistName.localeCompare(b.artistName));
     return list;
-  }, [allTracks, filterBy, q, sortBy]);
+  }, [allTracks, filterBy, offlineIdSet, q, sortBy]);
 
   const filteredPlaylists = useMemo(
     () =>
@@ -162,7 +186,11 @@ export function LibraryPage() {
             <option value="all">All Formats</option>
             <option value="Hindi">Hindi</option>
             <option value="English">English</option>
-            <option value="lossless">Lossless Demo</option>
+            <option value="lossless">Lossless Audio</option>
+            <option value="hires">High Resolution</option>
+            <option value="offline">Offline / Local</option>
+            <option value="missing-metadata">Needs Metadata Review</option>
+            <option value="unavailable">Unavailable Audio Only</option>
           </select>
 
           <select

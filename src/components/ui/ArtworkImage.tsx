@@ -19,7 +19,8 @@ export function ArtworkImage({
   circular = false,
   aspectRatio = '1 / 1',
 }: ArtworkImageProps) {
-  const [failed, setFailed] = useState(false);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const failed = failedSrc === src;
 
   if (failed || !src) {
     return (
@@ -53,7 +54,7 @@ export function ArtworkImage({
       alt={alt}
       loading={eager ? 'eager' : 'lazy'}
       decoding="async"
-      onError={() => setFailed(true)}
+      onError={() => setFailedSrc(src)}
       className={className}
       style={{
         aspectRatio,

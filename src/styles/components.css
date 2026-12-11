@@ -201,6 +201,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   gap: 6px;
   min-height: 36px;
   padding: 0 16px;

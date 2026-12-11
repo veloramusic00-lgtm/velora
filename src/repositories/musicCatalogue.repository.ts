@@ -1,0 +1,90 @@
+import { getOptionalSupabaseClient, logBackendError } from '../lib/supabase';
+import type { Track } from '../types/velora';
+import { createSignedAudioUrl, fetchAccessibleAudioAssets } from './audioAssets.repository';
+
+export async function attachAccessibleAudioAssetsToTracks(
+  tracks: Track[],
+  userId?: string | null
+): Promise<Track[]> {
+  const assets = await fetchAccessibleAudioAssets(userId);
+  if (assets.length === 0) return tracks;
+
+  const assetByTrackUuid = new Map<string, typeof assets>();
+  for (const asset of assets) {
+    if (!asset.trackId) continue;
+    const list = assetByTrackUuid.get(asset.trackId) ?? [];
+    list.push(asset);
+    assetByTrackUuid.set(asset.trackId, list);
+  }
+
+  return Promise.all(
+    tracks.map(async (track) => {
+      const candidates = track.dbId ? assetByTrackUuid.get(track.dbId) : undefined;
+      if (!candidates || candidates.length === 0) return track;
+
+      const best =
+        candidates.find((a) => a.availabilityStatus === 'available') ?? candidates[0];
+
+      let resolvedUrl = best.externalUrl;
+      let signedExpiresAt: number | null = null;
+      if (best.storageProvider === 'supabase-storage' && best.storagePath) {
+        try {
+          const signed = await createSignedAudioUrl(
+            best.storagePath,
+            best.storageBucket ?? 'user-audio',
+            1800
+          );
+          resolvedUrl = signed.signedUrl;
+          signedExpiresAt = signed.expiresAtMs;
+        } catch (err) {
+          logBackendError('catalog.signAudio', err);
+        }
+      }
+
+      if (!resolvedUrl) return track;
+
+      return {
+        ...track,
+        sourceKind:
+          best.storageProvider === 'supabase-storage' ? 'supabase-storage' : 'remote-url',
+        audioUrl: resolvedUrl,
+        signedUrlExpiresAt: signedExpiresAt,
+        audioMetadata: {
+          ...track.audioMetadata,
+          codec: best.codec,
+          bitDepth: best.bitDepth ? `${best.bitDepth}-bit` : track.audioMetadata.bitDepth,
+          sampleRate: best.sampleRateHz
+            ? `${(best.sampleRateHz / 1000).toFixed(1).replace(/\.0$/, '')} kHz`
+            : track.audioMetadata.sampleRate,
+          audioSource: best.attribution || best.ownershipClass,
+          isDemonstration: false,
+        },
+      };
+    })
+  );
+}
+
+export async function recordUserLibraryAssociation(params: {
+  userId: string;
+  trackUuid?: string | null;
+  audioAssetId?: string | null;
+  titleOverride?: string | null;
+  artistOverride?: string | null;
+  albumOverride?: string | null;
+}): Promise<void> {
+  const supabase = getOptionalSupabaseClient();
+  if (!supabase) return;
+
+  const { error } = await supabase.from('user_library_items').insert({
+    user_id: params.userId,
+    track_id: params.trackUuid ?? null,
+    audio_asset_id: params.audioAssetId ?? null,
+    title_override: params.titleOverride ?? null,
+    artist_override: params.artistOverride ?? null,
+    album_override: params.albumOverride ?? null,
+  });
+
+  if (error) {
+    logBackendError('userLibrary.insert', error);
+  }
+}

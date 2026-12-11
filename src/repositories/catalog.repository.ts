@@ -1,5 +1,7 @@
 import { getOptionalSupabaseClient, logBackendError } from '../lib/supabase';
+import type { MetadataVerificationStatus } from '../music/metadata/types/metadata.types';
 import type { Album, Artist, Genre, Playlist, Track } from '../types/velora';
+import { attachAccessibleAudioAssetsToTracks } from './musicCatalogue.repository';
 
 export interface CatalogBundle {
   genres: Genre[];
@@ -11,7 +13,7 @@ export interface CatalogBundle {
   trackSlugByUuid: Map<string, string>;
 }
 
-export async function fetchCatalogBundle(): Promise<CatalogBundle | null> {
+export async function fetchCatalogBundle(userId?: string | null): Promise<CatalogBundle | null> {
   const supabase = getOptionalSupabaseClient();
   if (!supabase) return null;
 
@@ -56,7 +58,7 @@ export async function fetchCatalogBundle(): Promise<CatalogBundle | null> {
       }
     }
 
-    const tracks: Track[] = (tracksRes.data ?? []).map((row) => {
+    const rawTracks: Track[] = (tracksRes.data ?? []).map((row) => {
       trackUuidBySlug.set(row.slug, row.id);
       trackSlugByUuid.set(row.id, row.slug);
       const album = row.album_id ? albumByUuid.get(row.album_id) : undefined;
@@ -85,13 +87,20 @@ export async function fetchCatalogBundle(): Promise<CatalogBundle | null> {
         audioMetadata: meta,
         lyrics,
         hasVerifiedSync: row.has_verified_sync,
-        sourceKind: 'demo-synth',
+        sourceKind: 'unavailable',
+        musicbrainzRecordingId: row.musicbrainz_recording_id ?? null,
+        isrc: row.isrc ?? null,
+        editionTag: row.edition_tag ?? null,
+        metadataStatus: (row.metadata_status as MetadataVerificationStatus) ?? 'unmatched',
+        metadataConfidence: row.metadata_confidence ?? null,
         synthChordHz: chord,
         isTrending: row.is_trending,
         isPopular: row.is_popular,
         isNewRelease: row.is_new_release,
       };
     });
+
+    const tracksWithAssets = await attachAccessibleAudioAssetsToTracks(rawTracks, userId);
 
     const tracksByAlbumUuid = new Map<string, string[]>();
     for (const row of tracksRes.data ?? []) {
@@ -119,13 +128,15 @@ export async function fetchCatalogBundle(): Promise<CatalogBundle | null> {
         relatedAlbumIds: row.related_album_slugs ?? [],
         isTrending: row.is_trending,
         isNewRelease: row.is_new_release,
+        musicbrainzReleaseId: row.musicbrainz_release_id ?? null,
+        musicbrainzReleaseGroupId: row.musicbrainz_release_group_id ?? null,
       };
     });
 
     const artists: Artist[] = (artistsRes.data ?? []).map((row) => {
       const meta = (row.metadata ?? {}) as { genres?: string[]; relatedArtistSlugs?: string[] };
       const artistAlbums = albums.filter((a) => a.artistId === row.slug);
-      const artistTracks = tracks.filter((t) => t.artistId === row.slug);
+      const artistTracks = tracksWithAssets.filter((t) => t.artistId === row.slug);
       return {
         id: row.slug,
         name: row.name,
@@ -139,6 +150,8 @@ export async function fetchCatalogBundle(): Promise<CatalogBundle | null> {
         singleIds: artistAlbums.filter((a) => a.albumType === 'Single').map((a) => a.id),
         collaborationTrackIds: [],
         relatedArtistIds: meta.relatedArtistSlugs ?? [],
+        musicbrainzArtistId: row.musicbrainz_artist_id ?? null,
+        country: row.country ?? null,
       };
     });
 
@@ -148,7 +161,7 @@ export async function fetchCatalogBundle(): Promise<CatalogBundle | null> {
       description: row.description,
       accentTint: row.accent_tint ?? '#ef3646',
       artworkUrl: row.artwork_url ?? '/artwork/stage-trending-hero.jpg',
-      featuredTrackIds: tracks.filter((t) => t.genreIds.includes(row.slug)).slice(0, 3).map((t) => t.id),
+      featuredTrackIds: tracksWithAssets.filter((t) => t.genreIds.includes(row.slug)).slice(0, 3).map((t) => t.id),
       albumIds: albums.filter((a) => a.genreIds.includes(row.slug)).map((a) => a.id),
     }));
 
@@ -180,7 +193,7 @@ export async function fetchCatalogBundle(): Promise<CatalogBundle | null> {
       tagLabel: row.tag_label ?? undefined,
     }));
 
-    return { genres, artists, albums, tracks, systemPlaylists, trackUuidBySlug, trackSlugByUuid };
+    return { genres, artists, albums, tracks: tracksWithAssets, systemPlaylists, trackUuidBySlug, trackSlugByUuid };
   } catch (err) {
     logBackendError('catalog.fetchBundle', err);
     return null;

@@ -1,26 +1,67 @@
-import { Search, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { Disc3, Globe, Play, Search, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlbumCard, ArtistCard, GenreCard, PlaylistCard } from '../../components/music/MediaCard';
 import { TrackRow } from '../../components/music/TrackRow';
+import { QualityBadge } from '../../components/ui/QualityBadge';
 import { TrackListSkeleton } from '../../components/ui/Skeletons';
 import { useAppState } from '../../context/AppStateContext';
+import { useAuthContext } from '../../context/AuthContext';
 import { usePlayer } from '../../context/PlayerContext';
 import { ALBUMS, ARTISTS, GENRES } from '../../data/catalog';
+import { artworkResolver } from '../../music/artwork/services/ArtworkResolver';
+import { musicBrainzProvider } from '../../music/metadata/providers/MusicBrainzProvider';
+import type { NormalizedRecordingMetadata } from '../../music/metadata/types/metadata.types';
+import { executeCatalogueSearch } from '../../music/search/MusicSearchEngine';
+import { audioSourceResolver } from '../../music/sources/services/AudioSourceResolver';
+import type { AudioSourceCandidate } from '../../music/sources/types/source.types';
+import { formatDuration } from '../../utils/format';
 
-type SearchTab = 'all' | 'songs' | 'artists' | 'albums' | 'playlists';
+type SearchTab = 'all' | 'songs' | 'local' | 'artists' | 'albums' | 'playlists';
 
-const SUGGESTED_QUERIES = ['Midnight Confessions', 'Meera Sen', 'Raga Yaman', 'FLAC', 'Hindi', 'Starlit Reverie'];
+const SUGGESTED_QUERIES = [
+  'Midnight Confessions',
+  'Tum Hi Ho',
+  'Meera Sen',
+  'Raga Yaman',
+  'FLAC',
+  'Hindi',
+  'Starlit Reverie',
+];
 
 export function SearchPage() {
   const navigate = useNavigate();
-  const { recentSearches, addRecentSearch, clearRecentSearches } = useAppState();
-  const { allTracks, playlists, playTrack } = usePlayer();
+  const { catalogBundle } = useAuthContext();
+  const { recentSearches, addRecentSearch, clearRecentSearches, notify } = useAppState();
+  const { allTracks, playlists, history, playTrack, registerExternalTrack } = usePlayer();
 
   const [rawQuery, setRawQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [isDebouncing, setIsDebouncing] = useState(false);
   const [tab, setTab] = useState<SearchTab>('all');
+  const [songPageSize, setSongPageSize] = useState(20);
+
+  // External discovery state (off the critical playback & local search path)
+  const [externalLoading, setExternalLoading] = useState(false);
+  const [externalError, setExternalError] = useState<string | null>(null);
+  const [mbRecordings, setMbRecordings] = useState<NormalizedRecordingMetadata[]>([]);
+  const [mbArtworkById, setMbArtworkById] = useState<Record<string, string>>({});
+  const [openAudioCandidates, setOpenAudioCandidates] = useState<AudioSourceCandidate[]>([]);
+  const [providerNotes, setProviderNotes] = useState<string[]>([]);
+  const externalAbortRef = useRef<AbortController | null>(null);
+
+  const artists = useMemo(
+    () => (catalogBundle?.artists && catalogBundle.artists.length > 0 ? catalogBundle.artists : ARTISTS),
+    [catalogBundle]
+  );
+  const albums = useMemo(
+    () => (catalogBundle?.albums && catalogBundle.albums.length > 0 ? catalogBundle.albums : ALBUMS),
+    [catalogBundle]
+  );
+  const genres = useMemo(
+    () => (catalogBundle?.genres && catalogBundle.genres.length > 0 ? catalogBundle.genres : GENRES),
+    [catalogBundle]
+  );
 
   useEffect(() => {
     const trimmed = rawQuery.trim();
@@ -28,56 +69,103 @@ export function SearchPage() {
       () => {
         setDebouncedQuery(trimmed);
         setIsDebouncing(false);
+        setSongPageSize(20);
       },
       trimmed === '' ? 0 : 180
     );
     return () => window.clearTimeout(timer);
   }, [rawQuery]);
 
-  const q = debouncedQuery.toLowerCase();
+  const results = useMemo(
+    () =>
+      executeCatalogueSearch(
+        debouncedQuery,
+        {
+          tracks: allTracks,
+          artists,
+          albums,
+          genres,
+          playlists,
+          listeningHistory: history,
+        },
+        { page: 1, pageSize: songPageSize }
+      ),
+    [debouncedQuery, allTracks, artists, albums, genres, playlists, history, songPageSize]
+  );
 
-  const results = useMemo(() => {
-    if (!q) {
-      return { songs: [], artists: [], albums: [], playlists: [], genres: [] };
-    }
-    return {
-      songs: allTracks.filter(
-        (t) =>
-          t.title.toLowerCase().includes(q) ||
-          t.artistName.toLowerCase().includes(q) ||
-          t.albumTitle.toLowerCase().includes(q) ||
-          t.language.toLowerCase().includes(q) ||
-          t.audioMetadata.codec.toLowerCase().includes(q)
-      ),
-      artists: ARTISTS.filter(
-        (a) => a.name.toLowerCase().includes(q) || a.genres.some((g) => g.toLowerCase().includes(q))
-      ),
-      albums: ALBUMS.filter(
-        (a) =>
-          a.title.toLowerCase().includes(q) ||
-          a.artistName.toLowerCase().includes(q) ||
-          a.language.toLowerCase().includes(q)
-      ),
-      playlists: playlists.filter(
-        (p) => p.title.toLowerCase().includes(q) || p.creatorName.toLowerCase().includes(q)
-      ),
-      genres: GENRES.filter((g) => g.name.toLowerCase().includes(q)),
-    };
-  }, [q, allTracks, playlists]);
-
+  const q = debouncedQuery.trim();
   const totalResults =
-    results.songs.length +
+    results.totalSongsCount +
     results.artists.length +
     results.albums.length +
     results.playlists.length +
     results.genres.length;
 
-  const topResultTrack = results.songs[0];
+  const topResultTrack = results.songs[0]?.track;
 
   const handleCommitSearch = (queryText: string) => {
     setRawQuery(queryText);
     setDebouncedQuery(queryText);
     addRecentSearch(queryText);
+  };
+
+  const handleExternalDiscovery = async () => {
+    if (!q) return;
+    externalAbortRef.current?.abort();
+    const controller = new AbortController();
+    externalAbortRef.current = controller;
+
+    setExternalLoading(true);
+    setExternalError(null);
+
+    try {
+      const [mbRes, audioRes] = await Promise.allSettled([
+        musicBrainzProvider.searchRecordings({ title: q, limit: 6, signal: controller.signal }),
+        audioSourceResolver.searchExternalOpenAudio(q, 6, controller.signal),
+      ]);
+
+      if (controller.signal.aborted) return;
+
+      if (mbRes.status === 'fulfilled') {
+        setMbRecordings(mbRes.value);
+        // Asynchronously fetch Cover Art Archive thumbnails for first 3 release hits
+        for (const rec of mbRes.value.slice(0, 3)) {
+          const relMbid = rec.primaryRelease?.mbid;
+          const rgMbid = rec.primaryRelease?.releaseGroupMbid;
+          if (rec.mbid && (relMbid || rgMbid)) {
+            void artworkResolver
+              .resolveReleaseArtwork({
+                releaseMbid: relMbid,
+                releaseGroupMbid: rgMbid,
+                recordingMbid: rec.mbid,
+                signal: controller.signal,
+              })
+              .then((art) => {
+                if (!controller.signal.aborted && !art.isFallback) {
+                  setMbArtworkById((prev) => ({ ...prev, [rec.mbid!]: art.thumbUrl }));
+                }
+              })
+              .catch(() => {});
+          }
+        }
+      } else {
+        setMbRecordings([]);
+      }
+
+      if (audioRes.status === 'fulfilled') {
+        setOpenAudioCandidates(audioRes.value.results);
+        setProviderNotes(audioRes.value.providerNotes);
+      } else {
+        setOpenAudioCandidates([]);
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      setExternalError('External metadata or open-audio discovery could not complete cleanly.');
+    } finally {
+      if (!controller.signal.aborted) {
+        setExternalLoading(false);
+      }
+    }
   };
 
   return (
@@ -111,7 +199,7 @@ export function SearchPage() {
                 setRawQuery(e.target.value);
                 setIsDebouncing(e.target.value.trim() !== '');
               }}
-              placeholder="Search songs, Hindi or English artists, albums, codecs..."
+              placeholder="Search songs, Hindi (तुम ही हो) or English artists, albums, ISRC, codecs..."
             />
             {rawQuery && (
               <button
@@ -121,6 +209,8 @@ export function SearchPage() {
                 onClick={() => {
                   setRawQuery('');
                   setDebouncedQuery('');
+                  setMbRecordings([]);
+                  setOpenAudioCandidates([]);
                 }}
                 style={{ position: 'absolute', right: 4, width: 36, height: 36, minWidth: 36, minHeight: 36 }}
               >
@@ -175,7 +265,7 @@ export function SearchPage() {
               Browse Categories
             </h2>
             <div className="v-media-grid">
-              {GENRES.map((genre) => (
+              {genres.map((genre) => (
                 <GenreCard key={genre.id} genre={genre} />
               ))}
             </div>
@@ -189,34 +279,48 @@ export function SearchPage() {
       {/* Results State */}
       {q && !isDebouncing && (
         <>
-          <div className="v-hscroll" role="tablist" aria-label="Filter search results" style={{ gap: 8 }}>
-            {(
-              [
-                ['all', `All (${totalResults})`],
-                ['songs', `Songs (${results.songs.length})`],
-                ['artists', `Artists (${results.artists.length})`],
-                ['albums', `Albums (${results.albums.length})`],
-                ['playlists', `Playlists (${results.playlists.length})`],
-              ] as const
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={tab === id}
-                className={`v-pill ${tab === id ? 'v-pill--active' : ''}`}
-                onClick={() => setTab(id)}
-              >
-                {label}
-              </button>
-            ))}
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+            <div className="v-hscroll" role="tablist" aria-label="Filter search results" style={{ gap: 8, flex: '1 1 280px', minWidth: 0 }}>
+              {(
+                [
+                  ['all', `All (${totalResults})`],
+                  ['songs', `Songs (${results.totalSongsCount})`],
+                  ['local', `Local Files (${results.localFiles.length})`],
+                  ['artists', `Artists (${results.artists.length})`],
+                  ['albums', `Albums (${results.albums.length})`],
+                  ['playlists', `Playlists (${results.playlists.length})`],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === id}
+                  className={`v-pill ${tab === id ? 'v-pill--active' : ''}`}
+                  onClick={() => setTab(id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              className="v-btn v-btn--secondary"
+              disabled={externalLoading}
+              onClick={() => void handleExternalDiscovery()}
+              style={{ flexShrink: 0 }}
+            >
+              <Globe size={15} />
+              {externalLoading ? 'Searching Providers...' : 'Search MusicBrainz & Open Audio'}
+            </button>
           </div>
 
-          {totalResults === 0 ? (
+          {totalResults === 0 && mbRecordings.length === 0 && openAudioCandidates.length === 0 ? (
             <div className="v-card" style={{ padding: 32, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
               <div style={{ fontSize: 16, fontWeight: 600 }}>No results for "{debouncedQuery}"</div>
-              <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', maxWidth: 380 }}>
-                Try another title, artist name, genre, or clear your search to browse trending Hindi and English releases.
+              <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', maxWidth: 420 }}>
+                Try another title, Hindi/English script, artist name, ISRC, or search MusicBrainz and open-licensed Internet Archive recordings above.
               </p>
               <button
                 type="button"
@@ -244,7 +348,7 @@ export function SearchPage() {
                       alignItems: 'center',
                       justifyContent: 'space-between',
                       gap: 16,
-                      maxWidth: 480,
+                      maxWidth: 500,
                     }}
                   >
                     <button
@@ -261,6 +365,7 @@ export function SearchPage() {
                         <div style={{ fontSize: 17, fontWeight: 600 }}>{topResultTrack.title}</div>
                         <div style={{ fontSize: 13, color: 'var(--v-text-secondary)' }}>
                           Song • {topResultTrack.artistName}
+                          {topResultTrack.editionTag ? ` • ${topResultTrack.editionTag}` : ''}
                         </div>
                       </div>
                     </button>
@@ -281,11 +386,42 @@ export function SearchPage() {
               {(tab === 'all' || tab === 'songs') && results.songs.length > 0 && (
                 <section aria-label="Matching songs">
                   <h2 className="v-section-head__title" style={{ marginBottom: 12 }}>
-                    Songs
+                    Songs ({results.totalSongsCount})
                   </h2>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {results.songs.map((trk) => (
-                      <TrackRow key={trk.id} track={trk} queueIds={results.songs.map((s) => s.id)} />
+                    {results.songs.map(({ track }) => (
+                      <TrackRow
+                        key={track.id}
+                        track={track}
+                        queueIds={results.songs.map((s) => s.track.id)}
+                      />
+                    ))}
+                  </div>
+                  {results.hasMoreSongs && (
+                    <button
+                      type="button"
+                      className="v-btn v-btn--secondary"
+                      style={{ marginTop: 12 }}
+                      onClick={() => setSongPageSize((s) => s + 20)}
+                    >
+                      Load More Songs
+                    </button>
+                  )}
+                </section>
+              )}
+
+              {tab === 'local' && results.localFiles.length > 0 && (
+                <section aria-label="Matching local files">
+                  <h2 className="v-section-head__title" style={{ marginBottom: 12 }}>
+                    Local Files ({results.localFiles.length})
+                  </h2>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {results.localFiles.map(({ track }) => (
+                      <TrackRow
+                        key={track.id}
+                        track={track}
+                        queueIds={results.localFiles.map((s) => s.track.id)}
+                      />
                     ))}
                   </div>
                 </section>
@@ -297,8 +433,8 @@ export function SearchPage() {
                     Artists
                   </h2>
                   <div className="v-media-grid">
-                    {results.artists.map((art) => (
-                      <ArtistCard key={art.id} artist={art} />
+                    {results.artists.map(({ artist }) => (
+                      <ArtistCard key={artist.id} artist={artist} />
                     ))}
                   </div>
                 </section>
@@ -310,8 +446,8 @@ export function SearchPage() {
                     Albums
                   </h2>
                   <div className="v-media-grid">
-                    {results.albums.map((alb) => (
-                      <AlbumCard key={alb.id} album={alb} />
+                    {results.albums.map(({ album }) => (
+                      <AlbumCard key={album.id} album={album} />
                     ))}
                   </div>
                 </section>
@@ -323,11 +459,124 @@ export function SearchPage() {
                     Playlists
                   </h2>
                   <div className="v-media-grid">
-                    {results.playlists.map((pl) => (
-                      <PlaylistCard key={pl.id} playlist={pl} />
+                    {results.playlists.map(({ playlist }) => (
+                      <PlaylistCard key={playlist.id} playlist={playlist} />
                     ))}
                   </div>
                 </section>
+              )}
+
+              {externalError && (
+                <div className="v-card" style={{ padding: 14, color: 'var(--v-warning)', fontSize: 13 }}>
+                  {externalError}
+                </div>
+              )}
+
+              {openAudioCandidates.length > 0 && (
+                <section aria-label="Open licensed playable audio">
+                  <h2 className="v-section-head__title" style={{ marginBottom: 12 }}>
+                    Openly Licensed Playable Audio
+                  </h2>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    {openAudioCandidates.map((cand) => (
+                      <div
+                        key={cand.id}
+                        className="v-card"
+                        style={{ padding: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 200, flex: 1 }}>
+                          <img
+                            src={cand.artworkUrl || '/artwork/vocal-crimson-blue.jpg'}
+                            alt={cand.title}
+                            style={{ width: 48, height: 48, borderRadius: 10, objectFit: 'cover' }}
+                          />
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontSize: 14, fontWeight: 600 }}>{cand.title}</div>
+                            <div style={{ fontSize: 12, color: 'var(--v-text-secondary)' }}>
+                              {cand.artistName} • {cand.providerLabel} • {cand.license.licenseName}
+                            </div>
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          {cand.quality?.format && <span className="v-badge">{cand.quality.format}</span>}
+                          <button
+                            type="button"
+                            className="v-btn v-btn--primary"
+                            onClick={() => {
+                              const trk = registerExternalTrack(cand);
+                              playTrack(trk.id);
+                              notify(`Playing open-licensed stream "${cand.title}"`, 'success');
+                            }}
+                          >
+                            <Play size={14} fill="currentColor" /> Play Stream
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {mbRecordings.length > 0 && (
+                <section aria-label="MusicBrainz verified metadata catalogue">
+                  <h2 className="v-section-head__title" style={{ marginBottom: 12 }}>
+                    MusicBrainz Catalogue Matches (Metadata Only)
+                  </h2>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {mbRecordings.map((rec) => (
+                      <div
+                        key={rec.mbid ?? rec.title}
+                        className="v-card"
+                        style={{ padding: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 220, flex: 1 }}>
+                          {rec.mbid && mbArtworkById[rec.mbid] ? (
+                            <img
+                              src={mbArtworkById[rec.mbid]}
+                              alt={rec.title}
+                              style={{ width: 44, height: 44, borderRadius: 8, objectFit: 'cover' }}
+                            />
+                          ) : (
+                            <div
+                              style={{
+                                width: 44,
+                                height: 44,
+                                borderRadius: 8,
+                                background: 'var(--v-surface-hover)',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                              }}
+                            >
+                              <Disc3 size={18} color="var(--v-text-muted)" />
+                            </div>
+                          )}
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontSize: 14, fontWeight: 600 }}>
+                              {rec.title}
+                              {rec.editionTag ? ` (${rec.editionTag})` : ''}
+                            </div>
+                            <div style={{ fontSize: 12, color: 'var(--v-text-secondary)' }}>
+                              {rec.artistName}
+                              {rec.albumTitle ? ` • ${rec.albumTitle}` : ''}
+                              {rec.durationSec ? ` • ${formatDuration(rec.durationSec)}` : ''}
+                            </div>
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                          {rec.primaryIsrc && <span className="v-badge">ISRC: {rec.primaryIsrc}</span>}
+                          <QualityBadge badge="Demo" />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {providerNotes.length > 0 && (
+                <div style={{ fontSize: 12, color: 'var(--v-text-muted)' }}>
+                  {providerNotes.join(' | ')}
+                </div>
               )}
             </div>
           )}

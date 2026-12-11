@@ -20,6 +20,13 @@ import type {
 import { INITIAL_PLAYLISTS, TRACKS } from '../data/catalog';
 import { EQUALIZER_PRESETS } from '../data/devices';
 import { logBackendError } from '../lib/supabase';
+import type { IdentificationOutcome } from '../music/identification/TrackIdentifier';
+import type { OfflineStoredAssetRecord } from '../music/offline/OfflineDatabase';
+import { offlineManager } from '../music/offline/OfflineManager';
+import { audioSourceResolver } from '../music/sources/services/AudioSourceResolver';
+import type { AudioSourceCandidate } from '../music/sources/types/source.types';
+import { uploadPrivateUserAudioAsset } from '../repositories/audioAssets.repository';
+import { inspectAudioFile } from '../audio/utils/audioMetadata';
 import {
   clearUserHistoryInDb,
   fetchHistoryPage,
@@ -157,9 +164,18 @@ interface PlayerContextValue {
   saveCustomEqPreset: (name: string) => void;
   selectOutputDevice: (deviceId: string) => void;
 
-  /* Local files, Downloads & History */
+  /* Local files, External Open Audio, Cloud Storage, Downloads & Offline Library */
   importLocalFiles: (files: FileList | File[]) => Promise<number>;
   removeLocalTrack: (trackId: string) => void;
+  applyVerifiedMetadataToLocalTrack: (trackId: string, outcome: IdentificationOutcome) => void;
+  uploadLocalTrackToCloud: (trackId: string) => Promise<boolean>;
+  externalOpenTracks: Track[];
+  registerExternalTrack: (candidate: AudioSourceCandidate) => Track;
+  offlineAssets: OfflineStoredAssetRecord[];
+  offlineStorageUsage: { usageBytes: number | null; quotaBytes: number | null; storedBytes: number };
+  refreshOfflineLibrary: () => Promise<void>;
+  downloadTrackOffline: (track: Track) => Promise<boolean>;
+  removeOfflineTrack: (trackId: string) => Promise<void>;
   startDemoDownload: (trackId: string) => void;
   retryDemoDownload: (downloadId: string) => void;
   removeDemoDownload: (downloadId: string) => void;
@@ -289,12 +305,23 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const eqStateRef = useRef(eqState);
   eqStateRef.current = eqState;
 
+  const [externalOpenTracks, setExternalOpenTracks] = useState<Track[]>([]);
+  const [offlineAssets, setOfflineAssets] = useState<OfflineStoredAssetRecord[]>([]);
+  const [offlineStorageUsage, setOfflineStorageUsage] = useState<{
+    usageBytes: number | null;
+    quotaBytes: number | null;
+    storedBytes: number;
+  }>({ usageBytes: null, quotaBytes: null, storedBytes: 0 });
+
   const catalogTracks = useMemo(
     () => (catalogBundle && catalogBundle.tracks.length > 0 ? catalogBundle.tracks : TRACKS),
     [catalogBundle]
   );
 
-  const allTracks = useMemo(() => [...catalogTracks, ...localTracks], [catalogTracks, localTracks]);
+  const allTracks = useMemo(
+    () => [...catalogTracks, ...localTracks, ...externalOpenTracks],
+    [catalogTracks, localTracks, externalOpenTracks]
+  );
 
   const trackUuidBySlug = useMemo(() => {
     const map = new Map<string, string>();
@@ -815,20 +842,40 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       };
       audioEngine.applyEqualizer(eqState.enabled, eqState.gains);
 
-      void audioEngine
-        .loadTrack(track, {
-          positionSec: startSec,
-          autoplay,
-          onTrackEnded: () => {
-            recordHistoryRef.current(track, true, track.durationSec);
-            nextTrackRef.current();
-          },
+      void audioSourceResolver
+        .resolveTrack(track)
+        .then((resolvedOutcome) => {
+          const candidate = resolvedOutcome.candidate;
+          const hydratedTrack: Track = candidate?.streamUrl
+            ? {
+                ...track,
+                sourceKind: candidate.sourceType,
+                localObjectUrl:
+                  candidate.sourceType === 'blob' || candidate.sourceType === 'local-file'
+                    ? candidate.streamUrl
+                    : track.localObjectUrl,
+                audioUrl:
+                  candidate.sourceType === 'remote-url' || candidate.sourceType === 'supabase-storage'
+                    ? candidate.streamUrl
+                    : track.audioUrl,
+                signedUrlExpiresAt: candidate.expiresAtMs ?? track.signedUrlExpiresAt,
+              }
+            : track;
+
+          return audioEngine.loadTrack(hydratedTrack, {
+            positionSec: startSec,
+            autoplay,
+            onTrackEnded: () => {
+              recordHistoryRef.current(track, true, track.durationSec);
+              nextTrackRef.current();
+            },
+          });
         })
         .then((ok) => {
           if (!ok) {
             const latest = audioEngine.getPlaybackState().error;
             if (latest?.code === 'UNAVAILABLE_SOURCE') {
-              notify(`No audio source for "${track.title}". Add a local audio file to listen.`, 'warning');
+              notify(`No audio source for "${track.title}". Add a local audio file or open-license track to listen.`, 'warning');
             } else if (latest) {
               notify(latest.message, 'error');
             }
@@ -1693,6 +1740,215 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setLocalTracks((prev) => prev.filter((t) => t.id !== trackId));
   }, []);
 
+  const refreshOfflineLibrary = useCallback(async () => {
+    try {
+      const [assets, summary] = await Promise.all([
+        offlineManager.listOfflineAssets(),
+        offlineManager.getStorageSummary(),
+      ]);
+      setOfflineAssets(assets);
+      setOfflineStorageUsage({
+        usageBytes: summary.estimate.usageBytes,
+        quotaBytes: summary.estimate.quotaBytes,
+        storedBytes: summary.storedBytes,
+      });
+    } catch {
+      // Ignore IndexedDB absence in restricted environments
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshOfflineLibrary();
+  }, [refreshOfflineLibrary]);
+
+  const registerExternalTrack = useCallback((candidate: AudioSourceCandidate): Track => {
+    const badge = candidate.quality?.isLossless
+      ? (['FLAC', 'Lossless'] as const)
+      : candidate.quality?.format === 'MP3'
+        ? (['MP3'] as const)
+        : (['AAC'] as const);
+
+    const newTrack: Track = {
+      id: candidate.trackId,
+      title: candidate.title,
+      artistId: 'external-artist',
+      artistName: candidate.artistName,
+      albumId: 'external-open-album',
+      albumTitle: candidate.providerLabel,
+      durationSec: candidate.durationSec ?? 180,
+      artworkUrl: candidate.artworkUrl || '/artwork/vocal-crimson-blue.jpg',
+      genreIds: [],
+      language: 'English',
+      releaseYear: 2025,
+      waveformPeaks: Array.from({ length: 44 }, (_, i) =>
+        Number((0.25 + 0.6 * Math.abs(Math.sin(i * 0.42))).toFixed(2))
+      ),
+      sourceKind: 'remote-url',
+      audioUrl: candidate.streamUrl,
+      externalIdentifier: candidate.id.startsWith('ia:') ? candidate.id.split(':')[1] : null,
+      licenseName: candidate.license.licenseName,
+      licenseUrl: candidate.license.licenseUrl ?? null,
+      downloadEligible: candidate.license.downloadEligible,
+      audioMetadata: {
+        codec: candidate.quality?.codec ?? candidate.quality?.format ?? 'Audio Stream',
+        bitDepth: candidate.quality?.bitDepth ? `${candidate.quality.bitDepth}-bit` : 'Unknown',
+        sampleRate: candidate.quality?.sampleRateHz
+          ? `${(candidate.quality.sampleRateHz / 1000).toFixed(1).replace(/\.0$/, '')} kHz`
+          : 'Unknown',
+        bitrate: candidate.quality?.bitrateKbps ? `${candidate.quality.bitrateKbps} kbps` : 'Unknown',
+        fileSize: candidate.quality?.fileSizeBytes
+          ? formatFileSize(candidate.quality.fileSizeBytes)
+          : 'Unknown',
+        audioSource: candidate.providerLabel,
+        playbackFormat: candidate.license.licenseName,
+        badges: [...badge],
+        isDemonstration: false,
+        notes: candidate.license.attribution ?? undefined,
+      },
+    };
+
+    setExternalOpenTracks((prev) =>
+      prev.some((t) => t.id === newTrack.id)
+        ? prev.map((t) => (t.id === newTrack.id ? newTrack : t))
+        : [newTrack, ...prev]
+    );
+    return newTrack;
+  }, []);
+
+  const applyVerifiedMetadataToLocalTrack = useCallback(
+    (trackId: string, outcome: IdentificationOutcome) => {
+      const rec = outcome.bestMatch?.recording;
+      if (!rec) return;
+
+      setLocalTracks((prev) =>
+        prev.map((t) => {
+          if (t.id !== trackId) return t;
+          return {
+            ...t,
+            title: rec.title || t.title,
+            artistName: rec.artistName || t.artistName,
+            albumTitle: rec.albumTitle || t.albumTitle,
+            artworkUrl:
+              outcome.artwork && !outcome.artwork.isFallback
+                ? outcome.artwork.primaryUrl
+                : t.artworkUrl,
+            musicbrainzRecordingId: rec.mbid ?? null,
+            isrc: rec.primaryIsrc ?? null,
+            editionTag: rec.editionTag ?? null,
+            metadataStatus: outcome.verificationStatus,
+            metadataConfidence: outcome.bestMatch?.confidence ?? null,
+          };
+        })
+      );
+      notify(`Applied verified metadata for "${rec.title}"`, 'success');
+    },
+    [notify]
+  );
+
+  const uploadLocalTrackToCloud = useCallback(
+    async (trackId: string): Promise<boolean> => {
+      if (!isAuthenticated || !user?.id) {
+        notify('Sign in first to save personal audio files into private cloud storage.', 'warning');
+        return false;
+      }
+      const target = localTracks.find((t) => t.id === trackId);
+      if (!target?.localFile) {
+        notify('Original local file is required to upload to your cloud vault.', 'error');
+        return false;
+      }
+
+      try {
+        const header = await inspectAudioFile(target.localFile);
+        const asset = await uploadPrivateUserAudioAsset({
+          userId: user.id,
+          file: target.localFile,
+          headerMetadata: header,
+          trackUuid: target.dbId ?? null,
+        });
+        setLocalTracks((prev) =>
+          prev.map((t) =>
+            t.id === trackId
+              ? {
+                  ...t,
+                  storageBucket: asset.storageBucket,
+                  storagePath: asset.storagePath,
+                  audioMetadata: {
+                    ...t.audioMetadata,
+                    audioSource: 'Supabase Private Audio Vault (Owner Only)',
+                  },
+                }
+              : t
+          )
+        );
+        notify(`Saved "${target.title}" to your private cloud vault.`, 'success');
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to upload audio to private storage.';
+        notify(msg, 'error');
+        return false;
+      }
+    },
+    [isAuthenticated, user?.id, localTracks, notify]
+  );
+
+  const downloadTrackOffline = useCallback(
+    async (track: Track): Promise<boolean> => {
+      const outcome = await audioSourceResolver.resolveTrack(track);
+      if (!outcome.candidate) {
+        notify(outcome.error?.message ?? 'No downloadable audio source attached.', 'warning');
+        return false;
+      }
+
+      try {
+        await offlineManager.downloadAuthorizedTrack({
+          candidate: outcome.candidate,
+          onProgress: (task) => {
+            setDownloads((prev) => {
+              const existingIdx = prev.findIndex((d) => d.trackId === track.id);
+              const mapped: DownloadItem = {
+                id: existingIdx >= 0 ? prev[existingIdx].id : `offline-${Date.now()}`,
+                trackId: track.id,
+                status:
+                  task.status === 'completed'
+                    ? 'demo-cached'
+                    : task.status === 'failed' || task.status === 'cancelled'
+                      ? 'failed'
+                      : 'downloading',
+                progressPct: task.progressPct,
+                sizeLabel: task.totalBytes ? formatFileSize(task.totalBytes) : track.audioMetadata.fileSize,
+                errorMessage: task.error?.message,
+              };
+              if (existingIdx >= 0) {
+                const copy = [...prev];
+                copy[existingIdx] = mapped;
+                return copy;
+              }
+              return [mapped, ...prev];
+            });
+          },
+        });
+        await refreshOfflineLibrary();
+        notify(`Saved "${track.title}" to Offline Library`, 'success');
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Offline download rejected or failed.';
+        notify(msg, 'warning');
+        return false;
+      }
+    },
+    [notify, refreshOfflineLibrary]
+  );
+
+  const removeOfflineTrack = useCallback(
+    async (trackId: string) => {
+      await offlineManager.removeOfflineAsset(trackId);
+      setDownloads((prev) => prev.filter((d) => d.trackId !== trackId));
+      await refreshOfflineLibrary();
+      notify('Removed offline copy', 'info');
+    },
+    [notify, refreshOfflineLibrary]
+  );
+
   /* Honest demo download queue */
   const startDemoDownload = useCallback(
     (trackId: string) => {
@@ -1865,6 +2121,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         selectOutputDevice,
         importLocalFiles,
         removeLocalTrack,
+        applyVerifiedMetadataToLocalTrack,
+        uploadLocalTrackToCloud,
+        externalOpenTracks,
+        registerExternalTrack,
+        offlineAssets,
+        offlineStorageUsage,
+        refreshOfflineLibrary,
+        downloadTrackOffline,
+        removeOfflineTrack,
         startDemoDownload,
         retryDemoDownload,
         removeDemoDownload,

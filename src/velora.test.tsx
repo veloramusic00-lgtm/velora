@@ -255,7 +255,29 @@ describe('VELORA Core Application Verification', () => {
     const playBtn = screen.getByRole('button', { name: /^Play$/i });
     fireEvent.click(playBtn);
 
-    const notices = await screen.findAllByText(/No Audio Asset/i);
+    const notices = await screen.findAllByText(/No audio source for/i);
     expect(notices.length).toBeGreaterThan(0);
+  });
+
+  it('supports Phase 03 Search MusicBrainz trigger, Metadata Inspector, Offline Library view, and Album CAA UI', async () => {
+    window.localStorage.setItem('velora_onboarding_done_v1', 'true');
+    window.history.pushState({}, '', '/search');
+    render(<App />);
+
+    const searchInput = screen.getByRole('searchbox');
+    fireEvent.change(searchInput, { target: { value: 'Midnight Confessions' } });
+    expect(await screen.findByRole('button', { name: /Search MusicBrainz & Open Audio/i })).toBeInTheDocument();
+
+    window.history.pushState({}, '', '/downloads');
+    render(<App />);
+    expect(await screen.findByText(/Offline Library Eligibility/i)).toBeInTheDocument();
+
+    window.history.pushState({}, '', '/track/trk-midnight-confessions');
+    render(<App />);
+    expect(await screen.findByRole('button', { name: /Verify Metadata via MusicBrainz/i })).toBeInTheDocument();
+
+    window.history.pushState({}, '', '/album/alb-midnight-echoes');
+    render(<App />);
+    expect(await screen.findByRole('button', { name: /Cover Art Archive/i })).toBeInTheDocument();
   });
 });
