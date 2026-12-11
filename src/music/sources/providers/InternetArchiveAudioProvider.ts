@@ -1,6 +1,7 @@
 import { createMusicError } from '../../errors/musicErrors';
 import { RateLimitedScheduler } from '../../metadata/providers/RateLimitedScheduler';
 import { normalizeUnicodeText } from '../../metadata/utils/metadataNormalizer';
+import type { QualityVersionOption } from '../../quality/Quality.types';
 import type { Track } from '../../../types/velora';
 import type { AudioProvider, AudioSourceCandidate } from '../types/source.types';
 
@@ -49,6 +50,8 @@ function selectBestAudioFile(files: IaItemFile[]): { file: IaItemFile; codec: st
     const lower = f.name.toLowerCase();
     if (lower.endsWith('.flac')) {
       candidates.push({ file: f, codec: 'FLAC', lossless: true, rank: 100 });
+    } else if (lower.endsWith('.wav')) {
+      candidates.push({ file: f, codec: 'WAV', lossless: true, rank: 95 });
     } else if (lower.endsWith('.ogg')) {
       candidates.push({ file: f, codec: 'OGG Vorbis', lossless: false, rank: 70 });
     } else if (lower.endsWith('.mp3')) {
@@ -57,6 +60,63 @@ function selectBestAudioFile(files: IaItemFile[]): { file: IaItemFile; codec: st
   }
   candidates.sort((a, b) => b.rank - a.rank);
   return candidates[0] ?? null;
+}
+
+function collectAvailableVersions(cleanId: string, files: IaItemFile[]): QualityVersionOption[] {
+  const seen = new Set<string>();
+  const versions: QualityVersionOption[] = [];
+  for (const f of files) {
+    if (!f.name) continue;
+    const lower = f.name.toLowerCase();
+    let format = '';
+    let codec = '';
+    let lossless = false;
+    let tier: QualityVersionOption['tier'] = 'lossy';
+    if (lower.endsWith('.flac')) {
+      format = 'FLAC';
+      codec = 'FLAC';
+      lossless = true;
+      tier = 'lossless';
+    } else if (lower.endsWith('.wav')) {
+      format = 'WAV';
+      codec = 'PCM (WAV)';
+      lossless = true;
+      tier = 'lossless';
+    } else if (lower.endsWith('.ogg')) {
+      format = 'OGG';
+      codec = 'Vorbis';
+      lossless = false;
+      tier = 'lossy';
+    } else if (lower.endsWith('.mp3')) {
+      format = 'MP3';
+      codec = 'MP3';
+      lossless = false;
+      tier = 'lossy';
+    } else {
+      continue;
+    }
+
+    const dedupeKey = `${format}:${f.name}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    const sizeBytes = f.size && Number.isFinite(Number(f.size)) ? Number(f.size) : null;
+    versions.push({
+      id: `ia-ver-${cleanId}-${f.name}`,
+      formatLabel: lossless ? `${format} (Lossless Source)` : `${format} (Compressed Archive)`,
+      codec,
+      sampleRateHz: null,
+      bitDepth: null,
+      bitrateKbps: null,
+      fileSizeBytes: sizeBytes,
+      isLossless: lossless,
+      tier,
+      downloadUrl: `https://archive.org/download/${encodeURIComponent(cleanId)}/${encodeURIComponent(f.name)}`,
+      downloadEligible: true,
+      licenseNote: 'Public / Creative Commons Open Archive Download',
+    });
+  }
+  return versions;
 }
 
 export class InternetArchiveAudioProvider implements AudioProvider {
@@ -133,6 +193,7 @@ export class InternetArchiveAudioProvider implements AudioProvider {
 
       const best = selectBestAudioFile(payload.files ?? []);
       if (!best || !best.file.name) return null;
+      const availableVersions = collectAvailableVersions(cleanId, payload.files ?? []);
 
       const artistRaw = payload.metadata?.creator;
       const artistName = Array.isArray(artistRaw)
@@ -152,6 +213,7 @@ export class InternetArchiveAudioProvider implements AudioProvider {
         providerLabel: 'Internet Archive (Open License)',
         sourceType: 'remote-url',
         streamUrl,
+        downloadUrl: streamUrl,
         requiresCors: true,
         title,
         artistName,
@@ -168,6 +230,7 @@ export class InternetArchiveAudioProvider implements AudioProvider {
           verifiedBySignature: false,
           seekable: true,
         },
+        availableVersions,
         license: {
           ownershipClass: isPublicDomain ? 'public-domain' : 'open-license',
           licenseName: isPublicDomain ? 'Public Domain / CC0' : 'Creative Commons Open License',

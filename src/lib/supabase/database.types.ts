@@ -14,6 +14,149 @@ export type Database = {
   }
   public: {
     Tables: {
+      acquisition_items: {
+        Row: {
+          album_title: string | null
+          artist_name: string
+          artwork_url: string | null
+          attribution: string | null
+          available_versions: NonNullable<Json>
+          created_at: string
+          download_permitted: boolean
+          edition_tag: string | null
+          external_item_id: string
+          id: string
+          isrc: string | null
+          license_name: string
+          license_url: string | null
+          metadata_confidence: number | null
+          musicbrainz_recording_id: string | null
+          offline_permitted: boolean
+          ownership_class: string
+          preview_only: boolean
+          source_id: string | null
+          streaming_permitted: boolean
+          title: string
+          track_id: string | null
+          updated_at: string
+          user_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          album_title?: string | null
+          artist_name: string
+          artwork_url?: string | null
+          attribution?: string | null
+          available_versions?: NonNullable<Json>
+          created_at?: string
+          download_permitted?: boolean
+          edition_tag?: string | null
+          external_item_id: string
+          id?: string
+          isrc?: string | null
+          license_name?: string
+          license_url?: string | null
+          metadata_confidence?: number | null
+          musicbrainz_recording_id?: string | null
+          offline_permitted?: boolean
+          ownership_class?: string
+          preview_only?: boolean
+          source_id?: string | null
+          streaming_permitted?: boolean
+          title: string
+          track_id?: string | null
+          updated_at?: string
+          user_id?: string | null
+        }
+        Update: {
+          album_title?: string | null
+          artist_name?: string
+          artwork_url?: string | null
+          attribution?: string | null
+          available_versions?: NonNullable<Json>
+          created_at?: string
+          download_permitted?: boolean
+          edition_tag?: string | null
+          external_item_id?: string
+          id?: string
+          isrc?: string | null
+          license_name?: string
+          license_url?: string | null
+          metadata_confidence?: number | null
+          musicbrainz_recording_id?: string | null
+          offline_permitted?: boolean
+          ownership_class?: string
+          preview_only?: boolean
+          source_id?: string | null
+          streaming_permitted?: boolean
+          title?: string
+          track_id?: string | null
+          updated_at?: string
+          user_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "acquisition_items_source_id_fkey"
+            columns: ["source_id"]
+            isOneToOne: false
+            referencedRelation: "acquisition_sources"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "acquisition_items_track_id_fkey"
+            columns: ["track_id"]
+            isOneToOne: false
+            referencedRelation: "tracks"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      acquisition_sources: {
+        Row: {
+          created_at: string
+          default_ownership_class: string
+          display_name: string
+          documentation_url: string | null
+          id: string
+          priority_tier: number
+          provider_key: string
+          requires_auth: boolean
+          status: string
+          supports_downloads: boolean
+          supports_streaming: boolean
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          default_ownership_class?: string
+          display_name: string
+          documentation_url?: string | null
+          id?: string
+          priority_tier?: number
+          provider_key: string
+          requires_auth?: boolean
+          status?: string
+          supports_downloads?: boolean
+          supports_streaming?: boolean
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          default_ownership_class?: string
+          display_name?: string
+          documentation_url?: string | null
+          id?: string
+          priority_tier?: number
+          provider_key?: string
+          requires_auth?: boolean
+          status?: string
+          supports_downloads?: boolean
+          supports_streaming?: boolean
+          updated_at?: string
+        }
+        Relationships: []
+      }
       album_artists: {
         Row: {
           album_id: string
@@ -270,6 +413,188 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "audio_assets_track_id_fkey"
+            columns: ["track_id"]
+            isOneToOne: false
+            referencedRelation: "tracks"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      download_assets: {
+        Row: {
+          audio_asset_id: string | null
+          created_at: string
+          download_task_id: string | null
+          file_sha256: string
+          file_size_bytes: number
+          id: string
+          storage_location: string
+          user_id: string
+          verified_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          audio_asset_id?: string | null
+          created_at?: string
+          download_task_id?: string | null
+          file_sha256: string
+          file_size_bytes: number
+          id?: string
+          storage_location?: string
+          user_id: string
+          verified_at?: string
+        }
+        Update: {
+          audio_asset_id?: string | null
+          created_at?: string
+          download_task_id?: string | null
+          file_sha256?: string
+          file_size_bytes?: number
+          id?: string
+          storage_location?: string
+          user_id?: string
+          verified_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "download_assets_audio_asset_id_fkey"
+            columns: ["audio_asset_id"]
+            isOneToOne: false
+            referencedRelation: "audio_assets"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "download_assets_download_task_id_fkey"
+            columns: ["download_task_id"]
+            isOneToOne: false
+            referencedRelation: "download_tasks"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      download_history: {
+        Row: {
+          artist_name: string
+          download_task_id: string | null
+          error_detail: string | null
+          file_size_bytes: number | null
+          final_status: string
+          format_label: string
+          id: string
+          provider_key: string
+          recorded_at: string
+          track_title: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          artist_name: string
+          download_task_id?: string | null
+          error_detail?: string | null
+          file_size_bytes?: number | null
+          final_status: string
+          format_label: string
+          id?: string
+          provider_key: string
+          recorded_at?: string
+          track_title: string
+          user_id: string
+        }
+        Update: {
+          artist_name?: string
+          download_task_id?: string | null
+          error_detail?: string | null
+          file_size_bytes?: number | null
+          final_status?: string
+          format_label?: string
+          id?: string
+          provider_key?: string
+          recorded_at?: string
+          track_title?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "download_history_download_task_id_fkey"
+            columns: ["download_task_id"]
+            isOneToOne: false
+            referencedRelation: "download_tasks"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      download_tasks: {
+        Row: {
+          acquisition_item_id: string | null
+          artist_name: string
+          bytes_received: number
+          created_at: string
+          error_code: string | null
+          error_message: string | null
+          id: string
+          progress_pct: number
+          provider_key: string
+          retry_count: number
+          selected_format: string
+          source_key: string
+          status: string
+          title: string
+          total_bytes: number | null
+          track_id: string | null
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          acquisition_item_id?: string | null
+          artist_name: string
+          bytes_received?: number
+          created_at?: string
+          error_code?: string | null
+          error_message?: string | null
+          id?: string
+          progress_pct?: number
+          provider_key: string
+          retry_count?: number
+          selected_format?: string
+          source_key: string
+          status?: string
+          title: string
+          total_bytes?: number | null
+          track_id?: string | null
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          acquisition_item_id?: string | null
+          artist_name?: string
+          bytes_received?: number
+          created_at?: string
+          error_code?: string | null
+          error_message?: string | null
+          id?: string
+          progress_pct?: number
+          provider_key?: string
+          retry_count?: number
+          selected_format?: string
+          source_key?: string
+          status?: string
+          title?: string
+          total_bytes?: number | null
+          track_id?: string | null
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "download_tasks_acquisition_item_id_fkey"
+            columns: ["acquisition_item_id"]
+            isOneToOne: false
+            referencedRelation: "acquisition_items"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "download_tasks_track_id_fkey"
             columns: ["track_id"]
             isOneToOne: false
             referencedRelation: "tracks"
@@ -605,6 +930,79 @@ export type Database = {
         }
         Relationships: []
       }
+      quality_reports: {
+        Row: {
+          analyzed_at: string
+          audio_asset_id: string | null
+          bit_depth: number | null
+          bitrate_kbps: number | null
+          channels: number | null
+          codec: string
+          compression_type: string
+          container: string
+          diagnostic_notes: string | null
+          id: string
+          quality_tier: string
+          sample_rate_hz: number | null
+          suspicious_upsample: boolean
+          track_id: string | null
+          user_id: string | null
+          verified_by_signature: boolean
+        }
+        ComputedFields: never
+        Insert: {
+          analyzed_at?: string
+          audio_asset_id?: string | null
+          bit_depth?: number | null
+          bitrate_kbps?: number | null
+          channels?: number | null
+          codec: string
+          compression_type: string
+          container: string
+          diagnostic_notes?: string | null
+          id?: string
+          quality_tier: string
+          sample_rate_hz?: number | null
+          suspicious_upsample?: boolean
+          track_id?: string | null
+          user_id?: string | null
+          verified_by_signature?: boolean
+        }
+        Update: {
+          analyzed_at?: string
+          audio_asset_id?: string | null
+          bit_depth?: number | null
+          bitrate_kbps?: number | null
+          channels?: number | null
+          codec?: string
+          compression_type?: string
+          container?: string
+          diagnostic_notes?: string | null
+          id?: string
+          quality_tier?: string
+          sample_rate_hz?: number | null
+          suspicious_upsample?: boolean
+          track_id?: string | null
+          user_id?: string | null
+          verified_by_signature?: boolean
+        }
+        Relationships: [
+          {
+            foreignKeyName: "quality_reports_audio_asset_id_fkey"
+            columns: ["audio_asset_id"]
+            isOneToOne: false
+            referencedRelation: "audio_assets"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "quality_reports_track_id_fkey"
+            columns: ["track_id"]
+            isOneToOne: false
+            referencedRelation: "tracks"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       release_tracks: {
         Row: {
           disc_number: number
@@ -707,6 +1105,34 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      storage_usage: {
+        Row: {
+          asset_count: number
+          offline_bytes: number
+          supabase_bytes: number
+          temp_download_bytes: number
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          asset_count?: number
+          offline_bytes?: number
+          supabase_bytes?: number
+          temp_download_bytes?: number
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          asset_count?: number
+          offline_bytes?: number
+          supabase_bytes?: number
+          temp_download_bytes?: number
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
       }
       track_artists: {
         Row: {

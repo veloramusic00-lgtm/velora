@@ -77,6 +77,7 @@ export class JamendoAudioProvider implements AudioProvider {
         providerLabel: this.displayName,
         sourceType: 'remote-url' as const,
         streamUrl: t.audio ?? null,
+        downloadUrl: t.audiodownload_allowed && t.audiodownload ? t.audiodownload : null,
         requiresCors: true,
         title: t.name ?? 'Untitled Track',
         artistName: t.artist_name ?? 'Independent Artist',
@@ -91,6 +92,44 @@ export class JamendoAudioProvider implements AudioProvider {
           verifiedBySignature: false,
           seekable: true,
         },
+        availableVersions: [
+          ...(t.audiodownload_allowed && t.audiodownload
+            ? [
+                {
+                  id: `jam-dl-${t.id}`,
+                  formatLabel: 'MP3 (Jamendo Authorized Download)',
+                  codec: 'MP3',
+                  sampleRateHz: 44100,
+                  bitDepth: null,
+                  bitrateKbps: 320,
+                  fileSizeBytes: null,
+                  isLossless: false,
+                  tier: 'lossy' as const,
+                  downloadUrl: t.audiodownload,
+                  downloadEligible: true,
+                  licenseNote: 'Jamendo Creative Commons download',
+                },
+              ]
+            : []),
+          ...(t.audio
+            ? [
+                {
+                  id: `jam-stream-${t.id}`,
+                  formatLabel: 'MP3 320 kbps Stream',
+                  codec: 'MP3',
+                  sampleRateHz: 44100,
+                  bitDepth: null,
+                  bitrateKbps: 320,
+                  fileSizeBytes: null,
+                  isLossless: false,
+                  tier: 'lossy' as const,
+                  downloadUrl: null,
+                  downloadEligible: false,
+                  licenseNote: 'Jamendo stream only',
+                },
+              ]
+            : []),
+        ],
         license: {
           ownershipClass: 'open-license' as const,
           licenseName: 'Creative Commons (Jamendo)',

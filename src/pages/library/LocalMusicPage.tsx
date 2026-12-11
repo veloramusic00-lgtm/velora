@@ -1,4 +1,14 @@
-import { Check, CloudUpload, FileAudio, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Check,
+  CloudUpload,
+  FileAudio,
+  FolderOpen,
+  Sparkles,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import { useRef, useState } from 'react';
 import { TrackRow } from '../../components/music/TrackRow';
 import { useAuthContext } from '../../context/AuthContext';
@@ -9,12 +19,14 @@ export function LocalMusicSection() {
   const { isAuthenticated } = useAuthContext();
   const {
     localTracks,
+    localImportDetails,
     importLocalFiles,
     removeLocalTrack,
     applyVerifiedMetadataToLocalTrack,
     uploadLocalTrackToCloud,
   } = usePlayer();
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
   const [identifyingId, setIdentifyingId] = useState<string | null>(null);
   const [uploadingId, setUploadingId] = useState<string | null>(null);
   const [reviewMap, setReviewMap] = useState<Record<string, IdentificationOutcome>>({});
@@ -38,17 +50,17 @@ export function LocalMusicSection() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div className="v-card" style={{ padding: 18, display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 14 }}>
         <div style={{ flex: 1, minWidth: 240 }}>
-          <h2 style={{ fontSize: 16, fontWeight: 600 }}>Browser Local Audio Picker</h2>
+          <h2 style={{ fontSize: 16, fontWeight: 600 }}>Browser Local Audio &amp; Folder Importer</h2>
           <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', marginTop: 4, lineHeight: 1.5 }}>
-            Select FLAC, WAV, ALAC, MP3, AAC, M4A, OGG, or Opus files from your device. VELORA inspects binary headers
-            for format, sample rate, and bit depth and plays them locally via your browser without uploading files.
+            Import individual tracks or entire folders (FLAC, WAV, AIFF, ALAC, MP3, AAC, M4A, OGG, Opus). VELORA
+            extracts embedded tags/artwork, verifies binary signatures, flags suspicious upsampling, and computes SHA-256 checksums without uploading files.
           </p>
         </div>
-        <div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <input
             ref={inputRef}
             type="file"
-            accept="audio/*,.mp3,.wav,.flac,.m4a,.aac,.ogg,.opus,.alac"
+            accept="audio/*,.mp3,.wav,.flac,.aiff,.aif,.m4a,.aac,.ogg,.opus,.alac"
             multiple
             className="visually-hidden"
             id="velora-local-audio-input"
@@ -59,8 +71,25 @@ export function LocalMusicSection() {
               }
             }}
           />
+          <input
+            ref={folderInputRef}
+            type="file"
+            multiple
+            className="visually-hidden"
+            id="velora-local-folder-input"
+            {...({ webkitdirectory: '' } as Record<string, string>)}
+            onChange={(e) => {
+              if (e.target.files) {
+                void importLocalFiles(e.target.files);
+                e.target.value = '';
+              }
+            }}
+          />
           <button type="button" className="v-btn v-btn--primary" onClick={() => inputRef.current?.click()}>
             <Upload size={16} /> Choose Audio Files
+          </button>
+          <button type="button" className="v-btn v-btn--secondary" onClick={() => folderInputRef.current?.click()}>
+            <FolderOpen size={16} /> Import Folder
           </button>
         </div>
       </div>
@@ -80,6 +109,7 @@ export function LocalMusicSection() {
             const pendingReview = reviewMap[track.id];
             const isIdentifying = identifyingId === track.id;
             const isUploading = uploadingId === track.id;
+            const details = localImportDetails[track.id];
 
             return (
               <div key={track.id} className="v-card" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -129,6 +159,42 @@ export function LocalMusicSection() {
                     </button>
                   </div>
                 </div>
+
+                {details && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      gap: 8,
+                      alignItems: 'center',
+                      fontSize: 11,
+                      color: 'var(--v-text-secondary)',
+                      padding: '0 8px 4px',
+                    }}
+                  >
+                    <span className="v-badge">{details.qualityReport.qualityLabel}</span>
+                    <span className="v-badge">Mode: {details.qualityReport.bitrateMode}</span>
+                    {details.sha256 && (
+                      <span className="v-badge tabular-nums">
+                        SHA-256: {details.sha256.slice(0, 12)}...
+                      </span>
+                    )}
+                    {details.duplicateOutcome.relationship !== 'unique' && (
+                      <span className="v-badge" style={{ color: 'var(--v-warning)' }}>
+                        Duplicate check: {details.duplicateOutcome.relationship}
+                      </span>
+                    )}
+                    {details.qualityReport.suspiciousUpsample && (
+                      <span
+                        className="v-badge"
+                        style={{ color: 'var(--v-warning)', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                      >
+                        <AlertTriangle size={11} /> Upsample Alert:{' '}
+                        {details.qualityReport.suspiciousReasons[0] ?? '24-bit padded LSBs'}
+                      </span>
+                    )}
+                  </div>
+                )}
 
                 {pendingReview && (
                   <div

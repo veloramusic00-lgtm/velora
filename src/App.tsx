@@ -18,6 +18,7 @@ import { ThemeProvider } from './context/ThemeContext';
 import { AlbumDetailPage } from './pages/album/AlbumDetailPage';
 import { TrackDetailPage } from './pages/album/TrackDetailPage';
 import { ArtistDetailPage } from './pages/artist/ArtistDetailPage';
+import { AcquisitionPage } from './pages/acquire/AcquisitionPage';
 import { AudioCentrePage } from './pages/audio/AudioCentrePage';
 import { AuthCallbackPage } from './pages/auth/AuthCallbackPage';
 import { AuthPage } from './pages/auth/AuthPage';
@@ -58,6 +59,7 @@ function AppShell({ children }: { children: ReactNode }) {
     else if (path.startsWith('/artist')) page = 'Artist';
     else if (path.startsWith('/track')) page = 'Track Details';
     else if (path.startsWith('/audio')) page = 'Audio Centre';
+    else if (path.startsWith('/acquire')) page = 'Acquire Music';
     else if (path.startsWith('/downloads')) page = 'Downloads';
     else if (path.startsWith('/local-music')) page = 'Local Music';
     else if (path.startsWith('/history')) page = 'Listening History';
@@ -297,6 +299,14 @@ function AppRoutes() {
           element={
             <AppShell>
               <PlaylistDetailPage />
+            </AppShell>
+          }
+        />
+        <Route
+          path="/acquire"
+          element={
+            <AppShell>
+              <AcquisitionPage />
             </AppShell>
           }
         />

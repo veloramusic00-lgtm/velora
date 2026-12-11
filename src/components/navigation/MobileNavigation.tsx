@@ -35,6 +35,7 @@ export function MobileNavigation() {
           (item.matchPrefix === '/library' &&
             (location.pathname.startsWith('/library') ||
               location.pathname === '/downloads' ||
+              location.pathname === '/acquire' ||
               location.pathname === '/local-music')) ||
           (item.matchPrefix === '/explore' &&
             (location.pathname.startsWith('/genre') ||

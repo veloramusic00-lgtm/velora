@@ -21,11 +21,32 @@ import { INITIAL_PLAYLISTS, TRACKS } from '../data/catalog';
 import { EQUALIZER_PRESETS } from '../data/devices';
 import { logBackendError } from '../lib/supabase';
 import type { IdentificationOutcome } from '../music/identification/TrackIdentifier';
+import {
+  defaultDownloadManager,
+  type DownloadManagerSnapshot,
+} from '../music/downloads/DownloadManager';
+import type { DownloadTaskRecord } from '../music/downloads/Download.types';
+import {
+  localImporterService,
+  type ImportedLocalAudioItem,
+} from '../music/importer/LocalImporterService';
 import type { OfflineStoredAssetRecord } from '../music/offline/OfflineDatabase';
 import { offlineManager } from '../music/offline/OfflineManager';
+import type { QualityVersionOption } from '../music/quality/Quality.types';
+import { defaultAcquisitionManager } from '../music/sources/services/AcquisitionManager';
 import { audioSourceResolver } from '../music/sources/services/AudioSourceResolver';
 import type { AudioSourceCandidate } from '../music/sources/types/source.types';
-import { uploadPrivateUserAudioAsset } from '../repositories/audioAssets.repository';
+import {
+  createSignedAudioUrl,
+  fetchUserStorageStats,
+  uploadPrivateUserAudioAsset,
+} from '../repositories/audioAssets.repository';
+import {
+  syncDownloadHistoryToCloud,
+  syncDownloadTaskToCloud,
+  syncQualityReportToCloud,
+  syncStorageUsageSnapshot,
+} from '../repositories/acquisition.repository';
 import { inspectAudioFile } from '../audio/utils/audioMetadata';
 import {
   clearUserHistoryInDb,
@@ -58,7 +79,6 @@ import type {
   OutputDevice,
   Playlist,
   PlaylistVisibility,
-  QualityBadgeType,
   RepeatMode,
   Track,
 } from '../types/velora';
@@ -99,7 +119,10 @@ interface PlayerContextValue {
   outputDevices: OutputDevice[];
   activeOutputDevice: OutputDevice;
   localTracks: Track[];
+  localImportDetails: Record<string, ImportedLocalAudioItem>;
   downloads: DownloadItem[];
+  downloadSnapshot: DownloadManagerSnapshot;
+  supabaseStorageStats: { totalBytes: number; assetCount: number };
   audioEnergy: number;
 
   /* Global overlays */
@@ -174,6 +197,19 @@ interface PlayerContextValue {
   offlineAssets: OfflineStoredAssetRecord[];
   offlineStorageUsage: { usageBytes: number | null; quotaBytes: number | null; storedBytes: number };
   refreshOfflineLibrary: () => Promise<void>;
+  refreshStorageStats: () => Promise<void>;
+  enqueueProviderDownload: (
+    candidate: AudioSourceCandidate,
+    version?: QualityVersionOption
+  ) => Promise<DownloadTaskRecord | null>;
+  pauseDownloadTask: (taskId: string) => Promise<void>;
+  resumeDownloadTask: (taskId: string) => Promise<void>;
+  cancelDownloadTask: (taskId: string) => Promise<void>;
+  retryDownloadTask: (taskId: string) => Promise<void>;
+  clearCompletedDownloads: () => Promise<void>;
+  clearTempDownloadCache: () => Promise<void>;
+  clearDownloadHistory: () => Promise<void>;
+  setDownloadConcurrency: (limit: number) => void;
   downloadTrackOffline: (track: Track) => Promise<boolean>;
   removeOfflineTrack: (trackId: string) => Promise<void>;
   startDemoDownload: (trackId: string) => void;
@@ -306,6 +342,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   eqStateRef.current = eqState;
 
   const [externalOpenTracks, setExternalOpenTracks] = useState<Track[]>([]);
+  const [localImportDetails, setLocalImportDetails] = useState<Record<string, ImportedLocalAudioItem>>({});
+  const [downloadSnapshot, setDownloadSnapshot] = useState<DownloadManagerSnapshot>(() =>
+    defaultDownloadManager.getSnapshot()
+  );
+  const [supabaseStorageStats, setSupabaseStorageStats] = useState<{
+    totalBytes: number;
+    assetCount: number;
+  }>({ totalBytes: 0, assetCount: 0 });
   const [offlineAssets, setOfflineAssets] = useState<OfflineStoredAssetRecord[]>([]);
   const [offlineStorageUsage, setOfflineStorageUsage] = useState<{
     usageBytes: number | null;
@@ -1605,134 +1649,75 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   /* Local Music browser file picker */
   const importLocalFiles = useCallback(
     async (files: FileList | File[]): Promise<number> => {
-      const list = Array.from(files).filter(
-        (f) => f.type.startsWith('audio/') || /\.(mp3|wav|flac|m4a|aac|ogg|opus|alac)$/i.test(f.name)
-      );
-      if (list.length === 0) return 0;
+      const existingSha256Map = new Map<string, string>();
+      Object.entries(localImportDetails).forEach(([tid, item]) => {
+        if (item.sha256) existingSha256Map.set(tid, item.sha256);
+      });
 
-      const created: Track[] = await Promise.all(
-        list.map(async (file, idx) => {
-          const trackId = `local-${Date.now()}-${idx}`;
-          const { objectUrl, metadata } = await audioEngine
-            .getSourceManager()
-            .registerLocalFile(trackId, file);
+      const { imported, skippedUnsupported } = await localImporterService.importFiles({
+        files: Array.from(files),
+        existingTracks: [...localTracks, ...catalogTracks],
+        existingSha256ByTrackId: existingSha256Map,
+      });
 
-          const cleanTitle = file.name.replace(/\.[^.]+$/, '');
-          const probedDuration =
-            metadata.durationSec && metadata.durationSec > 0
-              ? metadata.durationSec
-              : await new Promise<number | null>((resolve) => {
-                  if (typeof Audio === 'undefined') {
-                    resolve(metadata.durationSec ?? null);
-                    return;
-                  }
-                  const probe = new Audio();
-                  probe.preload = 'metadata';
-                  probe.src = objectUrl;
-                  const finish = (dur: number | null) => {
-                    probe.onloadedmetadata = null;
-                    probe.onerror = null;
-                    probe.removeAttribute('src');
-                    resolve(dur);
-                  };
-                  probe.onloadedmetadata = () =>
-                    finish(Number.isFinite(probe.duration) && probe.duration > 0 ? probe.duration : null);
-                  probe.onerror = () => finish(metadata.durationSec ?? null);
-                  window.setTimeout(() => finish(metadata.durationSec ?? null), 500);
-                });
+      if (imported.length === 0) {
+        if (skippedUnsupported.length > 0) {
+          notify(
+            `Skipped ${skippedUnsupported.length} unsupported/empty file(s).`,
+            'warning'
+          );
+        }
+        return 0;
+      }
 
-          const finalDuration =
-            probedDuration ?? metadata.durationSec ?? 0;
+      const registeredTracks: Track[] = [];
+      const detailsPatch: Record<string, ImportedLocalAudioItem> = {};
+      let duplicateCount = 0;
+      let upsampleCount = 0;
 
-          const computedBitrateKbps =
-            metadata.bitrateKbps ??
-            (finalDuration > 0 ? Math.round((file.size * 8) / finalDuration / 1000) : null);
+      for (const item of imported) {
+        const reg = await audioEngine
+          .getSourceManager()
+          .registerLocalFile(item.track.id, item.file);
 
-          const badgeMap: QualityBadgeType[] = [];
-          if (
-            metadata.format === 'FLAC' ||
-            metadata.format === 'WAV' ||
-            metadata.format === 'ALAC' ||
-            metadata.format === 'MP3' ||
-            metadata.format === 'AAC' ||
-            metadata.format === 'Opus'
-          ) {
-            badgeMap.push(metadata.format);
-          } else if (metadata.format === 'M4A') {
-            badgeMap.push(metadata.codec === 'ALAC' ? 'ALAC' : 'AAC');
-          }
-          if (metadata.isLossless) {
-            badgeMap.push('Lossless');
-            if ((metadata.sampleRateHz ?? 0) > 48000 || (metadata.bitDepth ?? 0) > 16) {
-              badgeMap.push('High Resolution');
-            }
-          }
+        const finalTrack: Track = {
+          ...item.track,
+          localObjectUrl: reg.objectUrl,
+        };
+        registeredTracks.push(finalTrack);
+        detailsPatch[finalTrack.id] = {
+          ...item,
+          track: finalTrack,
+        };
 
-          return {
-            id: trackId,
-            title: cleanTitle,
-            artistId: 'local-artist',
-            artistName: 'Local File',
-            albumId: 'local-album',
-            albumTitle: 'Device Selection (Session Only)',
-            durationSec: finalDuration > 0 ? Math.round(finalDuration) : 180,
-            artworkUrl: '/artwork/acoustic-guitar.jpg',
-            genreIds: [],
-            language: 'Instrumental',
-            releaseYear: new Date(file.lastModified).getFullYear(),
-            waveformPeaks: Array.from({ length: 44 }, (_, i) =>
-              Number((0.25 + 0.65 * Math.abs(Math.sin((i + idx) * 0.45))).toFixed(2))
-            ),
-            sourceKind: 'local-file',
-            localObjectUrl: objectUrl,
-            localFile: file,
-            audioProperties: {
-              format: metadata.format,
-              codec: metadata.codec,
-              container: metadata.container,
-              sampleRateHz: metadata.sampleRateHz,
-              bitDepth: metadata.bitDepth,
-              channels: metadata.channels,
-              bitrateKbps: computedBitrateKbps,
-              fileSizeBytes: file.size,
-              durationSec: finalDuration > 0 ? finalDuration : null,
-              sourceType: 'local-file',
-              isLossless: metadata.isLossless,
-              verifiedBySignature: metadata.verifiedBySignature,
-              seekable: true,
-              outputSampleRateHz: null,
-              outputBitDepthLabel: '32-bit float (Browser Web Audio mix)',
-              isProcessedThroughEq: false,
-              notes: metadata.notes,
-            },
-            audioMetadata: {
-              codec: metadata.codec,
-              bitDepth: metadata.bitDepth ? `${metadata.bitDepth}-bit` : 'Unknown',
-              sampleRate: metadata.sampleRateHz
-                ? `${(metadata.sampleRateHz / 1000).toFixed(1).replace(/\.0$/, '')} kHz`
-                : 'Unknown',
-              bitrate: computedBitrateKbps ? `${computedBitrateKbps} kbps` : 'Unknown',
-              fileSize: formatFileSize(file.size),
-              audioSource: 'Browser File Picker (Local)',
-              playbackFormat: `${metadata.container}${metadata.verifiedBySignature ? ' (Verified Header)' : ''}`,
-              badges: badgeMap,
-              isDemonstration: false,
-              channels: metadata.channels,
-              sampleRateHz: metadata.sampleRateHz,
-              bitDepthNum: metadata.bitDepth,
-              verifiedBySignature: metadata.verifiedBySignature,
-              fileSizeBytes: file.size,
-              notes: metadata.notes,
-            },
-          } satisfies Track;
-        })
-      );
+        if (item.duplicateOutcome.relationship === 'identical_file') {
+          duplicateCount += 1;
+        }
+        if (item.qualityReport.suspiciousUpsample) {
+          upsampleCount += 1;
+        }
+        if (isAuthenticated && user?.id) {
+          void syncQualityReportToCloud({
+            userId: user.id,
+            trackExternalId: finalTrack.id,
+            sha256: item.sha256,
+            report: item.qualityReport,
+          });
+        }
+      }
 
-      setLocalTracks((prev) => [...created, ...prev]);
-      notify(`Loaded ${created.length} local audio ${created.length === 1 ? 'file' : 'files'}`, 'success');
-      return created.length;
+      setLocalTracks((prev) => [...registeredTracks, ...prev]);
+      setLocalImportDetails((prev) => ({ ...prev, ...detailsPatch }));
+
+      const parts = [
+        `Loaded ${registeredTracks.length} local ${registeredTracks.length === 1 ? 'file' : 'files'}`,
+      ];
+      if (duplicateCount > 0) parts.push(`${duplicateCount} identical SHA-256 detected`);
+      if (upsampleCount > 0) parts.push(`${upsampleCount} suspicious upsample flagged`);
+      notify(parts.join(' • '), duplicateCount > 0 || upsampleCount > 0 ? 'warning' : 'success');
+      return registeredTracks.length;
     },
-    [notify]
+    [catalogTracks, isAuthenticated, localImportDetails, localTracks, notify, user?.id]
   );
 
   const removeLocalTrack = useCallback((trackId: string) => {
@@ -1757,9 +1742,71 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const refreshStorageStats = useCallback(async () => {
+    await refreshOfflineLibrary();
+    if (isAuthenticated && user?.id) {
+      const stats = await fetchUserStorageStats(user.id);
+      setSupabaseStorageStats(stats);
+      const summary = await offlineManager.getStorageSummary();
+      const dlSnap = defaultDownloadManager.getSnapshot();
+      void syncStorageUsageSnapshot({
+        userId: user.id,
+        offlineAssetBytes: summary.storedBytes,
+        offlineAssetCount: summary.storedCount,
+        tempCacheBytes: dlSnap.tempCacheBytes,
+        supabaseStorageBytes: stats.totalBytes,
+        supabaseAssetCount: stats.assetCount,
+        browserQuotaBytes: summary.estimate.quotaBytes,
+      });
+    } else {
+      setSupabaseStorageStats({ totalBytes: 0, assetCount: 0 });
+    }
+  }, [isAuthenticated, refreshOfflineLibrary, user?.id]);
+
   useEffect(() => {
-    void refreshOfflineLibrary();
-  }, [refreshOfflineLibrary]);
+    void defaultDownloadManager.initialize();
+    const unsub = defaultDownloadManager.subscribe((snap) => {
+      setDownloadSnapshot(snap);
+    });
+    return () => {
+      unsub();
+    };
+  }, []);
+
+  useEffect(() => {
+    defaultDownloadManager.setHooks({
+      refreshSignedUrl: async ({ task }) => {
+        if (!task.storagePath) return null;
+        try {
+          const signed = await createSignedAudioUrl(
+            task.storagePath,
+            task.storageBucket ?? 'user-audio',
+            1800
+          );
+          return { url: signed.signedUrl, expiresAtMs: signed.expiresAtMs };
+        } catch {
+          return null;
+        }
+      },
+      onTaskPersisted: async (task) => {
+        if (isAuthenticated && user?.id) {
+          await syncDownloadTaskToCloud(user.id, task);
+        }
+      },
+      onHistoryPersisted: async (entry) => {
+        if (isAuthenticated && user?.id) {
+          await syncDownloadHistoryToCloud(user.id, entry);
+        }
+      },
+      onAssetVerified: async () => {
+        await refreshStorageStats();
+      },
+    });
+  }, [isAuthenticated, refreshStorageStats, user?.id]);
+
+  useEffect(() => {
+    void refreshStorageStats();
+  }, [refreshStorageStats]);
 
   const registerExternalTrack = useCallback((candidate: AudioSourceCandidate): Track => {
     const badge = candidate.quality?.isLossless
@@ -1949,6 +1996,74 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     [notify, refreshOfflineLibrary]
   );
 
+  const enqueueProviderDownload = useCallback(
+    async (
+      candidate: AudioSourceCandidate,
+      version?: QualityVersionOption
+    ): Promise<DownloadTaskRecord | null> => {
+      try {
+        registerExternalTrack(candidate);
+        const task = await defaultAcquisitionManager.downloadCandidateVersion(
+          candidate,
+          version
+        );
+        notify(
+          `Queued download: "${candidate.title}" (${task.selectedFormat})`,
+          'info'
+        );
+        return task;
+      } catch (err) {
+        const msg =
+          err && typeof err === 'object' && 'message' in err
+            ? String((err as { message: unknown }).message)
+            : 'Download rejected or unsupported.';
+        notify(msg, 'warning');
+        return null;
+      }
+    },
+    [notify, registerExternalTrack]
+  );
+
+  const pauseDownloadTask = useCallback(async (taskId: string) => {
+    await defaultDownloadManager.pauseDownload(taskId);
+  }, []);
+
+  const resumeDownloadTask = useCallback(async (taskId: string) => {
+    await defaultDownloadManager.resumeDownload(taskId);
+  }, []);
+
+  const cancelDownloadTask = useCallback(
+    async (taskId: string) => {
+      await defaultDownloadManager.cancelDownload(taskId);
+      notify('Download cancelled and temporary chunks removed.', 'info');
+    },
+    [notify]
+  );
+
+  const retryDownloadTask = useCallback(async (taskId: string) => {
+    await defaultDownloadManager.retryDownload(taskId);
+  }, []);
+
+  const clearCompletedDownloads = useCallback(async () => {
+    await defaultDownloadManager.clearCompleted();
+    notify('Cleared finished transfers from active queue.', 'info');
+  }, [notify]);
+
+  const clearTempDownloadCache = useCallback(async () => {
+    await defaultDownloadManager.clearTempData();
+    await refreshStorageStats();
+    notify('Cleared abandoned temporary download chunks.', 'success');
+  }, [notify, refreshStorageStats]);
+
+  const clearDownloadHistory = useCallback(async () => {
+    await defaultDownloadManager.clearHistory();
+    notify('Cleared download history.', 'info');
+  }, [notify]);
+
+  const setDownloadConcurrency = useCallback((limit: number) => {
+    defaultDownloadManager.setConcurrency(limit);
+  }, []);
+
   /* Honest demo download queue */
   const startDemoDownload = useCallback(
     (trackId: string) => {
@@ -2069,7 +2184,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         outputDevices,
         activeOutputDevice,
         localTracks,
+        localImportDetails,
         downloads,
+        downloadSnapshot,
+        supabaseStorageStats,
         audioEnergy,
         isNowPlayingOpen,
         openNowPlaying,
@@ -2128,6 +2246,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         offlineAssets,
         offlineStorageUsage,
         refreshOfflineLibrary,
+        refreshStorageStats,
+        enqueueProviderDownload,
+        pauseDownloadTask,
+        resumeDownloadTask,
+        cancelDownloadTask,
+        retryDownloadTask,
+        clearCompletedDownloads,
+        clearTempDownloadCache,
+        clearDownloadHistory,
+        setDownloadConcurrency,
         downloadTrackOffline,
         removeOfflineTrack,
         startDemoDownload,

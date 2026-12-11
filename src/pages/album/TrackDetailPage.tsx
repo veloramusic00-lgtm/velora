@@ -13,6 +13,7 @@ export function TrackDetailPage() {
   const { id } = useParams<{ id: string }>();
   const {
     allTracks,
+    localImportDetails,
     playTrack,
     addToQueue,
     isLiked,
@@ -22,6 +23,7 @@ export function TrackDetailPage() {
     downloadTrackOffline,
     offlineAssets,
   } = usePlayer();
+  const importDetails = localImportDetails[id ?? ''];
 
   const [checkingMb, setCheckingMb] = useState(false);
   const [mbCandidate, setMbCandidate] = useState<MetadataMatchCandidate | null>(null);
@@ -196,6 +198,48 @@ export function TrackDetailPage() {
         )}
         {mbStatusText && (
           <div style={{ fontSize: 12, color: 'var(--v-text-secondary)' }}>{mbStatusText}</div>
+        )}
+      </section>
+
+      <section className="v-card" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <h2 style={{ fontSize: 17, fontWeight: 600 }}>Audio Technical Report (Reported vs Verified)</h2>
+        <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12 }}>
+          <div>
+            <dt style={{ fontSize: 11, color: 'var(--v-text-muted)' }}>Codec &amp; Container</dt>
+            <dd style={{ margin: '2px 0 0', fontSize: 13, fontWeight: 500 }}>
+              {track.audioMetadata.codec} ({track.audioMetadata.playbackFormat})
+            </dd>
+          </div>
+          <div>
+            <dt style={{ fontSize: 11, color: 'var(--v-text-muted)' }}>Sample Rate &amp; Bit Depth</dt>
+            <dd style={{ margin: '2px 0 0', fontSize: 13, fontWeight: 500 }}>
+              {track.audioMetadata.sampleRate} • {track.audioMetadata.bitDepth}
+            </dd>
+          </div>
+          <div>
+            <dt style={{ fontSize: 11, color: 'var(--v-text-muted)' }}>Signature Verification</dt>
+            <dd style={{ margin: '2px 0 0', fontSize: 13, fontWeight: 500 }}>
+              {track.audioMetadata.verifiedBySignature
+                ? 'Verified Binary Header'
+                : 'Metadata / Stream Header Only'}
+            </dd>
+          </div>
+          <div>
+            <dt style={{ fontSize: 11, color: 'var(--v-text-muted)' }}>Quality Classification</dt>
+            <dd style={{ margin: '2px 0 0', fontSize: 13, fontWeight: 500 }}>
+              {importDetails?.qualityReport.qualityLabel ??
+                (track.audioMetadata.badges.includes('High Resolution')
+                  ? 'Hi-Res Lossless'
+                  : track.audioMetadata.badges.includes('Lossless')
+                    ? 'Lossless'
+                    : track.audioMetadata.codec)}
+            </dd>
+          </div>
+        </dl>
+        {importDetails?.qualityReport.suspiciousUpsample && (
+          <div style={{ fontSize: 12, color: 'var(--v-warning)' }}>
+            Upsample Check: {importDetails.qualityReport.suspiciousReasons.join(' ')}
+          </div>
         )}
       </section>
     </div>

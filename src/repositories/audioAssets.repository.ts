@@ -7,6 +7,9 @@ export type StorageProviderKind =
   | 'internet-archive'
   | 'audius'
   | 'jamendo'
+  | 'bandcamp'
+  | 'qobuz'
+  | 'soundcloud'
   | 'authorized-https';
 
 export interface StoredAudioAssetRecord {
@@ -207,6 +210,69 @@ export async function fetchAccessibleAudioAssets(userId?: string | null): Promis
     return [];
   }
   return (data ?? []).map(mapDbAsset);
+}
+
+export async function fetchUserStorageStats(userId: string): Promise<{
+  totalBytes: number;
+  assetCount: number;
+}> {
+  const supabase = getOptionalSupabaseClient();
+  if (!supabase) return { totalBytes: 0, assetCount: 0 };
+
+  const { data, error } = await supabase
+    .from('audio_assets')
+    .select('file_size_bytes')
+    .eq('owner_user_id', userId)
+    .eq('storage_provider', 'supabase-storage');
+
+  if (error) {
+    logBackendError('audioAssets.storageStats', error);
+    return { totalBytes: 0, assetCount: 0 };
+  }
+
+  const rows = data ?? [];
+  const totalBytes = rows.reduce((sum, row) => sum + (Number(row.file_size_bytes) || 0), 0);
+  return { totalBytes, assetCount: rows.length };
+}
+
+export async function deletePrivateUserAudioAsset(params: {
+  userId: string;
+  assetId: string;
+  storagePath?: string | null;
+}): Promise<boolean> {
+  const supabase = getSupabaseClient();
+  if (params.storagePath) {
+    const { error: rmErr } = await supabase.storage
+      .from('user-audio')
+      .remove([params.storagePath]);
+    if (rmErr) {
+      logBackendError('audioStorage.remove', rmErr);
+    }
+  }
+
+  const { error: dbErr } = await supabase
+    .from('audio_assets')
+    .delete()
+    .eq('id', params.assetId)
+    .eq('owner_user_id', params.userId);
+
+  if (dbErr) {
+    throw logBackendError('audioAssets.delete', dbErr);
+  }
+  return true;
+}
+
+export async function uploadPrivateUserAudioAssetWithProgress(params: {
+  userId: string;
+  file: File;
+  headerMetadata: ParsedAudioHeaderMetadata;
+  trackUuid?: string | null;
+  onProgress?: (pct: number) => void;
+}): Promise<StoredAudioAssetRecord> {
+  params.onProgress?.(10);
+  const record = await uploadPrivateUserAudioAsset(params);
+  params.onProgress?.(100);
+  return record;
 }
 
 function mapDbAsset(row: Record<string, unknown>): StoredAudioAssetRecord {
