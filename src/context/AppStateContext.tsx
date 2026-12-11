@@ -1,7 +1,36 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { ALBUMS, ARTISTS } from '../data/catalog';
-import type { AppSettings, ToastMessage, Track, UserProfile } from '../types/velora';
+import { logBackendError } from '../lib/supabase';
+import {
+  fetchOwnProfile,
+  registerCurrentDevice,
+  updateOwnProfile,
+  type ProfileUpdatePatch,
+} from '../repositories/profile.repository';
+import {
+  fetchUserSettingsFromDb,
+  saveUserSettingsToDb,
+} from '../repositories/settings.repository';
+import { uploadUserImageAsset } from '../repositories/storage.repository';
+import type {
+  AppSettings,
+  EqualizerState,
+  ThemeId,
+  ToastMessage,
+  Track,
+  UserProfile,
+} from '../types/velora';
 import { readStorage, writeStorage } from '../utils/format';
+import { useAuthContext } from './AuthContext';
+import { useTheme } from './ThemeContext';
 
 export interface ContextMenuState {
   track: Track;
@@ -14,9 +43,15 @@ interface AppStateContextValue {
   completeOnboarding: () => void;
   resetOnboarding: () => void;
   profile: UserProfile;
-  updateProfile: (patch: Partial<UserProfile>) => void;
+  isProfileLoading: boolean;
+  isUploadingAvatar: boolean;
+  currentDeviceId: string | null;
+  remoteEqState: Partial<EqualizerState> | null;
+  updateProfile: (patch: Partial<UserProfile> & ProfileUpdatePatch) => Promise<boolean>;
+  uploadProfileAvatar: (file: File) => Promise<boolean>;
   settings: AppSettings;
   updateSettings: <K extends keyof AppSettings>(section: K, patch: Partial<AppSettings[K]>) => void;
+  persistCloudPreferences: (eqState: EqualizerState) => void;
   resetSettings: () => void;
   followedArtistIds: string[];
   toggleFollowArtist: (artistId: string, artistName: string) => void;
@@ -47,7 +82,7 @@ const DEFAULT_PROFILE: UserProfile = {
   memberSince: '2026',
 };
 
-const DEFAULT_SETTINGS: AppSettings = {
+export const DEFAULT_APP_SETTINGS: AppSettings = {
   general: {
     language: 'English',
     startScreen: 'Home',
@@ -92,9 +127,19 @@ const DEFAULT_SETTINGS: AppSettings = {
   },
 };
 
+const DEFAULT_EQ_SNAPSHOT: EqualizerState = {
+  enabled: true,
+  activePresetId: 'flat',
+  gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  customPresets: [],
+};
+
 const AppStateContext = createContext<AppStateContextValue | null>(null);
 
 export function AppStateProvider({ children }: { children: ReactNode }) {
+  const { user, isAuthenticated } = useAuthContext();
+  const { theme, setTheme } = useTheme();
+
   const [onboardingCompleted, setOnboardingCompleted] = useState<boolean>(() =>
     readStorage<boolean>('velora_onboarding_done_v1', false)
   );
@@ -102,7 +147,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     readStorage<UserProfile>('velora_profile_v1', DEFAULT_PROFILE)
   );
   const [settings, setSettings] = useState<AppSettings>(() =>
-    readStorage<AppSettings>('velora_settings_v1', DEFAULT_SETTINGS)
+    readStorage<AppSettings>('velora_settings_v1', DEFAULT_APP_SETTINGS)
   );
   const [followedArtistIds, setFollowedArtistIds] = useState<string[]>(() =>
     readStorage<string[]>(
@@ -122,22 +167,53 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [addToPlaylistTrack, setAddToPlaylistTrack] = useState<Track | null>(null);
+  const [isProfileLoading, setIsProfileLoading] = useState(false);
+  const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+  const [currentDeviceId, setCurrentDeviceId] = useState<string | null>(null);
+  const [remoteEqState, setRemoteEqState] = useState<Partial<EqualizerState> | null>(null);
+
+  const eqLatestRef = useRef<EqualizerState>(readStorage<EqualizerState>('velora_eq_v1', DEFAULT_EQ_SNAPSHOT));
+  const settingsTimerRef = useRef<number | null>(null);
+  const hydratedUidRef = useRef<string | null>(null);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
+  const recentSearchesRef = useRef(recentSearches);
+  recentSearchesRef.current = recentSearches;
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const notify = useCallback(
+    (text: string, tone: ToastMessage['tone'] = 'info') => {
+      if (!settingsRef.current.notifications.showActionToasts) return;
+      const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      setToasts((prev) => [...prev.slice(-3), { id, text, tone }]);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 3000);
+    },
+    []
+  );
+
+  // Persist guest local storage only when not logged in so multi-account state never pollutes guest cache
+  useEffect(() => {
+    if (!isAuthenticated) writeStorage('velora_onboarding_done_v1', onboardingCompleted);
+  }, [onboardingCompleted, isAuthenticated]);
 
   useEffect(() => {
-    writeStorage('velora_onboarding_done_v1', onboardingCompleted);
-  }, [onboardingCompleted]);
+    if (!isAuthenticated) writeStorage('velora_profile_v1', profile);
+  }, [profile, isAuthenticated]);
 
   useEffect(() => {
-    writeStorage('velora_profile_v1', profile);
-  }, [profile]);
-
-  useEffect(() => {
-    writeStorage('velora_settings_v1', settings);
+    if (!isAuthenticated) writeStorage('velora_settings_v1', settings);
     document.documentElement.setAttribute(
       'data-reduced-motion',
       settings.appearance.reducedMotionOverride ? 'true' : 'false'
     );
-  }, [settings]);
+  }, [settings, isAuthenticated]);
 
   useEffect(() => {
     writeStorage('velora_followed_artists_v1', followedArtistIds);
@@ -148,46 +224,211 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   }, [savedAlbumIds]);
 
   useEffect(() => {
-    writeStorage('velora_recent_searches_v1', recentSearches);
-  }, [recentSearches]);
+    if (!isAuthenticated) writeStorage('velora_recent_searches_v1', recentSearches);
+  }, [recentSearches, isAuthenticated]);
 
-  const dismissToast = useCallback((id: string) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-  }, []);
+  // Hydrate or purge account state whenever auth user changes
+  useEffect(() => {
+    const uid = user?.id ?? null;
 
-  const notify = useCallback(
-    (text: string, tone: ToastMessage['tone'] = 'info') => {
-      if (!settings.notifications.showActionToasts) return;
-      const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      setToasts((prev) => [...prev.slice(-3), { id, text, tone }]);
-      window.setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 3000);
+    if (!uid || !isAuthenticated) {
+      if (hydratedUidRef.current !== null) {
+        hydratedUidRef.current = null;
+        setCurrentDeviceId(null);
+        setRemoteEqState(null);
+        setProfile(readStorage<UserProfile>('velora_profile_v1', DEFAULT_PROFILE));
+        setSettings(readStorage<AppSettings>('velora_settings_v1', DEFAULT_APP_SETTINGS));
+        setOnboardingCompleted(readStorage<boolean>('velora_onboarding_done_v1', false));
+        setRecentSearches(
+          readStorage<string[]>('velora_recent_searches_v1', ['Midnight Confessions', 'Meera Sen', 'Raga Yaman'])
+        );
+      }
+      return;
+    }
+
+    if (hydratedUidRef.current === uid) return;
+    hydratedUidRef.current = uid;
+    let cancelled = false;
+    setIsProfileLoading(true);
+    // Clear prior user display immediately on switch
+    const email = user?.email ?? '';
+    setProfile({
+      id: uid,
+      displayName: (user?.user_metadata?.full_name as string | undefined) || email.split('@')[0] || 'Listener',
+      handle: `@${(email.split('@')[0] || 'listener').toLowerCase()}`,
+      email,
+      avatarUrl: (user?.user_metadata?.avatar_url as string | undefined) || '/artwork/user-avatar.jpg',
+      accountMode: 'Supabase Account',
+      favouriteGenres: [],
+      memberSince: '2026',
+    });
+
+    void Promise.all([
+      fetchOwnProfile(uid, email),
+      fetchUserSettingsFromDb(uid),
+      registerCurrentDevice(uid),
+    ])
+      .then(([profileRes, dbSettings, deviceId]) => {
+        if (cancelled) return;
+        if (profileRes.profile) {
+          setProfile(profileRes.profile);
+          setOnboardingCompleted(true);
+        }
+        if (deviceId) {
+          setCurrentDeviceId(deviceId);
+        }
+        if (dbSettings) {
+          setTheme(dbSettings.theme);
+          setSettings((prev) => ({
+            ...prev,
+            general: { ...prev.general, ...dbSettings.settings.general },
+            appearance: { ...prev.appearance, ...dbSettings.settings.appearance, theme: dbSettings.theme },
+            playback: { ...prev.playback, ...dbSettings.settings.playback },
+            audioQuality: { ...prev.audioQuality, ...dbSettings.settings.audioQuality },
+            library: { ...prev.library, ...dbSettings.settings.library },
+            notifications: { ...prev.notifications, ...dbSettings.settings.notifications },
+            privacy: { ...prev.privacy, ...dbSettings.settings.privacy },
+          }));
+          setRemoteEqState(dbSettings.eqState);
+          if (dbSettings.recentSearches) {
+            setRecentSearches(dbSettings.recentSearches);
+          }
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        const normalized = logBackendError('appState.hydrate', err);
+        notify(normalized.message, 'error');
+      })
+      .finally(() => {
+        if (!cancelled) setIsProfileLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user, isAuthenticated, notify, setTheme]);
+
+  const scheduleCloudSettingsSync = useCallback(
+    (nextTheme: typeof themeRef.current, nextSettings: AppSettings, nextEq: EqualizerState, nextSearches: string[]) => {
+      if (!isAuthenticated || !user?.id) return;
+      if (settingsTimerRef.current) window.clearTimeout(settingsTimerRef.current);
+      const targetUserId = user.id;
+      settingsTimerRef.current = window.setTimeout(() => {
+        void saveUserSettingsToDb({
+          userId: targetUserId,
+          theme: nextTheme,
+          settings: nextSettings,
+          eqState: nextEq,
+          recentSearches: nextSearches,
+        }).catch((err) => {
+          const normalized = logBackendError('settings.debouncedSync', err);
+          notify(normalized.message, 'error');
+        });
+      }, 550);
     },
-    [settings.notifications.showActionToasts]
+    [isAuthenticated, user?.id, notify]
   );
 
-  const completeOnboarding = useCallback(() => setOnboardingCompleted(true), []);
+  const persistCloudPreferences = useCallback(
+    (eqState: EqualizerState) => {
+      eqLatestRef.current = eqState;
+      scheduleCloudSettingsSync(themeRef.current, settingsRef.current, eqState, recentSearchesRef.current);
+    },
+    [scheduleCloudSettingsSync]
+  );
+
+  const completeOnboarding = useCallback(() => {
+    setOnboardingCompleted(true);
+    if (isAuthenticated && user?.id) {
+      void updateOwnProfile(user.id, user.email ?? '', { onboardingCompleted: true }).catch(() => {});
+    }
+  }, [isAuthenticated, user?.id, user?.email]);
+
   const resetOnboarding = useCallback(() => setOnboardingCompleted(false), []);
 
-  const updateProfile = useCallback((patch: Partial<UserProfile>) => {
-    setProfile((prev) => ({ ...prev, ...patch }));
-  }, []);
+  const updateProfile = useCallback(
+    async (patch: Partial<UserProfile> & ProfileUpdatePatch): Promise<boolean> => {
+      const prevSnapshot = profile;
+      setProfile((prev) => ({ ...prev, ...patch }));
+
+      if (!isAuthenticated || !user?.id) return true;
+
+      try {
+        const updated = await updateOwnProfile(user.id, user.email ?? '', {
+          displayName: patch.displayName,
+          username: patch.username,
+          bio: patch.bio,
+          countryCode: patch.countryCode,
+          avatarUrl: patch.avatarUrl,
+          favouriteGenres: patch.favouriteGenres,
+          onboardingCompleted: patch.onboardingCompleted,
+        });
+        setProfile(updated);
+        return true;
+      } catch (err) {
+        setProfile(prevSnapshot);
+        const normalized = logBackendError('profile.update', err);
+        notify(normalized.message, 'error');
+        return false;
+      }
+    },
+    [isAuthenticated, user?.id, user?.email, profile, notify]
+  );
+
+  const uploadProfileAvatar = useCallback(
+    async (file: File): Promise<boolean> => {
+      if (!isAuthenticated || !user?.id) {
+        notify('Sign in to upload a cloud profile avatar.', 'warning');
+        return false;
+      }
+      setIsUploadingAvatar(true);
+      try {
+        const { publicUrl } = await uploadUserImageAsset({
+          bucket: 'avatars',
+          userId: user.id,
+          file,
+          assetPrefix: 'avatar',
+          previousUrl: profile.avatarUrl,
+        });
+        const ok = await updateProfile({ avatarUrl: publicUrl });
+        if (ok) notify('Profile photo updated', 'success');
+        return ok;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to upload avatar.';
+        notify(msg, 'error');
+        return false;
+      } finally {
+        setIsUploadingAvatar(false);
+      }
+    },
+    [isAuthenticated, user?.id, profile.avatarUrl, updateProfile, notify]
+  );
 
   const updateSettings = useCallback(
     <K extends keyof AppSettings>(section: K, patch: Partial<AppSettings[K]>) => {
-      setSettings((prev) => ({
-        ...prev,
-        [section]: { ...prev[section], ...patch },
-      }));
+      setSettings((prev) => {
+        const next: AppSettings = {
+          ...prev,
+          [section]: { ...prev[section], ...patch },
+        };
+        const nextTheme: ThemeId =
+          section === 'appearance' && 'theme' in patch && patch.theme
+            ? (patch.theme as ThemeId)
+            : themeRef.current;
+        scheduleCloudSettingsSync(nextTheme, next, eqLatestRef.current, recentSearchesRef.current);
+        return next;
+      });
     },
-    []
+    [scheduleCloudSettingsSync]
   );
 
   const resetSettings = useCallback(() => {
-    setSettings(DEFAULT_SETTINGS);
+    setSettings(DEFAULT_APP_SETTINGS);
+    setTheme('velora-crimson');
+    scheduleCloudSettingsSync('velora-crimson', DEFAULT_APP_SETTINGS, eqLatestRef.current, recentSearchesRef.current);
     notify('Settings reset to defaults', 'info');
-  }, [notify]);
+  }, [notify, setTheme, scheduleCloudSettingsSync]);
 
   const toggleFollowArtist = useCallback(
     (artistId: string, artistName: string) => {
@@ -214,16 +455,21 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const addRecentSearch = useCallback(
     (query: string) => {
       const trimmed = query.trim();
-      if (!trimmed || !settings.privacy.saveRecentSearches) return;
-      setRecentSearches((prev) => [trimmed, ...prev.filter((q) => q.toLowerCase() !== trimmed.toLowerCase())].slice(0, 8));
+      if (!trimmed || !settingsRef.current.privacy.saveRecentSearches) return;
+      setRecentSearches((prev) => {
+        const next = [trimmed, ...prev.filter((q) => q.toLowerCase() !== trimmed.toLowerCase())].slice(0, 8);
+        scheduleCloudSettingsSync(themeRef.current, settingsRef.current, eqLatestRef.current, next);
+        return next;
+      });
     },
-    [settings.privacy.saveRecentSearches]
+    [scheduleCloudSettingsSync]
   );
 
   const clearRecentSearches = useCallback(() => {
     setRecentSearches([]);
+    scheduleCloudSettingsSync(themeRef.current, settingsRef.current, eqLatestRef.current, []);
     notify('Search history cleared', 'info');
-  }, [notify]);
+  }, [notify, scheduleCloudSettingsSync]);
 
   const openContextMenu = useCallback((track: Track, x: number, y: number) => {
     setContextMenu({ track, x, y });
@@ -240,9 +486,15 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         completeOnboarding,
         resetOnboarding,
         profile,
+        isProfileLoading,
+        isUploadingAvatar,
+        currentDeviceId,
+        remoteEqState,
         updateProfile,
+        uploadProfileAvatar,
         settings,
         updateSettings,
+        persistCloudPreferences,
         resetSettings,
         followedArtistIds,
         toggleFollowArtist,

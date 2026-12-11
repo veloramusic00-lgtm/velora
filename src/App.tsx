@@ -12,12 +12,16 @@ import { TechnicalAudioModal } from './components/player/TechnicalAudioModal';
 import { ContextMenu } from './components/ui/ContextMenu';
 import { ToastRegion } from './components/ui/ToastRegion';
 import { AppStateProvider, useAppState } from './context/AppStateContext';
+import { AuthProvider } from './context/AuthContext';
 import { PlayerProvider, usePlayer } from './context/PlayerContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { AlbumDetailPage } from './pages/album/AlbumDetailPage';
 import { TrackDetailPage } from './pages/album/TrackDetailPage';
 import { ArtistDetailPage } from './pages/artist/ArtistDetailPage';
 import { AudioCentrePage } from './pages/audio/AudioCentrePage';
+import { AuthCallbackPage } from './pages/auth/AuthCallbackPage';
+import { AuthPage } from './pages/auth/AuthPage';
+import { ResetPasswordPage } from './pages/auth/ResetPasswordPage';
 import {
   CollectionListPage,
   ExplorePage,
@@ -175,6 +179,9 @@ function AppRoutes() {
   return (
     <>
       <Routes>
+        <Route path="/auth" element={<AuthPage />} />
+        <Route path="/auth/callback" element={<AuthCallbackPage />} />
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
         <Route path="/onboarding" element={<OnboardingPage />} />
         <Route
           path="/"
@@ -359,13 +366,15 @@ function AppRoutes() {
 export function App() {
   return (
     <ThemeProvider>
-      <AppStateProvider>
-        <PlayerProvider>
-          <BrowserRouter>
-            <AppRoutes />
-          </BrowserRouter>
-        </PlayerProvider>
-      </AppStateProvider>
+      <AuthProvider>
+        <AppStateProvider>
+          <PlayerProvider>
+            <BrowserRouter>
+              <AppRoutes />
+            </BrowserRouter>
+          </PlayerProvider>
+        </AppStateProvider>
+      </AuthProvider>
     </ThemeProvider>
   );
 }

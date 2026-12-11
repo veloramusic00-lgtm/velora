@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AlbumCard, ArtistCard, PlaylistCard } from '../../components/music/MediaCard';
 import { TrackRow } from '../../components/music/TrackRow';
 import { DialogModal } from '../../components/ui/DialogModal';
+import { TrackListSkeleton } from '../../components/ui/Skeletons';
 import { useAppState } from '../../context/AppStateContext';
 import { usePlayer } from '../../context/PlayerContext';
 import { ALBUMS, ARTISTS } from '../../data/catalog';
@@ -18,7 +19,7 @@ export function LibraryPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const { savedAlbumIds, followedArtistIds, settings } = useAppState();
-  const { allTracks, playlists, likedTrackIds, createPlaylist } = usePlayer();
+  const { allTracks, playlists, likedTrackIds, isLoadingLibrary, createPlaylist } = usePlayer();
 
   const tab = (searchParams.get('tab') as LibraryTab) || 'all';
   const [sortBy, setSortBy] = useState<SortMode>('recent');
@@ -206,7 +207,9 @@ export function LibraryPage() {
           <div className="v-section-head">
             <h2 className="v-section-head__title">Playlists ({filteredPlaylists.length})</h2>
           </div>
-          {filteredPlaylists.length === 0 ? (
+          {isLoadingLibrary ? (
+            <TrackListSkeleton rows={3} />
+          ) : filteredPlaylists.length === 0 ? (
             <div className="v-card" style={{ padding: 24, textAlign: 'center' }}>
               <div style={{ fontWeight: 600 }}>No playlists match</div>
               <button type="button" className="v-btn v-btn--primary" style={{ marginTop: 10 }} onClick={() => setCreateOpen(true)}>

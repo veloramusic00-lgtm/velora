@@ -14,6 +14,8 @@ export type RepeatMode = 'off' | 'all' | 'one';
 
 export type AudioSourceKind = 'demo-synth' | 'local-file';
 
+export type PlaylistVisibility = 'private' | 'unlisted' | 'public';
+
 export interface AudioMetadata {
   codec: string;
   bitDepth: string;
@@ -29,6 +31,7 @@ export interface AudioMetadata {
 
 export interface Track {
   id: string;
+  dbId?: string;
   title: string;
   artistId: string;
   artistName: string;
@@ -89,6 +92,12 @@ export interface Album {
 
 export interface Playlist {
   id: string;
+  dbId?: string;
+  slug?: string | null;
+  userId?: string | null;
+  visibility?: PlaylistVisibility;
+  shareToken?: string | null;
+  isSystem?: boolean;
   title: string;
   description: string;
   creatorName: string;
@@ -133,11 +142,14 @@ export interface PlaybackQueue {
 
 export interface UserProfile {
   id: string;
+  username?: string | null;
+  bio?: string;
+  countryCode?: string | null;
   displayName: string;
   handle: string;
   email: string;
   avatarUrl: string;
-  accountMode: 'Local Demo Profile' | 'Local Guest';
+  accountMode: 'Supabase Account' | 'Local Demo Profile' | 'Local Guest';
   favouriteGenres: string[];
   memberSince: string;
 }
@@ -147,6 +159,7 @@ export interface ListeningHistoryEntry {
   trackId: string;
   playedAtIso: string;
   durationListenedSec: number;
+  completed?: boolean;
 }
 
 export type EqualizerBandFreq =

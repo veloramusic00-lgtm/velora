@@ -5,6 +5,7 @@ import { DacInfoPanel } from '../../components/audio/DacInfoPanel';
 import { EqualizerPanel } from '../../components/audio/EqualizerPanel';
 import { OutputDevicesPanel } from '../../components/audio/OutputDevicesPanel';
 import { useAppState } from '../../context/AppStateContext';
+import { useAuthContext } from '../../context/AuthContext';
 import { usePlayer } from '../../context/PlayerContext';
 import { useTheme } from '../../context/ThemeContext';
 
@@ -27,6 +28,7 @@ type SettingsCategory = (typeof CATEGORIES)[number];
 
 export function SettingsPage() {
   const navigate = useNavigate();
+  const { isAuthenticated } = useAuthContext();
   const { theme, setTheme } = useTheme();
   const { settings, updateSettings, resetSettings, resetOnboarding, clearRecentSearches, notify } = useAppState();
   const { clearListeningHistory, localTracks } = usePlayer();
@@ -38,7 +40,8 @@ export function SettingsPage() {
         <div>
           <h1 style={{ fontSize: 28, fontWeight: 600, letterSpacing: '-0.02em' }}>Settings</h1>
           <p style={{ fontSize: 13, color: 'var(--v-text-secondary)' }}>
-            All 12 VELORA preference categories with persistent local state.
+            All 12 VELORA preference categories •{' '}
+            {isAuthenticated ? 'Cloud synchronized to your Supabase account.' : 'Stored locally in guest mode.'}
           </p>
         </div>
         <button type="button" className="v-btn v-btn--secondary" onClick={resetSettings}>

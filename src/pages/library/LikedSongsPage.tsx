@@ -1,11 +1,12 @@
 import { Heart, Play, Shuffle } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { TrackRow } from '../../components/music/TrackRow';
+import { TrackListSkeleton } from '../../components/ui/Skeletons';
 import { usePlayer } from '../../context/PlayerContext';
 import { formatTotalCollectionDuration } from '../../utils/format';
 
 export function LikedSongsPage() {
-  const { likedTrackIds, getTrackById, playTrack } = usePlayer();
+  const { likedTrackIds, isLoadingLibrary, getTrackById, playTrack } = usePlayer();
 
   const tracks = likedTrackIds
     .map((id) => getTrackById(id))
@@ -73,7 +74,9 @@ export function LikedSongsPage() {
         </div>
       </header>
 
-      {tracks.length === 0 ? (
+      {isLoadingLibrary ? (
+        <TrackListSkeleton rows={5} />
+      ) : tracks.length === 0 ? (
         <div className="v-card" style={{ padding: 32, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
           <Heart size={32} color="var(--v-text-muted)" />
           <div style={{ fontSize: 16, fontWeight: 600 }}>No liked songs yet</div>

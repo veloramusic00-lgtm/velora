@@ -10,6 +10,30 @@ import {
 } from 'react';
 import { INITIAL_PLAYLISTS, TRACKS } from '../data/catalog';
 import { DEMONSTRATION_OUTPUT_DEVICES, EQUALIZER_PRESETS } from '../data/devices';
+import { logBackendError } from '../lib/supabase';
+import {
+  clearUserHistoryInDb,
+  fetchHistoryPage,
+  recordPlaybackHistoryEntry,
+} from '../repositories/history.repository';
+import {
+  fetchLikedTrackSlugs,
+  likeTrackInDb,
+  unlikeTrackInDb,
+} from '../repositories/library.repository';
+import {
+  addTrackToDbPlaylist,
+  createDbPlaylist,
+  deleteDbPlaylist,
+  fetchPlaylistsForUser,
+  fetchSharedPlaylistByKey,
+  removeTrackFromDbPlaylist,
+  reorderDbPlaylistTracks,
+  updateDbPlaylistMetadata,
+  updateDbPlaylistSharing,
+} from '../repositories/playlist.repository';
+import { uploadUserImageAsset } from '../repositories/storage.repository';
+import { getMigrationRecord, runLocalToSupabaseMigration } from '../services/migration.service';
 import type {
   DownloadItem,
   EqualizerPreset,
@@ -17,12 +41,14 @@ import type {
   ListeningHistoryEntry,
   OutputDevice,
   Playlist,
+  PlaylistVisibility,
   RepeatMode,
   Track,
 } from '../types/velora';
 import { audioEngine } from '../utils/audioEngine';
 import { inferAudioCodecFromFile, readStorage, writeStorage } from '../utils/format';
 import { useAppState } from './AppStateContext';
+import { useAuthContext } from './AuthContext';
 
 interface PlayerContextValue {
   allTracks: Track[];
@@ -38,6 +64,8 @@ interface PlayerContextValue {
   repeat: RepeatMode;
   upNextIds: string[];
   history: ListeningHistoryEntry[];
+  historyHasMore: boolean;
+  isLoadingLibrary: boolean;
   likedTrackIds: string[];
   playlists: Playlist[];
   eqState: EqualizerState;
@@ -83,12 +111,20 @@ interface PlayerContextValue {
   toggleLike: (trackId: string) => void;
   createPlaylist: (title: string, description?: string, initialTrackIds?: string[]) => Playlist;
   renamePlaylist: (playlistId: string, newTitle: string) => void;
+  updatePlaylistDescription: (playlistId: string, description: string) => void;
   deletePlaylist: (playlistId: string) => void;
   changePlaylistArtwork: (playlistId: string, artworkUrl: string) => void;
+  uploadPlaylistArtwork: (playlistId: string, file: File) => Promise<boolean>;
   addTrackToPlaylist: (playlistId: string, trackId: string) => void;
   removeTrackFromPlaylist: (playlistId: string, trackId: string) => void;
   reorderPlaylistTracks: (playlistId: string, fromIndex: number, toIndex: number) => void;
   sortPlaylistTracks: (playlistId: string, by: 'title' | 'artist' | 'duration') => void;
+  updatePlaylistSharing: (
+    playlistId: string,
+    visibility: PlaylistVisibility,
+    regenerateToken?: boolean
+  ) => Promise<{ visibility: PlaylistVisibility; shareToken: string | null } | null>;
+  fetchSharedPlaylist: (idOrSlug: string, shareToken?: string | null) => Promise<Playlist | null>;
 
   /* EQ & Devices */
   setEqEnabled: (enabled: boolean) => void;
@@ -98,13 +134,14 @@ interface PlayerContextValue {
   saveCustomEqPreset: (name: string) => void;
   selectOutputDevice: (deviceId: string) => void;
 
-  /* Local files & Downloads */
+  /* Local files, Downloads & History */
   importLocalFiles: (files: FileList | File[]) => Promise<number>;
   removeLocalTrack: (trackId: string) => void;
   startDemoDownload: (trackId: string) => void;
   retryDemoDownload: (downloadId: string) => void;
   removeDemoDownload: (downloadId: string) => void;
   clearListeningHistory: () => void;
+  loadMoreHistory: () => Promise<void>;
 }
 
 const DEFAULT_EQ: EqualizerState = {
@@ -114,10 +151,20 @@ const DEFAULT_EQ: EqualizerState = {
   customPresets: [],
 };
 
+const HISTORY_PAGE_SIZE = 25;
+
 const PlayerContext = createContext<PlayerContextValue | null>(null);
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
-  const { notify, settings } = useAppState();
+  const { user, isAuthenticated, catalogBundle } = useAuthContext();
+  const {
+    notify,
+    settings,
+    profile,
+    currentDeviceId,
+    remoteEqState,
+    persistCloudPreferences,
+  } = useAppState();
 
   const [localTracks, setLocalTracks] = useState<Track[]>([]);
   const [currentTrackId, setCurrentTrackId] = useState<string | null>(() =>
@@ -126,7 +173,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [hasActiveSession, setHasActiveSession] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [positionSec, setPositionSec] = useState<number>(() =>
-    readStorage<number>('velora_position_v1', 145) // 2:25 matches reference crop!
+    readStorage<number>('velora_position_v1', 145)
   );
   const [volume, setVolumeState] = useState<number>(() => readStorage<number>('velora_volume_v1', 0.78));
   const [muted, setMuted] = useState(false);
@@ -147,6 +194,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       { id: 'hist-3', trackId: 'trk-raga-yaman', playedAtIso: '2026-12-10T22:10:00Z', durationListenedSec: 342 },
     ])
   );
+  const [historyHasMore, setHistoryHasMore] = useState(false);
+  const [isLoadingLibrary, setIsLoadingLibrary] = useState(false);
   const [likedTrackIds, setLikedTrackIds] = useState<string[]>(() =>
     readStorage<string[]>('velora_liked_v1', [
       'trk-midnight-confessions',
@@ -174,16 +223,38 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [isLyricsOpen, setLyricsOpen] = useState(false);
   const [isAudioInfoOpen, setAudioInfoOpen] = useState(false);
 
-  const allTracks = useMemo(() => [...TRACKS, ...localTracks], [localTracks]);
+  const syncedUidRef = useRef<string | null>(null);
+  const lastHistoryWriteRef = useRef<{ trackId: string; ts: number }>({ trackId: '', ts: 0 });
+  const playlistsRef = useRef(playlists);
+  playlistsRef.current = playlists;
+  const likedRef = useRef(likedTrackIds);
+  likedRef.current = likedTrackIds;
+  const historyRef = useRef(history);
+  historyRef.current = history;
+
+  const catalogTracks = useMemo(
+    () => (catalogBundle && catalogBundle.tracks.length > 0 ? catalogBundle.tracks : TRACKS),
+    [catalogBundle]
+  );
+
+  const allTracks = useMemo(() => [...catalogTracks, ...localTracks], [catalogTracks, localTracks]);
+
+  const trackUuidBySlug = useMemo(() => {
+    const map = new Map<string, string>();
+    if (catalogBundle) {
+      catalogBundle.trackUuidBySlug.forEach((uuid, slug) => map.set(slug, uuid));
+    }
+    return map;
+  }, [catalogBundle]);
 
   const getTrackById = useCallback(
-    (id: string) => allTracks.find((t) => t.id === id),
+    (id: string) => allTracks.find((t) => t.id === id || t.dbId === id),
     [allTracks]
   );
 
   const currentTrack = useMemo(
-    () => (currentTrackId ? getTrackById(currentTrackId) ?? TRACKS[0] : null),
-    [currentTrackId, getTrackById]
+    () => (currentTrackId ? getTrackById(currentTrackId) ?? catalogTracks[0] : null),
+    [currentTrackId, getTrackById, catalogTracks]
   );
 
   const durationSec = currentTrack?.durationSec ?? 0;
@@ -193,17 +264,147 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     [activeOutputDeviceId]
   );
 
-  // Persist player preferences
+  // Sync local playback & guest-only library caches
   useEffect(() => writeStorage('velora_current_track_v1', currentTrackId), [currentTrackId]);
   useEffect(() => writeStorage('velora_position_v1', Math.floor(positionSec)), [positionSec]);
   useEffect(() => writeStorage('velora_volume_v1', volume), [volume]);
   useEffect(() => writeStorage('velora_queue_v1', upNextIds), [upNextIds]);
-  useEffect(() => writeStorage('velora_history_v1', history), [history]);
-  useEffect(() => writeStorage('velora_liked_v1', likedTrackIds), [likedTrackIds]);
-  useEffect(() => writeStorage('velora_playlists_v1', playlists), [playlists]);
-  useEffect(() => writeStorage('velora_eq_v1', eqState), [eqState]);
   useEffect(() => writeStorage('velora_output_device_v1', activeOutputDeviceId), [activeOutputDeviceId]);
   useEffect(() => writeStorage('velora_downloads_v1', downloads), [downloads]);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      writeStorage('velora_history_v1', history);
+    }
+  }, [history, isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      writeStorage('velora_liked_v1', likedTrackIds);
+    }
+  }, [likedTrackIds, isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      writeStorage('velora_playlists_v1', playlists);
+    }
+  }, [playlists, isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      writeStorage('velora_eq_v1', eqState);
+    }
+  }, [eqState, isAuthenticated]);
+
+  // Apply remote cloud EQ preferences when hydrated for an authenticated user
+  useEffect(() => {
+    if (isAuthenticated && remoteEqState) {
+      setEqState((prev) => ({
+        enabled: remoteEqState.enabled ?? prev.enabled,
+        activePresetId: remoteEqState.activePresetId ?? prev.activePresetId,
+        gains: Array.isArray(remoteEqState.gains) && remoteEqState.gains.length === 10
+          ? remoteEqState.gains
+          : prev.gains,
+        customPresets: Array.isArray(remoteEqState.customPresets)
+          ? remoteEqState.customPresets
+          : prev.customPresets,
+      }));
+    }
+  }, [isAuthenticated, remoteEqState]);
+
+  // Hydrate or purge account-specific playlists, likes, and history on session/account switch
+  useEffect(() => {
+    const uid = user?.id ?? null;
+
+    if (!uid || !isAuthenticated) {
+      if (syncedUidRef.current !== null) {
+        syncedUidRef.current = null;
+        setHistory(
+          readStorage<ListeningHistoryEntry[]>('velora_history_v1', [
+            { id: 'hist-1', trackId: 'trk-starlit-reverie', playedAtIso: '2026-12-11T12:15:00Z', durationListenedSec: 226 },
+            { id: 'hist-2', trackId: 'trk-raat-ki-galiyan', playedAtIso: '2026-12-11T11:40:00Z', durationListenedSec: 245 },
+            { id: 'hist-3', trackId: 'trk-raga-yaman', playedAtIso: '2026-12-10T22:10:00Z', durationListenedSec: 342 },
+          ])
+        );
+        setLikedTrackIds(
+          readStorage<string[]>('velora_liked_v1', [
+            'trk-midnight-confessions',
+            'trk-raat-ki-galiyan',
+            'trk-starlit-reverie',
+            'trk-raga-yaman',
+          ])
+        );
+        setPlaylists(readStorage<Playlist[]>('velora_playlists_v1', INITIAL_PLAYLISTS));
+        setHistoryHasMore(false);
+      }
+      return;
+    }
+
+    if (!catalogBundle) return;
+    if (syncedUidRef.current === uid) return;
+    syncedUidRef.current = uid;
+
+    let cancelled = false;
+    setIsLoadingLibrary(true);
+    // Immediately clear prior account data to prevent cross-account visibility
+    setPlaylists(catalogBundle.systemPlaylists);
+    setLikedTrackIds([]);
+    setHistory([]);
+    setHistoryHasMore(false);
+
+    const hydrateAccountData = async () => {
+      try {
+        const existingPlaylists = await fetchPlaylistsForUser(uid, catalogBundle.trackSlugByUuid);
+        const existingSourceIds = new Set<string>();
+        const migrationBefore = getMigrationRecord(uid);
+
+        if (!migrationBefore || migrationBefore.status !== 'completed') {
+          // Run safe one-time migration from legacy browser storage
+          const migrationResult = await runLocalToSupabaseMigration({
+            userId: uid,
+            email: user?.email ?? '',
+            trackUuidBySlug: catalogBundle.trackUuidBySlug,
+            existingDbSourceLocalIds: existingSourceIds,
+          });
+          if (!cancelled && migrationResult.status === 'completed') {
+            const importedTotal = migrationResult.playlistsImported + migrationResult.likesImported;
+            if (importedTotal > 0) {
+              notify(
+                `Synced ${migrationResult.playlistsImported} playlists and ${migrationResult.likesImported} liked songs to your account`,
+                'success'
+              );
+            }
+          }
+        }
+
+        const [plRes, likesRes, histRes] = await Promise.all([
+          existingPlaylists.length > 0 && migrationBefore?.status === 'completed'
+            ? Promise.resolve(existingPlaylists)
+            : fetchPlaylistsForUser(uid, catalogBundle.trackSlugByUuid),
+          fetchLikedTrackSlugs(uid, catalogBundle.trackSlugByUuid),
+          fetchHistoryPage(uid, catalogBundle.trackSlugByUuid, 0, HISTORY_PAGE_SIZE),
+        ]);
+
+        if (cancelled) return;
+        setPlaylists(plRes);
+        setLikedTrackIds(likesRes);
+        setHistory(histRes.entries);
+        setHistoryHasMore(histRes.hasMore);
+      } catch (err) {
+        if (cancelled) return;
+        const normalized = logBackendError('playerContext.hydrateAccount', err);
+        notify(normalized.message, 'error');
+      } finally {
+        if (!cancelled) setIsLoadingLibrary(false);
+      }
+    };
+
+    void hydrateAccountData();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, user?.email, isAuthenticated, catalogBundle, notify]);
 
   // Sync audio volume and EQ
   useEffect(() => {
@@ -215,20 +416,68 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [eqState.enabled, eqState.gains]);
 
   const recordHistory = useCallback(
-    (track: Track) => {
+    (track: Track, completed = false) => {
       if (!settings.privacy.saveListeningHistory) return;
-      setHistory((prev) => [
-        {
-          id: `hist-${Date.now()}`,
-          trackId: track.id,
-          playedAtIso: new Date().toISOString(),
-          durationListenedSec: track.durationSec,
-        },
-        ...prev.slice(0, 49),
-      ]);
+      const now = Date.now();
+      if (
+        !completed &&
+        lastHistoryWriteRef.current.trackId === track.id &&
+        now - lastHistoryWriteRef.current.ts < 12000
+      ) {
+        return;
+      }
+      lastHistoryWriteRef.current = { trackId: track.id, ts: now };
+
+      const entry: ListeningHistoryEntry = {
+        id: `hist-${now}`,
+        trackId: track.id,
+        playedAtIso: new Date(now).toISOString(),
+        durationListenedSec: completed ? track.durationSec : 0,
+        completed,
+      };
+      setHistory((prev) => [entry, ...prev.slice(0, 99)]);
+
+      if (isAuthenticated && user?.id) {
+        const trackUuid = track.dbId ?? trackUuidBySlug.get(track.id);
+        if (trackUuid) {
+          void recordPlaybackHistoryEntry({
+            userId: user.id,
+            trackUuid,
+            progressSeconds: entry.durationListenedSec,
+            completed,
+            deviceId: currentDeviceId,
+            playedAtIso: entry.playedAtIso,
+          })
+            .then((dbEntryId) => {
+              setHistory((prev) =>
+                prev.map((item) => (item.id === entry.id ? { ...item, id: dbEntryId } : item))
+              );
+            })
+            .catch((err) => {
+              logBackendError('history.record', err);
+            });
+        }
+      }
     },
-    [settings.privacy.saveListeningHistory]
+    [settings.privacy.saveListeningHistory, isAuthenticated, user?.id, trackUuidBySlug, currentDeviceId]
   );
+
+  const loadMoreHistory = useCallback(async () => {
+    if (!isAuthenticated || !user?.id || !catalogBundle || !historyHasMore) return;
+    try {
+      const page = await fetchHistoryPage(
+        user.id,
+        catalogBundle.trackSlugByUuid,
+        historyRef.current.length,
+        HISTORY_PAGE_SIZE
+      );
+      setHistory((prev) => [...prev, ...page.entries]);
+      setHistoryHasMore(page.hasMore);
+    } catch (err) {
+      const normalized = logBackendError('history.loadMore', err);
+      notify(normalized.message, 'error');
+    }
+  }, [isAuthenticated, user?.id, catalogBundle, historyHasMore, notify]);
 
   const startTrackAudio = useCallback(
     (track: Track, startSec = 0) => {
@@ -256,15 +505,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
       if (queueTrackIds && queueTrackIds.length > 0) {
         const idx = queueTrackIds.indexOf(trackId);
-        const remaining = idx >= 0 ? queueTrackIds.slice(idx + 1) : queueTrackIds.filter((id) => id !== trackId);
+        const remaining =
+          idx >= 0 ? queueTrackIds.slice(idx + 1) : queueTrackIds.filter((id) => id !== trackId);
         setUpNextIds(remaining);
       }
 
-      setCurrentTrackId(trackId);
+      setCurrentTrackId(target.id);
       setPositionSec(0);
       setHasActiveSession(true);
       setIsPlaying(true);
-      recordHistory(target);
+      recordHistory(target, false);
       startTrackAudio(target, 0);
     },
     [getTrackById, recordHistory, startTrackAudio]
@@ -272,7 +522,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const togglePlayPause = useCallback(() => {
     if (!currentTrack) {
-      playTrack(TRACKS[0].id);
+      if (catalogTracks[0]) playTrack(catalogTracks[0].id);
       return;
     }
     if (isPlaying) {
@@ -283,7 +533,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setHasActiveSession(true);
       setIsPlaying(true);
     }
-  }, [currentTrack, isPlaying, playTrack, positionSec, startTrackAudio]);
+  }, [currentTrack, isPlaying, playTrack, positionSec, startTrackAudio, catalogTracks]);
 
   const nextTrack = useCallback(() => {
     if (!currentTrack) return;
@@ -295,7 +545,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
 
     let nextId: string | undefined;
-    let nextQueue = [...upNextIds];
+    const nextQueue = [...upNextIds];
 
     if (nextQueue.length > 0) {
       if (shuffle) {
@@ -317,10 +567,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (nextId) {
       const target = getTrackById(nextId);
       if (target) {
-        setCurrentTrackId(nextId);
+        setCurrentTrackId(target.id);
         setPositionSec(0);
         setIsPlaying(true);
-        recordHistory(target);
+        recordHistory(target, false);
         startTrackAudio(target, 0);
         return;
       }
@@ -375,11 +625,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     [positionSec, seekTo]
   );
 
-  // Playback progress ticker & energy meter
   useEffect(() => {
-    if (!isPlaying || !currentTrack) {
-      return;
-    }
+    if (!isPlaying || !currentTrack) return;
     const timer = window.setInterval(() => {
       if (currentTrack.sourceKind === 'local-file') {
         const el = audioEngine.getAudioElement();
@@ -392,7 +639,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       } else {
         setPositionSec((prev) => {
           if (prev + 0.25 >= currentTrack.durationSec) {
-            window.setTimeout(() => nextTrackRef.current(), 0);
+            window.setTimeout(() => {
+              recordHistory(currentTrack, true);
+              nextTrackRef.current();
+            }, 0);
             return currentTrack.durationSec;
           }
           return prev + 0.25;
@@ -405,7 +655,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       window.clearInterval(timer);
       setAudioEnergy(0);
     };
-  }, [isPlaying, currentTrack]);
+  }, [isPlaying, currentTrack, recordHistory]);
 
   const setVolume = useCallback((vol: number) => {
     const clamped = Math.max(0, Math.min(1, vol));
@@ -414,6 +664,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const toggleMute = useCallback(() => setMuted((m) => !m), []);
+
   const toggleShuffle = useCallback(() => {
     setShuffle((s) => {
       notify(!s ? 'Shuffle enabled' : 'Shuffle off', 'info');
@@ -478,45 +729,93 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const toggleLike = useCallback(
     (trackId: string) => {
       const trk = getTrackById(trackId);
-      setLikedTrackIds((prev) => {
-        const exists = prev.includes(trackId);
-        notify(
-          exists
-            ? `Removed ${trk ? `"${trk.title}"` : 'track'} from favourites`
-            : `Added ${trk ? `"${trk.title}"` : 'track'} to favourites`,
-          'success'
-        );
-        return exists ? prev.filter((id) => id !== trackId) : [trackId, ...prev];
-      });
+      const prevLikes = likedRef.current;
+      const exists = prevLikes.includes(trackId);
+      const nextLikes = exists ? prevLikes.filter((id) => id !== trackId) : [trackId, ...prevLikes];
+
+      setLikedTrackIds(nextLikes);
+      notify(
+        exists
+          ? `Removed ${trk ? `"${trk.title}"` : 'track'} from favourites`
+          : `Added ${trk ? `"${trk.title}"` : 'track'} to favourites`,
+        'success'
+      );
+
+      if (isAuthenticated && user?.id) {
+        const trackUuid = trk?.dbId ?? trackUuidBySlug.get(trackId);
+        if (!trackUuid) return;
+        const op = exists ? unlikeTrackInDb(user.id, trackUuid) : likeTrackInDb(user.id, trackUuid);
+        void op.catch((err) => {
+          setLikedTrackIds(prevLikes);
+          const normalized = logBackendError('likes.toggle', err);
+          notify(normalized.message, 'error');
+        });
+      }
     },
-    [getTrackById, notify]
+    [getTrackById, notify, isAuthenticated, user?.id, trackUuidBySlug]
   );
+
+  const resolvePlaylistUuid = (playlistId: string): string | null => {
+    const found = playlistsRef.current.find((p) => p.id === playlistId || p.dbId === playlistId);
+    return found?.dbId ?? (/^[0-9a-f-]{36}$/i.test(playlistId) ? playlistId : null);
+  };
 
   const createPlaylist = useCallback(
     (title: string, description = 'Custom VELORA playlist', initialTrackIds: string[] = []): Playlist => {
       const firstTrack = initialTrackIds[0] ? getTrackById(initialTrackIds[0]) : undefined;
+      const generatedUuid =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `pl-user-${Date.now()}`;
+
       const created: Playlist = {
-        id: `pl-user-${Date.now()}`,
+        id: isAuthenticated ? generatedUuid : `pl-user-${Date.now()}`,
+        dbId: isAuthenticated ? generatedUuid : undefined,
+        userId: user?.id ?? null,
+        visibility: 'private',
+        shareToken: null,
+        isSystem: false,
         title: title.trim() || 'Untitled Playlist',
         description,
-        creatorName: 'Alexander',
+        creatorName: profile.displayName || 'Listener',
         artworkUrl: firstTrack?.artworkUrl ?? '/artwork/grand-piano.jpg',
         category: 'User',
         trackIds: initialTrackIds,
       };
+
+      const prevSnapshot = playlistsRef.current;
       setPlaylists((prev) => [created, ...prev]);
       notify(`Playlist "${created.title}" created`, 'success');
+
+      if (isAuthenticated && user?.id) {
+        const trackUuids = initialTrackIds
+          .map((tid) => getTrackById(tid)?.dbId ?? trackUuidBySlug.get(tid))
+          .filter((u): u is string => Boolean(u));
+
+        void createDbPlaylist({
+          id: generatedUuid,
+          userId: user.id,
+          name: created.title,
+          description: created.description,
+          creatorName: created.creatorName,
+          artworkUrl: created.artworkUrl,
+          initialTrackUuids: trackUuids,
+          visibility: 'private',
+        }).catch((err) => {
+          setPlaylists(prevSnapshot);
+          const normalized = logBackendError('playlists.create', err);
+          notify(normalized.message, 'error');
+        });
+      }
+
       return created;
     },
-    [getTrackById, notify]
+    [getTrackById, notify, isAuthenticated, user?.id, profile.displayName, trackUuidBySlug]
   );
 
   const saveQueueAsPlaylist = useCallback(
     (title: string): Playlist | null => {
-      const combined = [
-        ...(currentTrackId ? [currentTrackId] : []),
-        ...upNextIds,
-      ];
+      const combined = [...(currentTrackId ? [currentTrackId] : []), ...upNextIds];
       if (combined.length === 0) return null;
       return createPlaylist(title || 'Queue Snapshot', 'Saved directly from playback queue', combined);
     },
@@ -527,147 +826,386 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     (playlistId: string, newTitle: string) => {
       const trimmed = newTitle.trim();
       if (!trimmed) return;
+      const target = playlistsRef.current.find((p) => p.id === playlistId);
+      if (!target || target.isSystem) return;
+
+      const prevSnapshot = playlistsRef.current;
       setPlaylists((prev) => prev.map((pl) => (pl.id === playlistId ? { ...pl, title: trimmed } : pl)));
       notify('Playlist updated', 'success');
+
+      if (isAuthenticated && user?.id) {
+        const dbId = resolvePlaylistUuid(playlistId);
+        if (dbId) {
+          void updateDbPlaylistMetadata(dbId, user.id, { name: trimmed }).catch((err) => {
+            setPlaylists(prevSnapshot);
+            const normalized = logBackendError('playlists.rename', err);
+            notify(normalized.message, 'error');
+          });
+        }
+      }
     },
-    [notify]
+    [notify, isAuthenticated, user?.id]
+  );
+
+  const updatePlaylistDescription = useCallback(
+    (playlistId: string, description: string) => {
+      const trimmed = description.trim();
+      const target = playlistsRef.current.find((p) => p.id === playlistId);
+      if (!target || target.isSystem) return;
+
+      const prevSnapshot = playlistsRef.current;
+      setPlaylists((prev) =>
+        prev.map((pl) => (pl.id === playlistId ? { ...pl, description: trimmed } : pl))
+      );
+      notify('Playlist description updated', 'success');
+
+      if (isAuthenticated && user?.id) {
+        const dbId = resolvePlaylistUuid(playlistId);
+        if (dbId) {
+          void updateDbPlaylistMetadata(dbId, user.id, { description: trimmed }).catch((err) => {
+            setPlaylists(prevSnapshot);
+            const normalized = logBackendError('playlists.updateDescription', err);
+            notify(normalized.message, 'error');
+          });
+        }
+      }
+    },
+    [notify, isAuthenticated, user?.id]
   );
 
   const deletePlaylist = useCallback(
     (playlistId: string) => {
+      const target = playlistsRef.current.find((p) => p.id === playlistId);
+      if (!target || target.isSystem) return;
+
+      const prevSnapshot = playlistsRef.current;
       setPlaylists((prev) => prev.filter((pl) => pl.id !== playlistId));
       notify('Playlist deleted', 'info');
+
+      if (isAuthenticated && user?.id) {
+        const dbId = resolvePlaylistUuid(playlistId);
+        if (dbId) {
+          void deleteDbPlaylist(dbId, user.id).catch((err) => {
+            setPlaylists(prevSnapshot);
+            const normalized = logBackendError('playlists.delete', err);
+            notify(normalized.message, 'error');
+          });
+        }
+      }
     },
-    [notify]
+    [notify, isAuthenticated, user?.id]
   );
 
   const changePlaylistArtwork = useCallback(
     (playlistId: string, artworkUrl: string) => {
+      const target = playlistsRef.current.find((p) => p.id === playlistId);
+      if (!target || target.isSystem) return;
+
+      const prevSnapshot = playlistsRef.current;
       setPlaylists((prev) => prev.map((pl) => (pl.id === playlistId ? { ...pl, artworkUrl } : pl)));
       notify('Playlist artwork updated', 'success');
+
+      if (isAuthenticated && user?.id) {
+        const dbId = resolvePlaylistUuid(playlistId);
+        if (dbId) {
+          void updateDbPlaylistMetadata(dbId, user.id, { artworkUrl }).catch((err) => {
+            setPlaylists(prevSnapshot);
+            const normalized = logBackendError('playlists.updateArtwork', err);
+            notify(normalized.message, 'error');
+          });
+        }
+      }
     },
-    [notify]
+    [notify, isAuthenticated, user?.id]
+  );
+
+  const uploadPlaylistArtwork = useCallback(
+    async (playlistId: string, file: File): Promise<boolean> => {
+      const target = playlistsRef.current.find((p) => p.id === playlistId);
+      if (!target || target.isSystem) return false;
+      if (!isAuthenticated || !user?.id) {
+        notify('Sign in to upload custom playlist artwork.', 'warning');
+        return false;
+      }
+      try {
+        const { publicUrl } = await uploadUserImageAsset({
+          bucket: 'playlist-artwork',
+          userId: user.id,
+          file,
+          assetPrefix: `pl-${playlistId.slice(0, 8)}`,
+          previousUrl: target.artworkUrl,
+        });
+        changePlaylistArtwork(playlistId, publicUrl);
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to upload playlist artwork.';
+        notify(msg, 'error');
+        return false;
+      }
+    },
+    [isAuthenticated, user?.id, notify, changePlaylistArtwork]
   );
 
   const addTrackToPlaylist = useCallback(
     (playlistId: string, trackId: string) => {
+      const target = playlistsRef.current.find((p) => p.id === playlistId);
+      if (!target || target.isSystem || target.trackIds.includes(trackId)) return;
+
+      const prevSnapshot = playlistsRef.current;
       setPlaylists((prev) =>
-        prev.map((pl) => {
-          if (pl.id !== playlistId) return pl;
-          if (pl.trackIds.includes(trackId)) return pl;
-          return { ...pl, trackIds: [...pl.trackIds, trackId] };
-        })
+        prev.map((pl) =>
+          pl.id === playlistId ? { ...pl, trackIds: [...pl.trackIds, trackId] } : pl
+        )
       );
       notify('Added to playlist', 'success');
+
+      if (isAuthenticated && user?.id) {
+        const dbId = resolvePlaylistUuid(playlistId);
+        const trackUuid = getTrackById(trackId)?.dbId ?? trackUuidBySlug.get(trackId);
+        if (dbId && trackUuid) {
+          void addTrackToDbPlaylist(dbId, trackUuid).catch((err) => {
+            setPlaylists(prevSnapshot);
+            const normalized = logBackendError('playlists.addTrack', err);
+            notify(normalized.message, 'error');
+          });
+        }
+      }
     },
-    [notify]
+    [notify, isAuthenticated, user?.id, getTrackById, trackUuidBySlug]
   );
 
   const removeTrackFromPlaylist = useCallback(
     (playlistId: string, trackId: string) => {
+      const target = playlistsRef.current.find((p) => p.id === playlistId);
+      if (!target || target.isSystem) return;
+
+      const prevSnapshot = playlistsRef.current;
       setPlaylists((prev) =>
         prev.map((pl) =>
           pl.id === playlistId ? { ...pl, trackIds: pl.trackIds.filter((id) => id !== trackId) } : pl
         )
       );
       notify('Track removed from playlist', 'info');
+
+      if (isAuthenticated && user?.id) {
+        const dbId = resolvePlaylistUuid(playlistId);
+        const trackUuid = getTrackById(trackId)?.dbId ?? trackUuidBySlug.get(trackId);
+        if (dbId && trackUuid) {
+          void removeTrackFromDbPlaylist(dbId, trackUuid).catch((err) => {
+            setPlaylists(prevSnapshot);
+            const normalized = logBackendError('playlists.removeTrack', err);
+            notify(normalized.message, 'error');
+          });
+        }
+      }
     },
-    [notify]
+    [notify, isAuthenticated, user?.id, getTrackById, trackUuidBySlug]
   );
 
-  const reorderPlaylistTracks = useCallback((playlistId: string, fromIndex: number, toIndex: number) => {
-    setPlaylists((prev) =>
-      prev.map((pl) => {
-        if (pl.id !== playlistId) return pl;
-        if (fromIndex < 0 || toIndex < 0 || fromIndex >= pl.trackIds.length || toIndex >= pl.trackIds.length) {
-          return pl;
+  const reorderPlaylistTracks = useCallback(
+    (playlistId: string, fromIndex: number, toIndex: number) => {
+      const target = playlistsRef.current.find((p) => p.id === playlistId);
+      if (!target || target.isSystem) return;
+      if (fromIndex < 0 || toIndex < 0 || fromIndex >= target.trackIds.length || toIndex >= target.trackIds.length) {
+        return;
+      }
+
+      const prevSnapshot = playlistsRef.current;
+      const copy = [...target.trackIds];
+      const [moved] = copy.splice(fromIndex, 1);
+      copy.splice(toIndex, 0, moved);
+
+      setPlaylists((prev) =>
+        prev.map((pl) => (pl.id === playlistId ? { ...pl, trackIds: copy } : pl))
+      );
+
+      if (isAuthenticated && user?.id) {
+        const dbId = resolvePlaylistUuid(playlistId);
+        const uuids = copy
+          .map((tid) => getTrackById(tid)?.dbId ?? trackUuidBySlug.get(tid))
+          .filter((u): u is string => Boolean(u));
+        if (dbId && uuids.length === copy.length) {
+          void reorderDbPlaylistTracks(dbId, uuids).catch((err) => {
+            setPlaylists(prevSnapshot);
+            const normalized = logBackendError('playlists.reorder', err);
+            notify(normalized.message, 'error');
+          });
         }
-        const copy = [...pl.trackIds];
-        const [moved] = copy.splice(fromIndex, 1);
-        copy.splice(toIndex, 0, moved);
-        return { ...pl, trackIds: copy };
-      })
-    );
-  }, []);
+      }
+    },
+    [isAuthenticated, user?.id, getTrackById, trackUuidBySlug, notify]
+  );
 
   const sortPlaylistTracks = useCallback(
     (playlistId: string, by: 'title' | 'artist' | 'duration') => {
+      const target = playlistsRef.current.find((p) => p.id === playlistId);
+      if (!target) return;
+
+      const sorted = [...target.trackIds].sort((aId, bId) => {
+        const a = getTrackById(aId);
+        const b = getTrackById(bId);
+        if (!a || !b) return 0;
+        if (by === 'title') return a.title.localeCompare(b.title);
+        if (by === 'artist') return a.artistName.localeCompare(b.artistName);
+        return a.durationSec - b.durationSec;
+      });
+
+      const prevSnapshot = playlistsRef.current;
       setPlaylists((prev) =>
-        prev.map((pl) => {
-          if (pl.id !== playlistId) return pl;
-          const sorted = [...pl.trackIds].sort((aId, bId) => {
-            const a = getTrackById(aId);
-            const b = getTrackById(bId);
-            if (!a || !b) return 0;
-            if (by === 'title') return a.title.localeCompare(b.title);
-            if (by === 'artist') return a.artistName.localeCompare(b.artistName);
-            return a.durationSec - b.durationSec;
-          });
-          return { ...pl, trackIds: sorted };
-        })
+        prev.map((pl) => (pl.id === playlistId ? { ...pl, trackIds: sorted } : pl))
       );
       notify(`Playlist sorted by ${by}`, 'info');
+
+      if (isAuthenticated && user?.id && !target.isSystem) {
+        const dbId = resolvePlaylistUuid(playlistId);
+        const uuids = sorted
+          .map((tid) => getTrackById(tid)?.dbId ?? trackUuidBySlug.get(tid))
+          .filter((u): u is string => Boolean(u));
+        if (dbId && uuids.length === sorted.length) {
+          void reorderDbPlaylistTracks(dbId, uuids).catch((err) => {
+            setPlaylists(prevSnapshot);
+            const normalized = logBackendError('playlists.sort', err);
+            notify(normalized.message, 'error');
+          });
+        }
+      }
     },
-    [getTrackById, notify]
+    [getTrackById, notify, isAuthenticated, user?.id, trackUuidBySlug]
   );
 
-  /* Equalizer actions */
-  const setEqEnabled = useCallback((enabled: boolean) => {
-    setEqState((prev) => ({ ...prev, enabled }));
-  }, []);
+  const updatePlaylistSharing = useCallback(
+    async (
+      playlistId: string,
+      visibility: PlaylistVisibility,
+      regenerateToken = false
+    ): Promise<{ visibility: PlaylistVisibility; shareToken: string | null } | null> => {
+      const target = playlistsRef.current.find((p) => p.id === playlistId);
+      if (!target || target.isSystem) return null;
+      if (!isAuthenticated || !user?.id) {
+        notify('Sign in to publish or share cloud playlist links.', 'warning');
+        return null;
+      }
 
-  const setEqBandGain = useCallback((index: number, gainDb: number) => {
-    const clamped = Math.max(-12, Math.min(12, Number(gainDb.toFixed(1))));
-    setEqState((prev) => {
-      const nextGains = [...prev.gains];
-      nextGains[index] = clamped;
-      return { ...prev, activePresetId: 'custom', gains: nextGains };
-    });
-  }, []);
+      const dbId = resolvePlaylistUuid(playlistId);
+      if (!dbId) return null;
+
+      try {
+        const updated = await updateDbPlaylistSharing(dbId, visibility, regenerateToken);
+        setPlaylists((prev) =>
+          prev.map((pl) =>
+            pl.id === playlistId
+              ? { ...pl, visibility: updated.visibility, shareToken: updated.shareToken }
+              : pl
+          )
+        );
+        notify(
+          updated.visibility === 'private'
+            ? 'Playlist set to Private (share link revoked)'
+            : `Playlist sharing updated (${updated.visibility})`,
+          'success'
+        );
+        return updated;
+      } catch (err) {
+        const normalized = logBackendError('playlists.updateSharing', err);
+        notify(normalized.message, 'error');
+        return null;
+      }
+    },
+    [isAuthenticated, user?.id, notify]
+  );
+
+  const fetchSharedPlaylist = useCallback(
+    async (idOrSlug: string, shareToken?: string | null): Promise<Playlist | null> => {
+      try {
+        return await fetchSharedPlaylistByKey(idOrSlug, shareToken);
+      } catch {
+        return null;
+      }
+    },
+    []
+  );
+
+  /* Equalizer actions (debounced cloud persistence handled by AppStateContext) */
+  const setEqEnabled = useCallback(
+    (enabled: boolean) => {
+      setEqState((prev) => {
+        const next = { ...prev, enabled };
+        persistCloudPreferences(next);
+        return next;
+      });
+    },
+    [persistCloudPreferences]
+  );
+
+  const setEqBandGain = useCallback(
+    (index: number, gainDb: number) => {
+      const clamped = Math.max(-12, Math.min(12, Number(gainDb.toFixed(1))));
+      setEqState((prev) => {
+        const nextGains = [...prev.gains];
+        nextGains[index] = clamped;
+        const next = { ...prev, activePresetId: 'custom', gains: nextGains };
+        persistCloudPreferences(next);
+        return next;
+      });
+    },
+    [persistCloudPreferences]
+  );
 
   const applyEqPreset = useCallback(
     (presetId: string) => {
-      const allPresets = [...EQUALIZER_PRESETS, ...eqState.customPresets];
-      const found = allPresets.find((p) => p.id === presetId);
-      if (!found) return;
-      setEqState((prev) => ({
-        ...prev,
-        enabled: true,
-        activePresetId: found.id,
-        gains: [...found.gains],
-      }));
-      notify(`Equalizer preset: ${found.name}`, 'info');
+      setEqState((prev) => {
+        const allPresets = [...EQUALIZER_PRESETS, ...prev.customPresets];
+        const found = allPresets.find((p) => p.id === presetId);
+        if (!found) return prev;
+        const next = {
+          ...prev,
+          enabled: true,
+          activePresetId: found.id,
+          gains: [...found.gains],
+        };
+        persistCloudPreferences(next);
+        notify(`Equalizer preset: ${found.name}`, 'info');
+        return next;
+      });
     },
-    [eqState.customPresets, notify]
+    [notify, persistCloudPreferences]
   );
 
   const resetEq = useCallback(() => {
-    setEqState((prev) => ({
-      ...prev,
-      activePresetId: 'flat',
-      gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-    }));
+    setEqState((prev) => {
+      const next = {
+        ...prev,
+        activePresetId: 'flat',
+        gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      };
+      persistCloudPreferences(next);
+      return next;
+    });
     notify('Equalizer reset to Flat', 'info');
-  }, [notify]);
+  }, [notify, persistCloudPreferences]);
 
   const saveCustomEqPreset = useCallback(
     (name: string) => {
       const trimmed = name.trim();
       if (!trimmed) return;
-      const preset: EqualizerPreset = {
-        id: `eq-custom-${Date.now()}`,
-        name: trimmed,
-        gains: [...eqState.gains],
-        isCustom: true,
-      };
-      setEqState((prev) => ({
-        ...prev,
-        activePresetId: preset.id,
-        customPresets: [preset, ...prev.customPresets],
-      }));
-      notify(`Saved EQ preset "${trimmed}"`, 'success');
+      setEqState((prev) => {
+        const preset: EqualizerPreset = {
+          id: `eq-custom-${Date.now()}`,
+          name: trimmed,
+          gains: [...prev.gains],
+          isCustom: true,
+        };
+        const next = {
+          ...prev,
+          activePresetId: preset.id,
+          customPresets: [preset, ...prev.customPresets],
+        };
+        persistCloudPreferences(next);
+        notify(`Saved EQ preset "${trimmed}"`, 'success');
+        return next;
+      });
     },
-    [eqState.gains, notify]
+    [notify, persistCloudPreferences]
   );
 
   const selectOutputDevice = useCallback(
@@ -758,7 +1296,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  /* Honest demo download queue (no fake instant completed catalogue files) */
+  /* Honest demo download queue */
   const startDemoDownload = useCallback(
     (trackId: string) => {
       const trk = getTrackById(trackId);
@@ -827,9 +1365,19 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   );
 
   const clearListeningHistory = useCallback(() => {
+    const prevSnapshot = historyRef.current;
     setHistory([]);
+    setHistoryHasMore(false);
     notify('Listening history cleared', 'info');
-  }, [notify]);
+
+    if (isAuthenticated && user?.id) {
+      void clearUserHistoryInDb(user.id).catch((err) => {
+        setHistory(prevSnapshot);
+        const normalized = logBackendError('history.clear', err);
+        notify(normalized.message, 'error');
+      });
+    }
+  }, [notify, isAuthenticated, user?.id]);
 
   const openNowPlaying = useCallback(() => setIsNowPlayingOpen(true), []);
   const closeNowPlaying = useCallback(() => setIsNowPlayingOpen(false), []);
@@ -850,6 +1398,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         repeat,
         upNextIds,
         history,
+        historyHasMore,
+        isLoadingLibrary,
         likedTrackIds,
         playlists,
         eqState,
@@ -887,12 +1437,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         toggleLike,
         createPlaylist,
         renamePlaylist,
+        updatePlaylistDescription,
         deletePlaylist,
         changePlaylistArtwork,
+        uploadPlaylistArtwork,
         addTrackToPlaylist,
         removeTrackFromPlaylist,
         reorderPlaylistTracks,
         sortPlaylistTracks,
+        updatePlaylistSharing,
+        fetchSharedPlaylist,
         setEqEnabled,
         setEqBandGain,
         applyEqPreset,
@@ -905,6 +1459,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         retryDemoDownload,
         removeDemoDownload,
         clearListeningHistory,
+        loadMoreHistory,
       }}
     >
       {children}

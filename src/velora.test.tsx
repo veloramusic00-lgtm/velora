@@ -2,6 +2,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { TRACKS } from './data/catalog';
+import { normalizeBackendError } from './lib/supabase/errors';
+import { validateStorageImageFile } from './repositories/storage.repository';
 import { inferAudioCodecFromFile } from './utils/format';
 
 describe('VELORA Core Application Verification', () => {
@@ -141,5 +143,41 @@ describe('VELORA Core Application Verification', () => {
     await waitFor(() => {
       expect(popularTab).toHaveClass('v-touch-glow');
     });
+  });
+
+  it('validates AuthPage signup inputs and switches between Sign In, Create Account, and Recovery', () => {
+    window.history.pushState({}, '', '/auth');
+    render(<App />);
+
+    const signUpTab = screen.getByRole('tab', { name: /Create Account/i });
+    fireEvent.click(signUpTab);
+    expect(screen.getByLabelText('Display name')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'Alex' } });
+    fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'alex@velora.audio' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'Password123!' } });
+    fireEvent.change(screen.getByLabelText('Confirm password'), { target: { value: 'Mismatch123!' } });
+
+    const submitBtn = screen.getByRole('button', { name: /Create Account/i });
+    fireEvent.click(submitBtn);
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/Passwords do not match/i);
+
+    fireEvent.click(screen.getByRole('tab', { name: /Recovery/i }));
+    expect(screen.getByRole('button', { name: /Send Recovery Link/i })).toBeInTheDocument();
+  });
+
+  it('validates storage upload image MIME/size and normalizes backend security errors cleanly', () => {
+    const validPng = new File([new Uint8Array(1024)], 'avatar.png', { type: 'image/png' });
+    expect(validateStorageImageFile(validPng, 'avatars')).toBeNull();
+
+    const invalidAudio = new File(['audio'], 'song.mp3', { type: 'audio/mpeg' });
+    expect(validateStorageImageFile(invalidAudio, 'avatars')).toMatch(/JPEG, PNG, or WebP/i);
+
+    const oversizedAvatar = new File([new Uint8Array(3 * 1024 * 1024)], 'big.png', { type: 'image/png' });
+    expect(validateStorageImageFile(oversizedAvatar, 'avatars')).toMatch(/2 MB limit/i);
+
+    expect(normalizeBackendError({ code: '42501', message: 'RLS violation' }).category).toBe('permission');
+    expect(normalizeBackendError({ code: '23505', message: 'duplicate key username' }).category).toBe('conflict');
   });
 });

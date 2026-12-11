@@ -2,6 +2,7 @@ import { Check, Headphones, Sparkles, UserCheck } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAppState } from '../../context/AppStateContext';
+import { useAuthContext } from '../../context/AuthContext';
 import { usePlayer } from '../../context/PlayerContext';
 import { GENRES } from '../../data/catalog';
 import { EQUALIZER_PRESETS } from '../../data/devices';
@@ -36,6 +37,7 @@ const SLIDES = [
 export function OnboardingPage() {
   const navigate = useNavigate();
   const { completeOnboarding, profile, updateProfile, notify } = useAppState();
+  const { signInWithGoogle, supabaseReady } = useAuthContext();
   const { applyEqPreset } = usePlayer();
 
   const [stage, setStage] = useState<OnboardingStage>('welcome');
@@ -291,16 +293,36 @@ export function OnboardingPage() {
               <>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                   <UserCheck size={20} color="var(--v-accent-soft)" />
-                  <h1 style={{ fontSize: 22, fontWeight: 600 }}>Listener Profile (Local Demo)</h1>
+                  <h1 style={{ fontSize: 22, fontWeight: 600 }}>VELORA Account & Listener Profile</h1>
                 </div>
                 <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', lineHeight: 1.5 }}>
-                  VELORA stores your preferences locally in this browser. No external account or cloud provider is
-                  connected during the frontend phase.
+                  Sign in with your VELORA account or Google to sync your library across devices, or continue locally as a guest.
                 </p>
+
+                {supabaseReady && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                    <button
+                      type="button"
+                      className="v-btn v-btn--primary"
+                      style={{ flex: '1 1 160px' }}
+                      onClick={() => navigate('/auth', { state: { mode: 'signin', from: '/home' } })}
+                    >
+                      Sign In / Create Account
+                    </button>
+                    <button
+                      type="button"
+                      className="v-btn v-btn--secondary"
+                      style={{ flex: '1 1 160px' }}
+                      onClick={() => void signInWithGoogle('/home')}
+                    >
+                      Continue with Google
+                    </button>
+                  </div>
+                )}
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <label htmlFor="velora-listener-name" style={{ fontSize: 13, fontWeight: 500 }}>
-                    Display name
+                    Or set a local listener name
                   </label>
                   <input
                     id="velora-listener-name"

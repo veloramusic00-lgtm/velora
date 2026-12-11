@@ -1,7 +1,9 @@
-import { Check, Copy, ListMusic, Share2 } from 'lucide-react';
+import { Check, Copy, Globe, Link2, ListMusic, Lock, RefreshCw, Share2 } from 'lucide-react';
 import { useState } from 'react';
 import { useAppState } from '../../context/AppStateContext';
-import type { Playlist, Track } from '../../types/velora';
+import { useAuthContext } from '../../context/AuthContext';
+import { usePlayer } from '../../context/PlayerContext';
+import type { Playlist, PlaylistVisibility, Track } from '../../types/velora';
 import { ArtworkImage } from '../ui/ArtworkImage';
 import { DialogModal } from '../ui/DialogModal';
 
@@ -45,10 +47,24 @@ export function SharePlaylistModal({
   tracks,
 }: SharePlaylistModalProps) {
   const { notify } = useAppState();
+  const { isAuthenticated, user } = useAuthContext();
+  const { updatePlaylistSharing } = usePlayer();
   const [copiedMode, setCopiedMode] = useState<'link' | 'tracklist' | null>(null);
+  const [updatingSharing, setUpdatingSharing] = useState(false);
 
-  const shareUrl = `${window.location.origin}/playlist/${playlist.id}`;
+  const isOwnedUserPlaylist =
+    isAuthenticated && !playlist.isSystem && playlist.userId === user?.id;
+  const visibility: PlaylistVisibility = playlist.visibility ?? (playlist.isSystem ? 'public' : 'private');
+  const tokenQuery =
+    visibility === 'unlisted' && playlist.shareToken ? `?token=${playlist.shareToken}` : '';
+  const shareUrl = `${window.location.origin}/playlist/${playlist.id}${tokenQuery}`;
   const canUseWebShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+
+  const handleVisibilityChange = async (nextVis: PlaylistVisibility, regenerate = false) => {
+    setUpdatingSharing(true);
+    await updatePlaylistSharing(playlist.id, nextVis, regenerate);
+    setUpdatingSharing(false);
+  };
 
   const handleCopyLink = async () => {
     const copied = await copyTextSafe(shareUrl);
@@ -96,7 +112,7 @@ export function SharePlaylistModal({
   };
 
   return (
-    <DialogModal open={open} onClose={onClose} title="Share Playlist" maxWidth={440}>
+    <DialogModal open={open} onClose={onClose} title="Share Playlist" maxWidth={460}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div
           className="v-card"
@@ -124,10 +140,61 @@ export function SharePlaylistModal({
               {playlist.title}
             </div>
             <div style={{ fontSize: 12, color: 'var(--v-text-secondary)', marginTop: 2 }}>
-              By {playlist.creatorName} • {tracks.length} songs
+              By {playlist.creatorName} • {tracks.length} songs •{' '}
+              <span style={{ textTransform: 'capitalize' }}>{visibility}</span>
             </div>
           </div>
         </div>
+
+        {isOwnedUserPlaylist && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--v-text-secondary)' }}>
+              Playlist Visibility & Sharing Access
+            </span>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              <button
+                type="button"
+                disabled={updatingSharing}
+                className={`v-pill ${visibility === 'private' ? 'v-pill--active' : ''}`}
+                onClick={() => void handleVisibilityChange('private')}
+              >
+                <Lock size={13} /> Private
+              </button>
+              <button
+                type="button"
+                disabled={updatingSharing}
+                className={`v-pill ${visibility === 'unlisted' ? 'v-pill--active' : ''}`}
+                onClick={() => void handleVisibilityChange('unlisted')}
+              >
+                <Link2 size={13} /> Unlisted Link
+              </button>
+              <button
+                type="button"
+                disabled={updatingSharing}
+                className={`v-pill ${visibility === 'public' ? 'v-pill--active' : ''}`}
+                onClick={() => void handleVisibilityChange('public')}
+              >
+                <Globe size={13} /> Public
+              </button>
+            </div>
+            {visibility === 'private' && (
+              <p style={{ fontSize: 12, color: 'var(--v-text-muted)' }}>
+                Private playlists cannot be opened by other accounts until switched to Unlisted Link or Public.
+              </p>
+            )}
+            {visibility === 'unlisted' && (
+              <button
+                type="button"
+                className="v-btn v-btn--ghost"
+                disabled={updatingSharing}
+                style={{ alignSelf: 'flex-start', minHeight: 34, padding: '0 10px', fontSize: 12 }}
+                onClick={() => void handleVisibilityChange('unlisted', true)}
+              >
+                <RefreshCw size={13} /> Regenerate Share Token
+              </button>
+            )}
+          </div>
+        )}
 
         <div
           className="v-input"

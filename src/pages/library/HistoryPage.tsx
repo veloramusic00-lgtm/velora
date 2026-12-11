@@ -1,10 +1,14 @@
 import { History, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { TrackRow } from '../../components/music/TrackRow';
+import { TrackListSkeleton } from '../../components/ui/Skeletons';
+import { useAuthContext } from '../../context/AuthContext';
 import { usePlayer } from '../../context/PlayerContext';
 
 export function HistoryPage() {
-  const { history, getTrackById, clearListeningHistory } = usePlayer();
+  const { isAuthenticated } = useAuthContext();
+  const { history, historyHasMore, isLoadingLibrary, getTrackById, clearListeningHistory, loadMoreHistory } =
+    usePlayer();
 
   const items = history
     .map((entry) => ({ entry, track: getTrackById(entry.trackId) }))
@@ -14,10 +18,14 @@ export function HistoryPage() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20, paddingTop: 'calc(12px + env(safe-area-inset-top, 0px))' }}>
-      <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+      <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
         <div>
           <h1 style={{ fontSize: 28, fontWeight: 600 }}>Listening History</h1>
-          <p style={{ fontSize: 13, color: 'var(--v-text-secondary)' }}>Recently played tracks in this browser session.</p>
+          <p style={{ fontSize: 13, color: 'var(--v-text-secondary)' }}>
+            {isAuthenticated
+              ? 'Cloud-synchronized playback activity across your devices.'
+              : 'Recently played tracks saved locally in this browser session.'}
+          </p>
         </div>
         {items.length > 0 && (
           <button type="button" className="v-btn v-btn--secondary" onClick={clearListeningHistory}>
@@ -26,20 +34,41 @@ export function HistoryPage() {
         )}
       </header>
 
-      {items.length === 0 ? (
+      {isLoadingLibrary ? (
+        <TrackListSkeleton rows={5} />
+      ) : items.length === 0 ? (
         <div className="v-card" style={{ padding: 32, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
           <History size={30} color="var(--v-text-muted)" />
           <div style={{ fontSize: 16, fontWeight: 600 }}>No listening history yet</div>
           <p style={{ fontSize: 13, color: 'var(--v-text-secondary)' }}>
-            Play any demonstration or local track and it will appear here.
+            Play any track from Home or your Library and it will appear here with its timestamp.
           </p>
           <Link to="/home" className="v-btn v-btn--primary">Discover Music</Link>
         </div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {items.map(({ entry, track }, idx) => (
-            <TrackRow key={entry.id} track={track} index={idx} />
-          ))}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {items.map(({ entry, track }, idx) => (
+              <div key={entry.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <TrackRow track={track} index={idx} />
+                <div style={{ fontSize: 11, color: 'var(--v-text-muted)', paddingLeft: 14 }}>
+                  Played {new Date(entry.playedAtIso).toLocaleString()}
+                  {entry.completed ? ' • Completed' : ''}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {historyHasMore && (
+            <button
+              type="button"
+              className="v-btn v-btn--secondary"
+              style={{ alignSelf: 'center' }}
+              onClick={() => void loadMoreHistory()}
+            >
+              Load Earlier History
+            </button>
+          )}
         </div>
       )}
     </div>

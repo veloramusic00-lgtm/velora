@@ -3,24 +3,29 @@ import {
   ArrowUp,
   Edit3,
   Image as ImageIcon,
+  Lock,
   Play,
   Plus,
   Share2,
   Shuffle,
   Trash2,
+  Upload,
 } from 'lucide-react';
-import { useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { SharePlaylistModal } from '../../components/library/SharePlaylistModal';
 import { TrackRow } from '../../components/music/TrackRow';
 import { ArtworkImage } from '../../components/ui/ArtworkImage';
 import { DialogModal } from '../../components/ui/DialogModal';
+import { TrackListSkeleton } from '../../components/ui/Skeletons';
+import { useAuthContext } from '../../context/AuthContext';
 import { usePlayer } from '../../context/PlayerContext';
+import type { Playlist } from '../../types/velora';
 import { formatTotalCollectionDuration } from '../../utils/format';
 
 const ARTWORK_CHOICES = [
-  '/artwork/vocal-crimson-blue.jpg',
   '/artwork/stage-trending-hero.jpg',
+  '/artwork/vocal-crimson-blue.jpg',
   '/artwork/soul-jazz-vocal.jpg',
   '/artwork/indie-female-vocal.jpg',
   '/artwork/indian-classical-sitar.jpg',
@@ -32,30 +37,94 @@ const ARTWORK_CHOICES = [
 
 export function PlaylistDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const { isAuthenticated, user } = useAuthContext();
   const {
     playlists,
     allTracks,
+    isLoadingLibrary,
     getTrackById,
     playTrack,
     renamePlaylist,
+    updatePlaylistDescription,
     deletePlaylist,
     changePlaylistArtwork,
+    uploadPlaylistArtwork,
     addTrackToPlaylist,
     removeTrackFromPlaylist,
     reorderPlaylistTracks,
     sortPlaylistTracks,
+    fetchSharedPlaylist,
   } = usePlayer();
 
-  const playlist = playlists.find((p) => p.id === id) ?? playlists[0];
+  const token = searchParams.get('token');
+  const localMatch = id
+    ? playlists.find((p) => p.id === id || p.dbId === id || p.slug === id)
+    : playlists[0];
+
+  const [remotePlaylist, setRemotePlaylist] = useState<Playlist | null>(null);
+  const [fetchingRemote, setFetchingRemote] = useState(false);
+
+  useEffect(() => {
+    if (!id || localMatch) {
+      setRemotePlaylist(null);
+      return;
+    }
+    let active = true;
+    setFetchingRemote(true);
+    void fetchSharedPlaylist(id, token)
+      .then((res) => {
+        if (active) setRemotePlaylist(res);
+      })
+      .finally(() => {
+        if (active) setFetchingRemote(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [id, localMatch, token, fetchSharedPlaylist]);
+
+  const playlist = localMatch ?? remotePlaylist;
 
   const [renameOpen, setRenameOpen] = useState(false);
   const [titleInput, setTitleInput] = useState(playlist?.title ?? '');
+  const [descInput, setDescInput] = useState(playlist?.description ?? '');
   const [artworkOpen, setArtworkOpen] = useState(false);
   const [addSongsOpen, setAddSongsOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [uploadingArtwork, setUploadingArtwork] = useState(false);
+  const artworkFileRef = useRef<HTMLInputElement | null>(null);
 
-  if (!playlist) return null;
+  if (fetchingRemote || (isLoadingLibrary && !playlist)) {
+    return (
+      <div style={{ paddingTop: 'calc(12px + env(safe-area-inset-top, 0px))' }}>
+        <TrackListSkeleton rows={6} />
+      </div>
+    );
+  }
+
+  if (!playlist) {
+    return (
+      <div style={{ paddingTop: 'calc(24px + env(safe-area-inset-top, 0px))' }}>
+        <div className="v-card" style={{ padding: 32, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+          <Lock size={30} color="var(--v-text-muted)" />
+          <h1 style={{ fontSize: 22, fontWeight: 600 }}>Playlist Unavailable or Private</h1>
+          <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', maxWidth: 420 }}>
+            This playlist does not exist, requires a valid sharing token, or is set to private by its owner.
+          </p>
+          <div style={{ display: 'flex', gap: 10 }}>
+            <Link to="/library" className="v-btn v-btn--primary">Back to Library</Link>
+            <Link to="/home" className="v-btn v-btn--secondary">Browse Home</Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const canEdit =
+    !playlist.isSystem &&
+    (!isAuthenticated || playlist.userId === user?.id || !playlist.dbId);
 
   const tracks = playlist.trackIds
     .map((tid) => getTrackById(tid))
@@ -89,7 +158,7 @@ export function PlaylistDetailPage() {
 
         <div style={{ flex: 1, minWidth: 220, display: 'flex', flexDirection: 'column', gap: 8 }}>
           <span style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.1em', color: 'var(--v-accent-soft)' }}>
-            {playlist.category} Playlist
+            {playlist.category} Playlist {playlist.visibility ? `• ${playlist.visibility}` : ''}
           </span>
           <h1 style={{ fontSize: 'clamp(24px, 3.6vw, 34px)', fontWeight: 700 }}>{playlist.title}</h1>
           <p style={{ fontSize: 13, color: 'var(--v-text-secondary)' }}>{playlist.description}</p>
@@ -110,36 +179,43 @@ export function PlaylistDetailPage() {
             <button type="button" className="v-btn v-btn--secondary" onClick={handleShuffle}>
               <Shuffle size={15} /> Shuffle
             </button>
-            <button type="button" className="v-btn v-btn--secondary" onClick={() => setAddSongsOpen(true)}>
-              <Plus size={15} /> Add Songs
-            </button>
-            <button
-              type="button"
-              className="v-btn v-btn--secondary"
-              onClick={() => {
-                setTitleInput(playlist.title);
-                setRenameOpen(true);
-              }}
-            >
-              <Edit3 size={15} /> Rename
-            </button>
-            <button type="button" className="v-btn v-btn--secondary" onClick={() => setArtworkOpen(true)}>
-              <ImageIcon size={15} /> Artwork
-            </button>
+            {canEdit && (
+              <>
+                <button type="button" className="v-btn v-btn--secondary" onClick={() => setAddSongsOpen(true)}>
+                  <Plus size={15} /> Add Songs
+                </button>
+                <button
+                  type="button"
+                  className="v-btn v-btn--secondary"
+                  onClick={() => {
+                    setTitleInput(playlist.title);
+                    setDescInput(playlist.description);
+                    setRenameOpen(true);
+                  }}
+                >
+                  <Edit3 size={15} /> Edit Details
+                </button>
+                <button type="button" className="v-btn v-btn--secondary" onClick={() => setArtworkOpen(true)}>
+                  <ImageIcon size={15} /> Artwork
+                </button>
+              </>
+            )}
             <button type="button" className="v-btn v-btn--secondary" onClick={() => setShareOpen(true)}>
               <Share2 size={15} /> Share
             </button>
-            <button
-              type="button"
-              className="v-btn v-btn--ghost"
-              style={{ color: 'var(--v-error)' }}
-              onClick={() => {
-                deletePlaylist(playlist.id);
-                navigate('/library?tab=playlists');
-              }}
-            >
-              <Trash2 size={15} /> Delete
-            </button>
+            {canEdit && (
+              <button
+                type="button"
+                className="v-btn v-btn--ghost"
+                style={{ color: 'var(--v-error)' }}
+                onClick={() => {
+                  deletePlaylist(playlist.id);
+                  navigate('/library?tab=playlists');
+                }}
+              >
+                <Trash2 size={15} /> Delete
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -164,9 +240,11 @@ export function PlaylistDetailPage() {
       {tracks.length === 0 ? (
         <div className="v-card" style={{ padding: 28, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
           <div style={{ fontWeight: 600 }}>This playlist has no tracks yet</div>
-          <button type="button" className="v-btn v-btn--primary" onClick={() => setAddSongsOpen(true)}>
-            Add Songs
-          </button>
+          {canEdit && (
+            <button type="button" className="v-btn v-btn--primary" onClick={() => setAddSongsOpen(true)}>
+              Add Songs
+            </button>
+          )}
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -175,43 +253,49 @@ export function PlaylistDetailPage() {
               <div style={{ flex: 1, minWidth: 0 }}>
                 <TrackRow track={track} index={idx} queueIds={tracks.map((x) => x.id)} />
               </div>
-              <button
-                type="button"
-                className="v-icon-btn v-icon-btn--plain"
-                style={{ width: 32, height: 32, minWidth: 32, minHeight: 32 }}
-                aria-label={`Move ${track.title} up`}
-                disabled={idx === 0}
-                onClick={() => reorderPlaylistTracks(playlist.id, idx, idx - 1)}
-              >
-                <ArrowUp size={14} />
-              </button>
-              <button
-                type="button"
-                className="v-icon-btn v-icon-btn--plain"
-                style={{ width: 32, height: 32, minWidth: 32, minHeight: 32 }}
-                aria-label={`Move ${track.title} down`}
-                disabled={idx === tracks.length - 1}
-                onClick={() => reorderPlaylistTracks(playlist.id, idx, idx + 1)}
-              >
-                <ArrowDown size={14} />
-              </button>
-              <button
-                type="button"
-                className="v-icon-btn v-icon-btn--plain"
-                style={{ width: 32, height: 32, minWidth: 32, minHeight: 32, color: 'var(--v-error)' }}
-                aria-label={`Remove ${track.title} from playlist`}
-                onClick={() => removeTrackFromPlaylist(playlist.id, track.id)}
-              >
-                <Trash2 size={14} />
-              </button>
+              {canEdit && (
+                <>
+                  <button
+                    type="button"
+                    className="v-icon-btn v-icon-btn--plain"
+                    style={{ width: 32, height: 32, minWidth: 32, minHeight: 32 }}
+                    aria-label={`Move ${track.title} up`}
+                    disabled={idx === 0}
+                    onClick={() => reorderPlaylistTracks(playlist.id, idx, idx - 1)}
+                  >
+                    <ArrowUp size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="v-icon-btn v-icon-btn--plain"
+                    style={{ width: 32, height: 32, minWidth: 32, minHeight: 32 }}
+                    aria-label={`Move ${track.title} down`}
+                    disabled={idx === tracks.length - 1}
+                    onClick={() => reorderPlaylistTracks(playlist.id, idx, idx + 1)}
+                  >
+                    <ArrowDown size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="v-icon-btn v-icon-btn--plain"
+                    style={{ width: 32, height: 32, minWidth: 32, minHeight: 32, color: 'var(--v-error)' }}
+                    aria-label={`Remove ${track.title} from playlist`}
+                    onClick={() => removeTrackFromPlaylist(playlist.id, track.id)}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </>
+              )}
             </div>
           ))}
         </div>
       )}
 
-      <DialogModal open={renameOpen} onClose={() => setRenameOpen(false)} title="Rename Playlist" maxWidth={400}>
+      <DialogModal open={renameOpen} onClose={() => setRenameOpen(false)} title="Edit Playlist Details" maxWidth={440}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <label htmlFor="pl-edit-title" style={{ fontSize: 12, color: 'var(--v-text-secondary)' }}>Title</label>
           <input
+            id="pl-edit-title"
             type="text"
             className="v-input"
             aria-label="Playlist title"
@@ -219,13 +303,27 @@ export function PlaylistDetailPage() {
             onChange={(e) => setTitleInput(e.target.value)}
             autoFocus
           />
+          <label htmlFor="pl-edit-desc" style={{ fontSize: 12, color: 'var(--v-text-secondary)' }}>Description</label>
+          <input
+            id="pl-edit-desc"
+            type="text"
+            className="v-input"
+            aria-label="Playlist description"
+            value={descInput}
+            onChange={(e) => setDescInput(e.target.value)}
+          />
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
             <button type="button" className="v-btn v-btn--secondary" onClick={() => setRenameOpen(false)}>Cancel</button>
             <button
               type="button"
               className="v-btn v-btn--primary"
               onClick={() => {
-                renamePlaylist(playlist.id, titleInput);
+                if (titleInput.trim() && titleInput.trim() !== playlist.title) {
+                  renamePlaylist(playlist.id, titleInput);
+                }
+                if (descInput.trim() !== playlist.description) {
+                  updatePlaylistDescription(playlist.id, descInput);
+                }
                 setRenameOpen(false);
               }}
             >
@@ -236,24 +334,59 @@ export function PlaylistDetailPage() {
       </DialogModal>
 
       <DialogModal open={artworkOpen} onClose={() => setArtworkOpen(false)} title="Choose Playlist Artwork" maxWidth={480}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
-          {ARTWORK_CHOICES.map((url) => (
-            <button
-              key={url}
-              type="button"
-              onClick={() => {
-                changePlaylistArtwork(playlist.id, url);
-                setArtworkOpen(false);
-              }}
-              style={{
-                borderRadius: 12,
-                overflow: 'hidden',
-                border: playlist.artworkUrl === url ? '2px solid var(--v-accent)' : '1px solid var(--v-border)',
-              }}
-            >
-              <ArtworkImage src={url} alt="Artwork option" style={{ width: '100%' }} />
-            </button>
-          ))}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {isAuthenticated && (
+            <div>
+              <input
+                ref={artworkFileRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="visually-hidden"
+                aria-label="Upload custom playlist artwork"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) {
+                    setUploadingArtwork(true);
+                    void uploadPlaylistArtwork(playlist.id, file).then((ok) => {
+                      setUploadingArtwork(false);
+                      if (ok) setArtworkOpen(false);
+                    });
+                  }
+                  e.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                className="v-btn v-btn--primary"
+                disabled={uploadingArtwork}
+                style={{ width: '100%' }}
+                onClick={() => artworkFileRef.current?.click()}
+              >
+                <Upload size={15} />
+                {uploadingArtwork ? 'Uploading artwork...' : 'Upload Custom Cover (JPEG/PNG/WebP)'}
+              </button>
+            </div>
+          )}
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
+            {ARTWORK_CHOICES.map((url) => (
+              <button
+                key={url}
+                type="button"
+                onClick={() => {
+                  changePlaylistArtwork(playlist.id, url);
+                  setArtworkOpen(false);
+                }}
+                style={{
+                  borderRadius: 12,
+                  overflow: 'hidden',
+                  border: playlist.artworkUrl === url ? '2px solid var(--v-accent)' : '1px solid var(--v-border)',
+                }}
+              >
+                <ArtworkImage src={url} alt="Artwork option" style={{ width: '100%' }} />
+              </button>
+            ))}
+          </div>
         </div>
       </DialogModal>
 

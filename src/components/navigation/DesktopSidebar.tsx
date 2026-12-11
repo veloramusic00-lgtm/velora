@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { NavLink } from 'react-router-dom';
+import { useAuthContext } from '../../context/AuthContext';
 import { VeloraLogo } from '../ui/VeloraLogo';
 
 const MAIN_NAV = [
@@ -39,6 +40,7 @@ const LIBRARY_SHORTCUTS = [
 
 export function DesktopSidebar() {
   const [collapsed, setCollapsed] = useState(false);
+  const { isAuthenticated } = useAuthContext();
 
   return (
     <aside
@@ -186,7 +188,7 @@ export function DesktopSidebar() {
           {[
             { to: '/audio', label: 'Audio Centre', icon: SlidersHorizontal },
             { to: '/settings', label: 'Settings', icon: Settings },
-            { to: '/profile', label: 'Account', icon: User },
+            { to: isAuthenticated ? '/profile' : '/auth', label: isAuthenticated ? 'Account' : 'Sign In', icon: User },
           ].map((item) => {
             const Icon = item.icon;
             return (
