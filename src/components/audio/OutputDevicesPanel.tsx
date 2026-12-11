@@ -1,9 +1,17 @@
-import { Bluetooth, CheckCircle2, Headphones, Speaker, Usb } from 'lucide-react';
+import { Bluetooth, CheckCircle2, Headphones, RefreshCw, Speaker, Usb } from 'lucide-react';
+import { useState } from 'react';
 import { usePlayer } from '../../context/PlayerContext';
 import { QualityBadge } from '../ui/QualityBadge';
 
 export function OutputDevicesPanel() {
-  const { outputDevices, activeOutputDevice, selectOutputDevice } = usePlayer();
+  const {
+    outputDevices,
+    activeOutputDevice,
+    selectOutputDevice,
+    audioCapabilities,
+    refreshAudioCapabilities,
+  } = usePlayer();
+  const [refreshing, setRefreshing] = useState(false);
 
   const getIcon = (kind: (typeof outputDevices)[number]['kind']) => {
     if (kind === 'usb-dac') return Usb;
@@ -12,12 +20,45 @@ export function OutputDevicesPanel() {
     return Speaker;
   };
 
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await refreshAudioCapabilities();
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <div className="v-card" style={{ padding: 14, fontSize: 13, color: 'var(--v-text-secondary)' }}>
-        <strong style={{ color: 'var(--v-warning)' }}>Demonstration Output Profiles:</strong> Standard web browsers
-        cannot enumerate arbitrary USB DAC hardware capabilities directly. Switching devices below updates VELORA's
-        demonstration output routing profile honestly without claiming OS-level hardware control.
+      <div
+        className="v-card"
+        style={{
+          padding: 14,
+          fontSize: 13,
+          color: 'var(--v-text-secondary)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 12,
+          flexWrap: 'wrap',
+        }}
+      >
+        <div style={{ flex: 1, minWidth: 240 }}>
+          <strong style={{ color: 'var(--v-warning)' }}>Browser Audio Output Capabilities:</strong>{' '}
+          {audioCapabilities?.limitationSummary ??
+            'Probing browser audio output routing and MediaDevices enumeration...'}
+        </div>
+        <button
+          type="button"
+          className="v-pill"
+          onClick={() => void handleRefresh()}
+          disabled={refreshing}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}
+        >
+          <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />
+          Refresh Devices
+        </button>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: 12 }}>
@@ -50,14 +91,19 @@ export function OutputDevicesPanel() {
               </div>
 
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                <QualityBadge badge="Demo" />
-                <span className="v-badge">{dev.connectionStatus}</span>
+                <span className="v-badge">
+                  {dev.isDemonstration ? 'Fallback Route' : 'Browser Enumerated'}
+                </span>
+                <span className="v-badge">{selected ? 'Selected' : dev.connectionStatus}</span>
+                <QualityBadge
+                  badge={audioCapabilities?.setSinkIdSupported ? 'Lossless' : 'AAC'}
+                />
               </div>
 
               <div className="tabular-nums" style={{ fontSize: 12, color: 'var(--v-text-secondary)', display: 'flex', flexDirection: 'column', gap: 3 }}>
-                <span>Connection: {dev.connectionType}</span>
+                <span>Routing: {dev.connectionType}</span>
                 <span>Format: {dev.outputFormat}</span>
-                <span>Rate / Depth: {dev.sampleRate} • {dev.bitDepth}</span>
+                <span>Mix Rate / Depth: {dev.sampleRate} • {dev.bitDepth}</span>
               </div>
             </button>
           );

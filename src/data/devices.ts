@@ -3,6 +3,9 @@ import type { EqualizerPreset, OutputDevice } from '../types/velora';
 export const EQUALIZER_PRESETS: EqualizerPreset[] = [
   { id: 'flat', name: 'Flat', gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
   { id: 'bass-boost', name: 'Bass Boost', gains: [6, 5, 4, 2, 0, 0, 0, 1, 1, 0] },
+  { id: 'bass-reducer', name: 'Bass Reducer', gains: [-6, -5, -4, -2, 0, 0, 0, 0, 0, 0] },
+  { id: 'treble-boost', name: 'Treble Boost', gains: [0, 0, 0, 0, 1, 2, 3, 5, 6, 6] },
+  { id: 'treble-reducer', name: 'Treble Reducer', gains: [0, 0, 0, 0, -1, -2, -3, -5, -6, -6] },
   { id: 'warm', name: 'Warm', gains: [3, 3, 2, 1, 0, -1, -1, -2, -2, -3] },
   { id: 'vocal-focus', name: 'Vocal Focus', gains: [-2, -2, -1, 1, 3, 4, 4, 2, 0, -1] },
   { id: 'bright', name: 'Bright', gains: [-1, 0, 0, 0, 1, 2, 3, 4, 5, 5] },

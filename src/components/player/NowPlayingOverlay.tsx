@@ -25,10 +25,14 @@ export function NowPlayingOverlay() {
   const {
     currentTrack,
     isPlaying,
+    isLoadingAudio,
+    isBuffering,
+    playbackError,
     positionSec,
     durationSec,
     volume,
     muted,
+    playbackRate,
     shuffle,
     repeat,
     audioEnergy,
@@ -41,6 +45,7 @@ export function NowPlayingOverlay() {
     skipBy,
     setVolume,
     toggleMute,
+    setPlaybackRate,
     toggleShuffle,
     cycleRepeat,
     isLiked,
@@ -389,9 +394,43 @@ export function NowPlayingOverlay() {
               isDemonstration={currentTrack.audioMetadata.isDemonstration}
             />
 
+            {/* Playback notice banner (unavailable source / decode or network recovery) */}
+            {playbackError && (
+              <div
+                role="status"
+                className="v-glass"
+                style={{
+                  padding: '8px 12px',
+                  borderRadius: 12,
+                  fontSize: 12,
+                  color: 'var(--v-warning)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                }}
+              >
+                <span style={{ lineHeight: 1.35 }}>{playbackError.message}</span>
+                {playbackError.code === 'UNAVAILABLE_SOURCE' && (
+                  <button
+                    type="button"
+                    className="v-pill v-pill--active"
+                    style={{ fontSize: 11, padding: '5px 10px', flexShrink: 0 }}
+                    onClick={() => {
+                      closeNowPlaying();
+                      navigate('/local-music');
+                    }}
+                  >
+                    Local Music
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* Main 5-Button Transport Row */}
             <PlaybackControls
               isPlaying={isPlaying}
+              isLoading={isLoadingAudio || isBuffering}
               onTogglePlay={togglePlayPause}
               onPrev={prevTrack}
               onNext={nextTrack}
@@ -434,6 +473,20 @@ export function NowPlayingOverlay() {
                 <span style={{ fontSize: 11, color: 'var(--v-text-muted)' }}>
                   {currentTrack.audioMetadata.sampleRate}
                 </span>
+              </button>
+
+              <button
+                type="button"
+                className="v-badge tabular-nums"
+                aria-label={`Cycle playback speed (currently ${playbackRate}x)`}
+                onClick={() => {
+                  const steps = [0.75, 1, 1.25, 1.5, 2];
+                  const next = steps[(steps.indexOf(playbackRate) + 1) % steps.length];
+                  setPlaybackRate(next);
+                }}
+                style={{ fontSize: 11, cursor: 'pointer' }}
+              >
+                {playbackRate}x
               </button>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>

@@ -1,4 +1,4 @@
-import { Pause, Play, SkipForward } from 'lucide-react';
+import { Loader2, Pause, Play, SkipForward } from 'lucide-react';
 import { usePlayer } from '../../context/PlayerContext';
 import { ArtworkImage } from '../ui/ArtworkImage';
 
@@ -7,6 +7,9 @@ export function MobileMiniPlayer() {
     currentTrack,
     hasActiveSession,
     isPlaying,
+    isLoadingAudio,
+    isBuffering,
+    playbackError,
     positionSec,
     durationSec,
     togglePlayPause,
@@ -17,6 +20,7 @@ export function MobileMiniPlayer() {
   if (!currentTrack || !hasActiveSession) return null;
 
   const pct = durationSec > 0 ? Math.min(100, (positionSec / durationSec) * 100) : 0;
+  const busy = isLoadingAudio || isBuffering;
 
   return (
     <div
@@ -105,13 +109,19 @@ export function MobileMiniPlayer() {
           <div
             style={{
               fontSize: 11,
-              color: 'var(--v-text-secondary)',
+              color: playbackError ? 'var(--v-warning)' : 'var(--v-text-secondary)',
               whiteSpace: 'nowrap',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
             }}
           >
-            {currentTrack.artistName}
+            {playbackError
+              ? playbackError.code === 'UNAVAILABLE_SOURCE'
+                ? 'No audio asset — tap to open'
+                : playbackError.message
+              : busy
+                ? 'Buffering audio...'
+                : currentTrack.artistName}
           </div>
         </div>
       </button>
@@ -121,10 +131,16 @@ export function MobileMiniPlayer() {
           type="button"
           className="v-orb-btn"
           style={{ width: 38, height: 38 }}
-          aria-label={isPlaying ? 'Pause' : 'Play'}
+          aria-label={busy ? 'Buffering' : isPlaying ? 'Pause' : 'Play'}
           onClick={togglePlayPause}
         >
-          {isPlaying ? <Pause size={15} fill="currentColor" /> : <Play size={15} fill="currentColor" style={{ marginLeft: 2 }} />}
+          {busy ? (
+            <Loader2 size={15} className="animate-spin" />
+          ) : isPlaying ? (
+            <Pause size={15} fill="currentColor" />
+          ) : (
+            <Play size={15} fill="currentColor" style={{ marginLeft: 2 }} />
+          )}
         </button>
         <button
           type="button"

@@ -1,7 +1,8 @@
-import { Pause, Play, RotateCcw, RotateCw, SkipBack, SkipForward } from 'lucide-react';
+import { Loader2, Pause, Play, RotateCcw, RotateCw, SkipBack, SkipForward } from 'lucide-react';
 
 interface PlaybackControlsProps {
   isPlaying: boolean;
+  isLoading?: boolean;
   onTogglePlay: () => void;
   onPrev: () => void;
   onNext: () => void;
@@ -12,6 +13,7 @@ interface PlaybackControlsProps {
 
 export function PlaybackControls({
   isPlaying,
+  isLoading = false,
   onTogglePlay,
   onPrev,
   onNext,
@@ -65,11 +67,13 @@ export function PlaybackControls({
       <button
         type="button"
         className="v-orb-btn"
-        aria-label={isPlaying ? 'Pause playback' : 'Play track'}
+        aria-label={isLoading ? 'Loading audio' : isPlaying ? 'Pause playback' : 'Play track'}
         onClick={onTogglePlay}
         style={{ width: 58, height: 58 }}
       >
-        {isPlaying ? (
+        {isLoading ? (
+          <Loader2 size={22} className="animate-spin" />
+        ) : isPlaying ? (
           <Pause size={22} fill="currentColor" />
         ) : (
           <Play size={22} fill="currentColor" style={{ marginLeft: 2 }} />

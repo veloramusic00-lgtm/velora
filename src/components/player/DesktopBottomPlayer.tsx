@@ -3,6 +3,7 @@ import {
   Heart,
   Info,
   ListMusic,
+  Loader2,
   Maximize2,
   Mic2,
   Pause,
@@ -22,16 +23,22 @@ import { formatDuration } from '../../utils/format';
 import { ArtworkImage } from '../ui/ArtworkImage';
 import { QualityBadge } from '../ui/QualityBadge';
 
+const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 2];
+
 export function DesktopBottomPlayer() {
   const navigate = useNavigate();
   const { settings } = useAppState();
   const {
     currentTrack,
     isPlaying,
+    isLoadingAudio,
+    isBuffering,
+    playbackError,
     positionSec,
     durationSec,
     volume,
     muted,
+    playbackRate,
     shuffle,
     repeat,
     togglePlayPause,
@@ -40,8 +47,10 @@ export function DesktopBottomPlayer() {
     seekTo,
     setVolume,
     toggleMute,
+    setPlaybackRate,
     toggleShuffle,
     cycleRepeat,
+    clearPlaybackError,
     isLiked,
     toggleLike,
     openNowPlaying,
@@ -56,6 +65,12 @@ export function DesktopBottomPlayer() {
   const liked = isLiked(currentTrack.id);
   const safeDur = Math.max(1, durationSec);
   const remaining = Math.max(0, safeDur - positionSec);
+  const busy = isLoadingAudio || isBuffering;
+  const cycleSpeed = () => {
+    const idx = SPEED_OPTIONS.indexOf(playbackRate);
+    const next = SPEED_OPTIONS[(idx + 1) % SPEED_OPTIONS.length];
+    setPlaybackRate(next);
+  };
 
   return (
     <aside
@@ -164,10 +179,16 @@ export function DesktopBottomPlayer() {
             type="button"
             className="v-orb-btn"
             style={{ width: 42, height: 42 }}
-            aria-label={isPlaying ? 'Pause' : 'Play'}
+            aria-label={busy ? 'Buffering audio' : isPlaying ? 'Pause' : 'Play'}
             onClick={togglePlayPause}
           >
-            {isPlaying ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" style={{ marginLeft: 2 }} />}
+            {busy ? (
+              <Loader2 size={17} className="animate-spin" />
+            ) : isPlaying ? (
+              <Pause size={17} fill="currentColor" />
+            ) : (
+              <Play size={17} fill="currentColor" style={{ marginLeft: 2 }} />
+            )}
           </button>
           <button
             type="button"
@@ -208,8 +229,41 @@ export function DesktopBottomPlayer() {
         </div>
       </div>
 
-      {/* Right: Quality, Lyrics, Queue, Output Device, Volume, Expand */}
+      {/* Right: Quality, Speed, Lyrics, Queue, Output Device, Volume, Expand */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 4, minWidth: 0 }}>
+        {playbackError && (
+          <button
+            type="button"
+            className="v-badge"
+            title={playbackError.message}
+            aria-label={playbackError.message}
+            onClick={() => {
+              if (playbackError.code === 'UNAVAILABLE_SOURCE') {
+                navigate('/local-music');
+              } else {
+                clearPlaybackError();
+              }
+            }}
+            style={{
+              color: 'var(--v-warning)',
+              borderColor: 'rgba(240, 199, 121, 0.35)',
+              fontSize: 10.5,
+              flexShrink: 0,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {playbackError.code === 'UNAVAILABLE_SOURCE' ? 'No Audio' : 'Err'}
+          </button>
+        )}
+        <button
+          type="button"
+          className="v-badge tabular-nums v-hide-tablet"
+          aria-label={`Playback speed ${playbackRate}x`}
+          onClick={cycleSpeed}
+          style={{ fontSize: 10.5, cursor: 'pointer', flexShrink: 0 }}
+        >
+          {playbackRate}x
+        </button>
         {settings.audioQuality.showCodecInPlayerBar && currentTrack.audioMetadata.badges[0] && (
           <button
             type="button"

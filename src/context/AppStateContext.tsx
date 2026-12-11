@@ -18,6 +18,7 @@ import {
 import {
   fetchUserSettingsFromDb,
   saveUserSettingsToDb,
+  type CloudPlaybackSnapshot,
 } from '../repositories/settings.repository';
 import { uploadUserImageAsset } from '../repositories/storage.repository';
 import type {
@@ -47,11 +48,13 @@ interface AppStateContextValue {
   isUploadingAvatar: boolean;
   currentDeviceId: string | null;
   remoteEqState: Partial<EqualizerState> | null;
+  remotePlaybackSnapshot: Partial<CloudPlaybackSnapshot> | null;
   updateProfile: (patch: Partial<UserProfile> & ProfileUpdatePatch) => Promise<boolean>;
   uploadProfileAvatar: (file: File) => Promise<boolean>;
   settings: AppSettings;
   updateSettings: <K extends keyof AppSettings>(section: K, patch: Partial<AppSettings[K]>) => void;
-  persistCloudPreferences: (eqState: EqualizerState) => void;
+  persistCloudPreferences: (eqState: EqualizerState, playbackSnapshot?: Partial<CloudPlaybackSnapshot>) => void;
+  persistCloudPlaybackState: (playbackSnapshot: Partial<CloudPlaybackSnapshot>) => void;
   resetSettings: () => void;
   followedArtistIds: string[];
   toggleFollowArtist: (artistId: string, artistName: string) => void;
@@ -171,8 +174,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
   const [currentDeviceId, setCurrentDeviceId] = useState<string | null>(null);
   const [remoteEqState, setRemoteEqState] = useState<Partial<EqualizerState> | null>(null);
+  const [remotePlaybackSnapshot, setRemotePlaybackSnapshot] = useState<Partial<CloudPlaybackSnapshot> | null>(null);
 
   const eqLatestRef = useRef<EqualizerState>(readStorage<EqualizerState>('velora_eq_v1', DEFAULT_EQ_SNAPSHOT));
+  const playbackLatestRef = useRef<Partial<CloudPlaybackSnapshot> | undefined>(undefined);
   const settingsTimerRef = useRef<number | null>(null);
   const hydratedUidRef = useRef<string | null>(null);
   const settingsRef = useRef(settings);
@@ -236,6 +241,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         hydratedUidRef.current = null;
         setCurrentDeviceId(null);
         setRemoteEqState(null);
+        setRemotePlaybackSnapshot(null);
+        playbackLatestRef.current = undefined;
         setProfile(readStorage<UserProfile>('velora_profile_v1', DEFAULT_PROFILE));
         setSettings(readStorage<AppSettings>('velora_settings_v1', DEFAULT_APP_SETTINGS));
         setOnboardingCompleted(readStorage<boolean>('velora_onboarding_done_v1', false));
@@ -290,6 +297,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
             privacy: { ...prev.privacy, ...dbSettings.settings.privacy },
           }));
           setRemoteEqState(dbSettings.eqState);
+          setRemotePlaybackSnapshot(dbSettings.playbackSnapshot ?? null);
           if (dbSettings.recentSearches) {
             setRecentSearches(dbSettings.recentSearches);
           }
@@ -314,12 +322,14 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       if (!isAuthenticated || !user?.id) return;
       if (settingsTimerRef.current) window.clearTimeout(settingsTimerRef.current);
       const targetUserId = user.id;
+      const playbackSnap = playbackLatestRef.current;
       settingsTimerRef.current = window.setTimeout(() => {
         void saveUserSettingsToDb({
           userId: targetUserId,
           theme: nextTheme,
           settings: nextSettings,
           eqState: nextEq,
+          playbackSnapshot: playbackSnap,
           recentSearches: nextSearches,
         }).catch((err) => {
           const normalized = logBackendError('settings.debouncedSync', err);
@@ -331,9 +341,25 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   );
 
   const persistCloudPreferences = useCallback(
-    (eqState: EqualizerState) => {
+    (eqState: EqualizerState, playbackSnapshot?: Partial<CloudPlaybackSnapshot>) => {
       eqLatestRef.current = eqState;
+      if (playbackSnapshot) {
+        playbackLatestRef.current = playbackSnapshot;
+      }
       scheduleCloudSettingsSync(themeRef.current, settingsRef.current, eqState, recentSearchesRef.current);
+    },
+    [scheduleCloudSettingsSync]
+  );
+
+  const persistCloudPlaybackState = useCallback(
+    (playbackSnapshot: Partial<CloudPlaybackSnapshot>) => {
+      playbackLatestRef.current = playbackSnapshot;
+      scheduleCloudSettingsSync(
+        themeRef.current,
+        settingsRef.current,
+        eqLatestRef.current,
+        recentSearchesRef.current
+      );
     },
     [scheduleCloudSettingsSync]
   );
@@ -490,11 +516,13 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         isUploadingAvatar,
         currentDeviceId,
         remoteEqState,
+        remotePlaybackSnapshot,
         updateProfile,
         uploadProfileAvatar,
         settings,
         updateSettings,
         persistCloudPreferences,
+        persistCloudPlaybackState,
         resetSettings,
         followedArtistIds,
         toggleFollowArtist,

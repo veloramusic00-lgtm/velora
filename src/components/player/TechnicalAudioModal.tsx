@@ -1,22 +1,84 @@
 import { usePlayer } from '../../context/PlayerContext';
+import { formatFileSize } from '../../utils/format';
 import { DialogModal } from '../ui/DialogModal';
 import { QualityBadge } from '../ui/QualityBadge';
 
 export function TechnicalAudioModal() {
-  const { isAudioInfoOpen, setAudioInfoOpen, currentTrack, activeOutputDevice } = usePlayer();
+  const {
+    isAudioInfoOpen,
+    setAudioInfoOpen,
+    currentTrack,
+    activeOutputDevice,
+    verifiedAudioProperties,
+    eqState,
+    audioCapabilities,
+  } = usePlayer();
 
   if (!currentTrack) return null;
 
   const meta = currentTrack.audioMetadata;
-  const rows: { label: string; value: string }[] = [
-    { label: 'Codec', value: meta.codec || 'Unknown' },
-    { label: 'Bit Depth', value: meta.bitDepth || 'Unknown' },
-    { label: 'Sample Rate', value: meta.sampleRate || 'Unknown' },
-    { label: 'Bitrate', value: meta.bitrate || 'Unknown' },
-    { label: 'File Size', value: meta.fileSize || 'Unknown' },
-    { label: 'Audio Source', value: meta.audioSource || 'Unknown' },
+  const verified = verifiedAudioProperties ?? currentTrack.audioProperties ?? null;
+
+  const sourceRows: { label: string; value: string }[] = [
+    { label: 'Format / Codec', value: verified?.codec ?? meta.codec ?? 'Unknown' },
+    {
+      label: 'Sample Rate',
+      value: verified?.sampleRateHz
+        ? `${(verified.sampleRateHz / 1000).toFixed(1).replace(/\.0$/, '')} kHz`
+        : meta.sampleRate || 'Unknown',
+    },
+    {
+      label: 'Bit Depth',
+      value: verified?.bitDepth ? `${verified.bitDepth}-bit` : meta.bitDepth || 'Unknown',
+    },
+    {
+      label: 'Channels',
+      value: verified?.channels
+        ? verified.channels === 2
+          ? '2 (Stereo)'
+          : verified.channels === 1
+            ? '1 (Mono)'
+            : `${verified.channels}`
+        : meta.channels
+          ? `${meta.channels}`
+          : 'Unknown',
+    },
+    {
+      label: 'Bitrate',
+      value: verified?.bitrateKbps ? `${verified.bitrateKbps} kbps` : meta.bitrate || 'Unknown',
+    },
+    {
+      label: 'File Size',
+      value: verified?.fileSizeBytes
+        ? formatFileSize(verified.fileSizeBytes)
+        : meta.fileSize || 'Unknown',
+    },
+    { label: 'Container / Format', value: verified?.container ?? (meta.playbackFormat || 'Unknown') },
+    {
+      label: 'Header Verification',
+      value:
+        verified?.verifiedBySignature || meta.verifiedBySignature
+          ? 'Verified by binary magic header'
+          : meta.isDemonstration
+            ? 'Seeded catalogue metadata (no asset)'
+            : 'Extension / MIME metadata',
+    },
+  ];
+
+  const outputRateHz = verified?.outputSampleRateHz ?? audioCapabilities?.audioContextSampleRateHz ?? null;
+  const outputRows: { label: string; value: string }[] = [
     { label: 'Output Device', value: activeOutputDevice.name },
-    { label: 'Playback Format', value: meta.playbackFormat || 'Unknown' },
+    {
+      label: 'AudioContext Mix Rate',
+      value: outputRateHz
+        ? `${(outputRateHz / 1000).toFixed(1).replace(/\.0$/, '')} kHz (OS Mixer)`
+        : 'Not independently verified',
+    },
+    { label: 'Processing Path', value: verified?.outputBitDepthLabel ?? '32-bit float (Browser Web Audio mix)' },
+    {
+      label: 'Equalizer Routing',
+      value: eqState.enabled ? 'Active (10-Band Biquad EQ + Limiter)' : 'True Bypass',
+    },
   ];
 
   return (
@@ -24,7 +86,7 @@ export function TechnicalAudioModal() {
       open={isAudioInfoOpen}
       onClose={() => setAudioInfoOpen(false)}
       title="Technical Audio Information"
-      maxWidth={540}
+      maxWidth={560}
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
@@ -40,30 +102,60 @@ export function TechnicalAudioModal() {
           </div>
         </div>
 
-        <dl
-          className="v-card"
-          style={{
-            margin: 0,
-            padding: 16,
-            display: 'grid',
-            gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-            gap: '12px 16px',
-          }}
-        >
-          {rows.map((row) => (
-            <div key={row.label}>
-              <dt style={{ fontSize: 11, color: 'var(--v-text-muted)', marginBottom: 2 }}>{row.label}</dt>
-              <dd className="tabular-nums" style={{ margin: 0, fontSize: 13, fontWeight: 500 }}>
-                {row.value}
-              </dd>
-            </div>
-          ))}
-        </dl>
+        <div>
+          <h3 style={{ fontSize: 12, fontWeight: 600, color: 'var(--v-text-muted)', marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+            Source File Properties
+          </h3>
+          <dl
+            className="v-card"
+            style={{
+              margin: 0,
+              padding: 16,
+              display: 'grid',
+              gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+              gap: '12px 16px',
+            }}
+          >
+            {sourceRows.map((row) => (
+              <div key={row.label}>
+                <dt style={{ fontSize: 11, color: 'var(--v-text-muted)', marginBottom: 2 }}>{row.label}</dt>
+                <dd className="tabular-nums" style={{ margin: 0, fontSize: 13, fontWeight: 500 }}>
+                  {row.value}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+
+        <div>
+          <h3 style={{ fontSize: 12, fontWeight: 600, color: 'var(--v-text-muted)', marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+            Browser Output &amp; Processing Path
+          </h3>
+          <dl
+            className="v-card"
+            style={{
+              margin: 0,
+              padding: 16,
+              display: 'grid',
+              gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+              gap: '12px 16px',
+            }}
+          >
+            {outputRows.map((row) => (
+              <div key={row.label}>
+                <dt style={{ fontSize: 11, color: 'var(--v-text-muted)', marginBottom: 2 }}>{row.label}</dt>
+                <dd className="tabular-nums" style={{ margin: 0, fontSize: 13, fontWeight: 500 }}>
+                  {row.value}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
 
         <p style={{ fontSize: 12, color: 'var(--v-text-secondary)', lineHeight: 1.5 }}>
           {meta.isDemonstration
-            ? 'Demonstration values shown for frontend prototyping. VELORA never guesses missing bit depth or claims a compressed source is lossless.'
-            : meta.notes || 'Read directly from browser-accessible file properties; unavailable fields are marked Unknown.'}
+            ? 'Catalogue entry without an attached playable stream URL. Load a local FLAC, WAV, or MP3 file to inspect and play real audio headers.'
+            : verified?.notes || meta.notes || 'Source properties are parsed from file headers; output hardware clock rate remains browser/OS-managed.'}
         </p>
       </div>
     </DialogModal>

@@ -1,3 +1,5 @@
+import type { VerifiedTrackAudioProperties } from '../audio/types/audio.types';
+
 export type ThemeId = 'velora-crimson' | 'ember-glass';
 
 export type QualityBadgeType =
@@ -12,7 +14,13 @@ export type QualityBadgeType =
 
 export type RepeatMode = 'off' | 'all' | 'one';
 
-export type AudioSourceKind = 'demo-synth' | 'local-file';
+export type AudioSourceKind =
+  | 'local-file'
+  | 'blob'
+  | 'remote-url'
+  | 'supabase-storage'
+  | 'unavailable'
+  | 'demo-synth';
 
 export type PlaylistVisibility = 'private' | 'unlisted' | 'public';
 
@@ -27,6 +35,11 @@ export interface AudioMetadata {
   badges: QualityBadgeType[];
   isDemonstration: boolean;
   notes?: string;
+  channels?: number | null;
+  sampleRateHz?: number | null;
+  bitDepthNum?: number | null;
+  verifiedBySignature?: boolean;
+  fileSizeBytes?: number | null;
 }
 
 export interface Track {
@@ -49,6 +62,10 @@ export interface Track {
   hasVerifiedSync?: boolean;
   sourceKind: AudioSourceKind;
   localObjectUrl?: string;
+  localFile?: File;
+  audioUrl?: string | null;
+  signedUrlExpiresAt?: string | number | null;
+  audioProperties?: VerifiedTrackAudioProperties;
   synthFrequencyHz?: number;
   synthChordHz?: number[];
   isTrending?: boolean;

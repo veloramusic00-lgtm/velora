@@ -55,19 +55,37 @@ export function AudioCentrePage() {
       {tab === 'dac' && <DacInfoPanel />}
       {tab === 'test' && <ListeningTestPanel />}
       {tab === 'settings' && (
-        <section className="v-card" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <section className="v-card" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
           <h2 style={{ fontSize: 17, fontWeight: 600 }}>Audio Engine Settings</h2>
           <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
             <span>
-              <strong style={{ display: 'block', fontSize: 14 }}>Synthesized Demonstration Audio</strong>
+              <strong style={{ display: 'block', fontSize: 14 }}>Gapless Track Preloading</strong>
               <span style={{ fontSize: 12, color: 'var(--v-text-secondary)' }}>
-                Play gentle harmonic tones through the Web Audio EQ when testing demo tracks.
+                Preload the upcoming queued track on the standby deck to minimize transition gaps.
               </span>
             </span>
             <input
               type="checkbox"
-              checked={settings.playback.demoAudioSynthEnabled}
-              onChange={(e) => updateSettings('playback', { demoAudioSynthEnabled: e.target.checked })}
+              checked={settings.playback.gaplessPlayback}
+              onChange={(e) => updateSettings('playback', { gaplessPlayback: e.target.checked })}
+            />
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+            <span>
+              <strong style={{ display: 'block', fontSize: 14 }}>Crossfade Duration ({settings.playback.crossfadeSec}s)</strong>
+              <span style={{ fontSize: 12, color: 'var(--v-text-secondary)' }}>
+                Blend deck gains between consecutive tracks (0s disables crossfade).
+              </span>
+            </span>
+            <input
+              type="range"
+              aria-label="Crossfade duration in seconds"
+              min={0}
+              max={12}
+              step={1}
+              value={settings.playback.crossfadeSec}
+              onChange={(e) => updateSettings('playback', { crossfadeSec: Number(e.target.value) })}
+              style={{ width: 130, accentColor: 'var(--v-accent)' }}
             />
           </label>
           <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>

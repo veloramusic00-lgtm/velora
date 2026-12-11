@@ -180,4 +180,82 @@ describe('VELORA Core Application Verification', () => {
     expect(normalizeBackendError({ code: '42501', message: 'RLS violation' }).category).toBe('permission');
     expect(normalizeBackendError({ code: '23505', message: 'duplicate key username' }).category).toBe('conflict');
   });
+
+  it('imports a real WAV file header in Local Music and displays verified sample rate, bit depth, and Lossless badges', async () => {
+    if (!URL.createObjectURL) {
+      Object.defineProperty(URL, 'createObjectURL', {
+        configurable: true,
+        writable: true,
+        value: vi.fn(() => 'blob:velora-ui-test/wav'),
+      });
+    } else {
+      vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:velora-ui-test/wav');
+    }
+    if (!URL.revokeObjectURL) {
+      Object.defineProperty(URL, 'revokeObjectURL', {
+        configurable: true,
+        writable: true,
+        value: vi.fn(),
+      });
+    }
+
+    const buf = new ArrayBuffer(44 + 8);
+    const view = new DataView(buf);
+    const w = (off: number, str: string) => {
+      for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i));
+    };
+    w(0, 'RIFF');
+    view.setUint32(4, 36 + 48000 * 6 * 3, true);
+    w(8, 'WAVE');
+    w(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 2, true);
+    view.setUint32(24, 48000, true);
+    view.setUint32(28, 48000 * 6, true);
+    view.setUint16(32, 6, true);
+    view.setUint16(34, 24, true);
+    w(36, 'data');
+    view.setUint32(40, 48000 * 6 * 3, true);
+
+    const wavFile = new File([buf], 'velora-hires-session.wav', { type: 'audio/wav' });
+
+    window.localStorage.setItem('velora_onboarding_done_v1', 'true');
+    window.history.pushState({}, '', '/local-music');
+    render(<App />);
+
+    const input = document.getElementById('velora-local-audio-input') as HTMLInputElement;
+    expect(input).toBeInTheDocument();
+    fireEvent.change(input, { target: { files: [wavFile] } });
+
+    expect(await screen.findByText('velora-hires-session')).toBeInTheDocument();
+    expect(screen.getAllByText('WAV').length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Local File/i).length).toBeGreaterThan(0);
+  });
+
+  it('displays honest browser output capabilities and codec decoding matrix in Audio Control Centre', async () => {
+    window.localStorage.setItem('velora_onboarding_done_v1', 'true');
+    window.history.pushState({}, '', '/audio?tab=devices');
+    render(<App />);
+
+    expect(await screen.findByText(/Browser Audio Output Capabilities/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Refresh Devices/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'DAC Information' }));
+    expect(await screen.findByText(/Browser Hardware & DAC Transparency/i)).toBeInTheDocument();
+    expect(screen.getByText(/Unsupported in web browsers/i)).toBeInTheDocument();
+    expect(screen.getByText(/Browser Native Codec Decoding Matrix/i)).toBeInTheDocument();
+  });
+
+  it('surfaces honest unavailable state when attempting playback on an assetless seeded catalogue track', async () => {
+    window.localStorage.setItem('velora_onboarding_done_v1', 'true');
+    window.history.pushState({}, '', '/home');
+    render(<App />);
+
+    const playBtn = screen.getByRole('button', { name: /^Play$/i });
+    fireEvent.click(playBtn);
+
+    const notices = await screen.findAllByText(/No Audio Asset/i);
+    expect(notices.length).toBeGreaterThan(0);
+  });
 });

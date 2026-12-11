@@ -13,15 +13,15 @@ export function LocalMusicSection() {
         <div style={{ flex: 1, minWidth: 240 }}>
           <h2 style={{ fontSize: 16, fontWeight: 600 }}>Browser Local Audio Picker</h2>
           <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', marginTop: 4, lineHeight: 1.5 }}>
-            Select MP3, FLAC, WAV, AAC, or Opus files from your device. Browser sandboxes only grant temporary session
-            access to chosen files and do not expose persistent background filesystem scanning or hardware bit depth.
+            Select FLAC, WAV, ALAC, MP3, AAC, M4A, OGG, or Opus files from your device. VELORA inspects binary headers
+            for format, sample rate, and bit depth and plays them locally via your browser without uploading files.
           </p>
         </div>
         <div>
           <input
             ref={inputRef}
             type="file"
-            accept="audio/*,.mp3,.wav,.flac,.m4a,.aac,.ogg,.opus"
+            accept="audio/*,.mp3,.wav,.flac,.m4a,.aac,.ogg,.opus,.alac"
             multiple
             className="visually-hidden"
             id="velora-local-audio-input"
