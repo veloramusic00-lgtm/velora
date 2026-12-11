@@ -10,6 +10,29 @@ import {
 } from 'react';
 import { QueueManager } from '../audio/queue/QueueManager';
 import { sanitizeQueueForPersistence } from '../audio/queue/QueuePersistence';
+import { buildAudioDiagnosticSnapshot } from '../audio/analysis/AudioDiagnostics';
+import {
+  detectAvailableBackends,
+  resolveBackendSelection,
+} from '../audio/backends/AudioBackend';
+import { DEFAULT_PARAMETRIC_BANDS } from '../audio/equalizer/ParametricEqProcessor';
+import {
+  clearAbLoop,
+  setAbPointA,
+  setAbPointB,
+} from '../audio/playback/PlaybackEnhancements';
+import type {
+  AbRepeatLoop,
+  AudioBackendId,
+  AudioBackendInfo,
+  AudioDiagnosticSnapshot,
+  ClippingTelemetry,
+  DspRuntimeConfig,
+  ParametricBand,
+  VisualizationConfig,
+} from '../audio/types/dsp.types';
+import { DEFAULT_VISUALIZATION_CONFIG } from '../audio/visualization/AudioSpectrumAnalyzer';
+import { waveformAnalyzer } from '../audio/visualization/WaveformAnalyzer';
 import type {
   AudioCapabilitiesSnapshot,
   AudioOutputDeviceInfo,
@@ -185,6 +208,26 @@ interface PlayerContextValue {
   applyEqPreset: (presetId: string) => void;
   resetEq: () => void;
   saveCustomEqPreset: (name: string) => void;
+  renameCustomEqPreset: (presetId: string, newName: string) => void;
+  deleteCustomEqPreset: (presetId: string) => void;
+  comparePresetId: string | null;
+  setComparePresetId: (id: string | null) => void;
+  dspConfig: DspRuntimeConfig;
+  updateDspConfig: (patch: Partial<DspRuntimeConfig>) => void;
+  updateParametricBand: (bandId: string, patch: Partial<ParametricBand>) => void;
+  visualizationConfig: VisualizationConfig;
+  updateVisualizationConfig: (patch: Partial<VisualizationConfig>) => void;
+  abLoop: AbRepeatLoop;
+  setAbPointAAtCurrent: () => void;
+  setAbPointBAtCurrent: () => void;
+  clearAbLoopPoints: () => void;
+  backendId: AudioBackendId;
+  activeBackendInfo: AudioBackendInfo;
+  availableBackends: AudioBackendInfo[];
+  selectAudioBackend: (id: AudioBackendId) => void;
+  clippingTelemetry: ClippingTelemetry;
+  resetClipCounter: () => void;
+  getDiagnosticSnapshot: () => AudioDiagnosticSnapshot;
   selectOutputDevice: (deviceId: string) => void;
 
   /* Local files, External Open Audio, Cloud Storage, Downloads & Offline Library */
@@ -220,10 +263,24 @@ interface PlayerContextValue {
 }
 
 const DEFAULT_EQ: EqualizerState = {
-  enabled: true,
+  enabled: false,
   activePresetId: 'flat',
   gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   customPresets: [],
+};
+
+const DEFAULT_DSP_CONFIG: DspRuntimeConfig = {
+  dspEnabled: false,
+  preampDb: 0,
+  limiterEnabled: true,
+  parametricEnabled: false,
+  parametricBands: DEFAULT_PARAMETRIC_BANDS,
+  replayGain: {
+    mode: 'off',
+    strength: 1,
+    preventClipping: true,
+    fallbackGainDb: 0,
+  },
 };
 
 const HISTORY_PAGE_SIZE = 25;
@@ -309,6 +366,24 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     readStorage<DownloadItem[]>('velora_downloads_v1', [])
   );
   const [audioEnergy, setAudioEnergy] = useState(0);
+  const [dspConfig, setDspConfig] = useState<DspRuntimeConfig>(() =>
+    readStorage<DspRuntimeConfig>('velora_dsp_v1', DEFAULT_DSP_CONFIG)
+  );
+  const [visualizationConfig, setVisualizationConfig] = useState<VisualizationConfig>(() =>
+    readStorage<VisualizationConfig>('velora_viz_v1', DEFAULT_VISUALIZATION_CONFIG)
+  );
+  const [abLoop, setAbLoopState] = useState<AbRepeatLoop>(() => clearAbLoop());
+  const [backendId, setBackendId] = useState<AudioBackendId>(() =>
+    readStorage<AudioBackendId>('velora_backend_v1', 'browser-webaudio')
+  );
+  const [comparePresetId, setComparePresetId] = useState<string | null>(null);
+  const [clippingTelemetry, setClippingTelemetry] = useState<ClippingTelemetry>({
+    isClipping: false,
+    peakLinear: 0,
+    peakDbfs: -120,
+    clipCount: 0,
+    limiterEnabled: true,
+  });
 
   const [isNowPlayingOpen, setIsNowPlayingOpen] = useState(false);
   const [isQueueOpen, setQueueOpen] = useState(false);
@@ -589,6 +664,29 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       settings.playback.gaplessPlayback
     );
   }, [settings.playback.crossfadeSec, settings.playback.gaplessPlayback]);
+
+  // Apply Phase 05 DSP config & persist locally
+  useEffect(() => {
+    audioEngine.applyDspConfig(dspConfig);
+    writeStorage('velora_dsp_v1', dspConfig);
+  }, [dspConfig]);
+
+  useEffect(() => {
+    writeStorage('velora_viz_v1', visualizationConfig);
+  }, [visualizationConfig]);
+
+  useEffect(() => {
+    audioEngine.setBackendId(backendId);
+    writeStorage('velora_backend_v1', backendId);
+  }, [backendId]);
+
+  useEffect(() => {
+    if (!isPlaying) return;
+    const timer = window.setInterval(() => {
+      setClippingTelemetry(audioEngine.getClippingTelemetry());
+    }, 220);
+    return () => window.clearInterval(timer);
+  }, [isPlaying]);
 
   // Persist cloud playback snapshot lazily on meaningful transport/preference changes (never on every tick)
   const cloudSyncBootedRef = useRef(false);
@@ -1626,6 +1724,131 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     [notify, persistCloudPreferences]
   );
 
+  const renameCustomEqPreset = useCallback(
+    (presetId: string, newName: string) => {
+      const trimmed = newName.trim();
+      if (!trimmed) return;
+      const prev = eqStateRef.current;
+      const next = {
+        ...prev,
+        customPresets: prev.customPresets.map((p) =>
+          p.id === presetId ? { ...p, name: trimmed } : p
+        ),
+      };
+      setEqState(next);
+      persistCloudPreferences(next);
+      notify(`Renamed preset to "${trimmed}"`, 'info');
+    },
+    [notify, persistCloudPreferences]
+  );
+
+  const deleteCustomEqPreset = useCallback(
+    (presetId: string) => {
+      const prev = eqStateRef.current;
+      const next = {
+        ...prev,
+        activePresetId: prev.activePresetId === presetId ? 'custom' : prev.activePresetId,
+        customPresets: prev.customPresets.filter((p) => p.id !== presetId),
+      };
+      setEqState(next);
+      persistCloudPreferences(next);
+      if (comparePresetId === presetId) setComparePresetId(null);
+      notify('Deleted custom EQ preset', 'info');
+    },
+    [comparePresetId, notify, persistCloudPreferences]
+  );
+
+  const updateDspConfig = useCallback((patch: Partial<DspRuntimeConfig>) => {
+    setDspConfig((prev) => ({
+      ...prev,
+      ...patch,
+      replayGain: patch.replayGain ? { ...prev.replayGain, ...patch.replayGain } : prev.replayGain,
+    }));
+  }, []);
+
+  const updateParametricBand = useCallback(
+    (bandId: string, patch: Partial<ParametricBand>) => {
+      setDspConfig((prev) => ({
+        ...prev,
+        parametricBands: prev.parametricBands.map((b) =>
+          b.id === bandId ? { ...b, ...patch } : b
+        ),
+      }));
+    },
+    []
+  );
+
+  const updateVisualizationConfig = useCallback((patch: Partial<VisualizationConfig>) => {
+    setVisualizationConfig((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const setAbPointAAtCurrent = useCallback(() => {
+    const dur = audioEngine.getDuration() || currentTrackRef.current?.durationSec || 0;
+    const pos = audioEngine.getCurrentTime();
+    const next = setAbPointA(abLoop, pos, dur);
+    setAbLoopState(next);
+    audioEngine.setAbLoop(next);
+    notify(`Set loop Point A at ${pos.toFixed(1)}s`, 'info');
+  }, [abLoop, notify]);
+
+  const setAbPointBAtCurrent = useCallback(() => {
+    const dur = audioEngine.getDuration() || currentTrackRef.current?.durationSec || 0;
+    const pos = audioEngine.getCurrentTime();
+    const next = setAbPointB(abLoop, pos, dur);
+    if (!next) {
+      notify('Point B must occur after Point A', 'warning');
+      return;
+    }
+    setAbLoopState(next);
+    audioEngine.setAbLoop(next);
+    notify(`Repeating A–B (${next.pointASec}s – ${next.pointBSec}s)`, 'success');
+  }, [abLoop, notify]);
+
+  const clearAbLoopPoints = useCallback(() => {
+    const cleared = clearAbLoop();
+    setAbLoopState(cleared);
+    audioEngine.setAbLoop(cleared);
+    notify('Cleared A–B loop', 'info');
+  }, [notify]);
+
+  const availableBackends = detectAvailableBackends();
+  const activeBackendInfo = resolveBackendSelection(backendId);
+
+  const selectAudioBackend = useCallback(
+    (id: AudioBackendId) => {
+      const resolved = resolveBackendSelection(id);
+      setBackendId(resolved.id);
+      if (resolved.id !== id) {
+        notify('Requested native audio backend is unavailable in browser; kept Web Audio backend.', 'warning');
+      } else {
+        notify(`Switched playback backend: ${resolved.label}`, 'info');
+      }
+    },
+    [notify]
+  );
+
+  const resetClipCounter = useCallback(() => {
+    audioEngine.resetClipCounter();
+    setClippingTelemetry(audioEngine.getClippingTelemetry());
+  }, []);
+
+  const getDiagnosticSnapshot = useCallback((): AudioDiagnosticSnapshot => {
+    const trk = currentTrackRef.current;
+    const rgTel = audioEngine.getReplayGainTelemetry();
+    const details = trk ? localImportDetails[trk.id] : undefined;
+    return buildAudioDiagnosticSnapshot({
+      track: trk ?? null,
+      engineState: audioEngine.getPlaybackState(),
+      qualityReport: details?.qualityReport ?? null,
+      verifiedProperties: verifiedAudioProperties,
+      activeBackend: resolveBackendSelection(backendId),
+      dspConfig,
+      eqEnabled: eqStateRef.current.enabled,
+      replayGainAppliedDb: rgTel.appliedDb,
+      replayGainMetadata: rgTel.metadata,
+    });
+  }, [backendId, dspConfig, localImportDetails, verifiedAudioProperties]);
+
   const selectOutputDevice = useCallback(
     async (deviceId: string) => {
       const target = outputDevices.find((d) => d.id === deviceId) ?? outputDevices[0];
@@ -1708,6 +1931,18 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
       setLocalTracks((prev) => [...registeredTracks, ...prev]);
       setLocalImportDetails((prev) => ({ ...prev, ...detailsPatch }));
+
+      // Extract genuine waveforms lazily & non-blockingly using cached Web Audio decoder
+      registeredTracks.forEach((trk) => {
+        if (!trk.localFile) return;
+        const key = `${trk.id}:${trk.localFile.size}`;
+        void waveformAnalyzer.extractWaveformForFile(key, trk.localFile, 48).then((res) => {
+          if (!res?.peaks) return;
+          setLocalTracks((prev) =>
+            prev.map((item) => (item.id === trk.id ? { ...item, waveformPeaks: res.peaks } : item))
+          );
+        });
+      });
 
       const parts = [
         `Loaded ${registeredTracks.length} local ${registeredTracks.length === 1 ? 'file' : 'files'}`,
@@ -2236,6 +2471,26 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         applyEqPreset,
         resetEq,
         saveCustomEqPreset,
+        renameCustomEqPreset,
+        deleteCustomEqPreset,
+        comparePresetId,
+        setComparePresetId,
+        dspConfig,
+        updateDspConfig,
+        updateParametricBand,
+        visualizationConfig,
+        updateVisualizationConfig,
+        abLoop,
+        setAbPointAAtCurrent,
+        setAbPointBAtCurrent,
+        clearAbLoopPoints,
+        backendId,
+        activeBackendInfo,
+        availableBackends,
+        selectAudioBackend,
+        clippingTelemetry,
+        resetClipCounter,
+        getDiagnosticSnapshot,
         selectOutputDevice,
         importLocalFiles,
         removeLocalTrack,

@@ -2,6 +2,22 @@ import type { Track } from '../../types/velora';
 import { detectAudioCapabilities } from '../capabilities/AudioCapabilities';
 import { AudioProcessingGraph, type DeckId } from '../processing/AudioProcessingGraph';
 import { AudioSourceManager } from '../sources/AudioSourceManager';
+import {
+  extractReplayGainFromHeader,
+  replayGainCalculator,
+} from '../dsp/ReplayGainProcessor';
+import { clearAbLoop, shouldTriggerAbLoop } from '../playback/PlaybackEnhancements';
+import type {
+  AbRepeatLoop,
+  AudioBackendId,
+  AudioBackendInfo,
+  ClippingTelemetry,
+  DspRuntimeConfig,
+  ReplayGainConfig,
+  ReplayGainMetadata,
+  VisualizationConfig,
+} from '../types/dsp.types';
+import type { SpectrumFrame } from '../visualization/AudioSpectrumAnalyzer';
 import type {
   AudioCapabilitiesSnapshot,
   AudioPlaybackError,
@@ -38,6 +54,15 @@ export class AudioEngine {
   private trackEndNotifiedForId: string | null = null;
   private pendingStartPositionSec = 0;
   private attachedDecks = new Set<DeckId>();
+  private abLoop: AbRepeatLoop = clearAbLoop();
+  private replayGainConfig: ReplayGainConfig = {
+    mode: 'off',
+    strength: 1,
+    preventClipping: true,
+    fallbackGainDb: 0,
+  };
+  private currentReplayGainMeta: ReplayGainMetadata = { source: 'none' };
+  private lastReplayGainAppliedDb = 0;
 
   private state: PlaybackEngineState = {
     status: 'idle',
@@ -117,7 +142,24 @@ export class AudioEngine {
     this.onTrackEndedCallback = options.onTrackEnded ?? null;
     this.trackEndNotifiedForId = null;
     this.crossfadeTriggeredForTrackId = null;
+    this.abLoop = clearAbLoop();
     this.pendingStartPositionSec = positionSec;
+
+    // Extract ReplayGain metadata from local file header if available without modifying original file
+    if (track.localFile) {
+      void track.localFile
+        .slice(0, 65536)
+        .arrayBuffer()
+        .then((buf) => {
+          const rgMeta = extractReplayGainFromHeader(buf);
+          this.applyReplayGainForTrack(track.id, rgMeta);
+        })
+        .catch(() => {
+          this.applyReplayGainForTrack(track.id, { source: 'none' });
+        });
+    } else {
+      this.applyReplayGainForTrack(track.id, { source: 'none' });
+    }
 
     // Pause current deck unless we can hand off seamlessly from preloaded standby deck
     const canSwapFromPreload =
@@ -424,7 +466,12 @@ export class AudioEngine {
     const clamped = Math.max(0.5, Math.min(2, Number.isFinite(rate) ? rate : 1));
     (['A', 'B'] as DeckId[]).forEach((id) => {
       const el = this.graph.ensureDeckElement(id);
-      if (el) el.playbackRate = clamped;
+      if (el) {
+        el.playbackRate = clamped;
+        if ('preservesPitch' in el) {
+          (el as HTMLAudioElement & { preservesPitch: boolean }).preservesPitch = true;
+        }
+      }
     });
     this.updateState({ playbackRate: clamped });
   }
@@ -435,10 +482,71 @@ export class AudioEngine {
       this.updateState({
         audioProperties: {
           ...this.state.audioProperties,
-          isProcessedThroughEq: enabled,
+          isProcessedThroughEq: enabled || this.graph.isParametricEnabled(),
         },
       });
     }
+  }
+
+  public applyDspConfig(config: DspRuntimeConfig): void {
+    const active = config.dspEnabled;
+    this.graph.applyPreamp(active ? config.preampDb : 0);
+    this.graph.setLimiterEnabled(active ? config.limiterEnabled : false);
+    this.graph.applyParametricEq(active && config.parametricEnabled, config.parametricBands);
+    this.replayGainConfig = config.replayGain;
+    this.applyReplayGainForTrack(
+      this.state.trackId ?? 'none',
+      this.currentReplayGainMeta
+    );
+  }
+
+  public applyReplayGainForTrack(trackKey: string, metadata: ReplayGainMetadata): void {
+    this.currentReplayGainMeta = metadata;
+    const decision = replayGainCalculator.computeEffectiveGain({
+      trackKey,
+      config: this.replayGainConfig,
+      metadata,
+    });
+    this.lastReplayGainAppliedDb = decision.appliedDb;
+    this.graph.applyReplayGainDb(decision.appliedDb);
+  }
+
+  public getReplayGainTelemetry(): {
+    appliedDb: number;
+    metadata: ReplayGainMetadata;
+  } {
+    return {
+      appliedDb: this.lastReplayGainAppliedDb,
+      metadata: this.currentReplayGainMeta,
+    };
+  }
+
+  public setAbLoop(loop: AbRepeatLoop): void {
+    this.abLoop = { ...loop };
+  }
+
+  public getAbLoop(): AbRepeatLoop {
+    return { ...this.abLoop };
+  }
+
+  public getSpectrumFrame(config: VisualizationConfig, barCount = 40): SpectrumFrame {
+    return this.graph.sampleSpectrum(config, barCount);
+  }
+
+  public getClippingTelemetry(): ClippingTelemetry {
+    return this.graph.sampleClippingTelemetry();
+  }
+
+  public resetClipCounter(): void {
+    this.graph.resetClipCounter();
+  }
+
+  public setBackendId(backendId: AudioBackendId): AudioBackendInfo {
+    return this.graph.setBackendId(backendId);
+  }
+
+  public getBackendInfo(): AudioBackendInfo {
+    return this.graph.getActiveBackendInfo();
   }
 
   public async setOutputDevice(deviceId: string): Promise<{ applied: boolean; reason?: string }> {
@@ -584,7 +692,18 @@ export class AudioEngine {
       const current = Number.isFinite(el.currentTime) ? el.currentTime : 0;
       const duration = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : this.state.durationSec;
 
-      // Smooth crossfade handoff if standby deck is preloaded & crossfade > 0
+      // Enforce A-B repeat loop boundary cleanly without tearing down audio graph
+      if (shouldTriggerAbLoop(this.abLoop, current) && this.abLoop.pointASec !== null) {
+        try {
+          el.currentTime = this.abLoop.pointASec;
+          this.updateState({ currentTimeSec: this.abLoop.pointASec });
+          return;
+        } catch {
+          // Ignore seek rejection on unseekable streams
+        }
+      }
+
+      // Smooth equal-power crossfade handoff if standby deck is preloaded & crossfade > 0
       if (
         this.crossfadeSec > 0 &&
         this.preloadedTrackId &&
@@ -598,8 +717,7 @@ export class AudioEngine {
           this.crossfadeTriggeredForTrackId = this.state.trackId;
           this.graph.setDeckGain(this.standbyDeck, 0);
           void standbyEl.play().catch(() => {});
-          this.graph.setDeckGain(this.activeDeck, 0, this.crossfadeSec);
-          this.graph.setDeckGain(this.standbyDeck, 1, this.crossfadeSec);
+          this.graph.crossfadeDecksEqualPower(this.activeDeck, this.standbyDeck, this.crossfadeSec);
         }
       }
 

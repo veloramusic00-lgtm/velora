@@ -1,4 +1,5 @@
 import { useRef, type KeyboardEvent, type PointerEvent } from 'react';
+import type { AbRepeatLoop } from '../../audio/types/dsp.types';
 import { formatDuration } from '../../utils/format';
 
 interface WaveformProgressProps {
@@ -7,6 +8,7 @@ interface WaveformProgressProps {
   durationSec: number;
   onSeek: (seconds: number) => void;
   isDemonstration?: boolean;
+  abLoop?: AbRepeatLoop;
 }
 
 export function WaveformProgress({
@@ -15,6 +17,7 @@ export function WaveformProgress({
   durationSec,
   onSeek,
   isDemonstration = true,
+  abLoop,
 }: WaveformProgressProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef(false);
@@ -104,6 +107,35 @@ export function WaveformProgress({
             />
           );
         })}
+
+        {abLoop?.pointASec !== null && abLoop?.pointASec !== undefined && (
+          <span
+            aria-label={`Loop point A at ${formatDuration(abLoop.pointASec)}`}
+            style={{
+              position: 'absolute',
+              left: `${Math.min(99, (abLoop.pointASec / safeDuration) * 100)}%`,
+              top: 2,
+              bottom: 2,
+              width: 2,
+              backgroundColor: 'var(--v-accent-soft)',
+              pointerEvents: 'none',
+            }}
+          />
+        )}
+        {abLoop?.pointBSec !== null && abLoop?.pointBSec !== undefined && (
+          <span
+            aria-label={`Loop point B at ${formatDuration(abLoop.pointBSec)}`}
+            style={{
+              position: 'absolute',
+              left: `${Math.min(99, (abLoop.pointBSec / safeDuration) * 100)}%`,
+              top: 2,
+              bottom: 2,
+              width: 2,
+              backgroundColor: 'var(--v-accent)',
+              pointerEvents: 'none',
+            }}
+          />
+        )}
       </div>
 
       <div

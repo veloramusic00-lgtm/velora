@@ -99,7 +99,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   },
   playback: {
     autoplay: true,
-    crossfadeSec: 3,
+    crossfadeSec: 0,
     gaplessPlayback: true,
     volumeNormalisation: false,
     defaultQualityPreference: 'High Resolution (Demo)',

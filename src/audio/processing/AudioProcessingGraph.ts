@@ -1,3 +1,23 @@
+import { resolveBackendSelection } from '../backends/AudioBackend';
+import { PreampProcessor } from '../dsp/PreampProcessor';
+import { dbToLinear } from '../dsp/DspMath';
+import {
+  DEFAULT_PARAMETRIC_BANDS,
+  ParametricEqProcessor,
+} from '../equalizer/ParametricEqProcessor';
+import { buildEqualPowerCrossfadeCurves } from '../playback/PlaybackEnhancements';
+import type {
+  AudioBackendId,
+  AudioBackendInfo,
+  ClippingTelemetry,
+  ParametricBand,
+  VisualizationConfig,
+} from '../types/dsp.types';
+import {
+  AudioSpectrumAnalyzer,
+  DEFAULT_VISUALIZATION_CONFIG,
+  type SpectrumFrame,
+} from '../visualization/AudioSpectrumAnalyzer';
 import { EqualizerProcessor } from './EqualizerProcessor';
 
 export type DeckId = 'A' | 'B';
@@ -10,14 +30,23 @@ interface DeckNodes {
 
 export class AudioProcessingGraph {
   private ctx: AudioContext | null = null;
+  private replayGainNode: GainNode | null = null;
   private eqProcessor: EqualizerProcessor | null = null;
-  private safetyLimiter: DynamicsCompressorNode | null = null;
+  private parametricProcessor: ParametricEqProcessor | null = null;
+  private preampProcessor: PreampProcessor | null = null;
   private masterGain: GainNode | null = null;
   private analyser: AnalyserNode | null = null;
+  private readonly spectrumAnalyzer = new AudioSpectrumAnalyzer();
   private decks: Record<DeckId, DeckNodes | null> = { A: null, B: null };
   private activeSinkId = 'default';
   private masterVolume = 0.85;
   private isMuted = false;
+  private replayGainDb = 0;
+  private preampDb = 0;
+  private limiterEnabled = true;
+  private parametricEnabled = false;
+  private parametricBands: ParametricBand[] = DEFAULT_PARAMETRIC_BANDS;
+  private activeBackendId: AudioBackendId = 'browser-webaudio';
 
   public getAudioContextSampleRate(): number | null {
     return this.ctx?.sampleRate ?? null;
@@ -29,6 +58,20 @@ export class AudioProcessingGraph {
 
   public isEqEnabled(): boolean {
     return this.eqProcessor?.isEnabled() ?? false;
+  }
+
+  public isParametricEnabled(): boolean {
+    return this.parametricProcessor?.isEnabled() ?? false;
+  }
+
+  public getActiveBackendInfo(): AudioBackendInfo {
+    return resolveBackendSelection(this.activeBackendId);
+  }
+
+  public setBackendId(backendId: AudioBackendId): AudioBackendInfo {
+    const resolved = resolveBackendSelection(backendId);
+    this.activeBackendId = resolved.id;
+    return resolved;
   }
 
   public ensureDeckElement(deckId: DeckId): HTMLAudioElement | null {
@@ -55,23 +98,29 @@ export class AudioProcessingGraph {
 
     if (!this.ctx) {
       this.ctx = new AudioCtx();
-      this.eqProcessor = new EqualizerProcessor(this.ctx);
+      this.replayGainNode = this.ctx.createGain();
+      this.replayGainNode.gain.value = dbToLinear(this.replayGainDb);
 
-      this.safetyLimiter = this.ctx.createDynamicsCompressor();
-      this.safetyLimiter.threshold.value = -1.5;
-      this.safetyLimiter.knee.value = 6;
-      this.safetyLimiter.ratio.value = 12;
-      this.safetyLimiter.attack.value = 0.002;
-      this.safetyLimiter.release.value = 0.15;
+      this.eqProcessor = new EqualizerProcessor(this.ctx);
+      this.parametricProcessor = new ParametricEqProcessor(this.ctx);
+      this.parametricProcessor.apply(this.parametricEnabled, this.parametricBands);
+
+      this.preampProcessor = new PreampProcessor(this.ctx);
+      this.preampProcessor.applyPreamp(this.preampDb);
+      this.preampProcessor.setLimiterEnabled(this.limiterEnabled);
 
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = this.isMuted ? 0 : this.masterVolume;
 
       this.analyser = this.ctx.createAnalyser();
-      this.analyser.fftSize = 64;
+      this.analyser.fftSize = 512;
+      this.analyser.smoothingTimeConstant = DEFAULT_VISUALIZATION_CONFIG.smoothing;
 
-      this.eqProcessor.output.connect(this.safetyLimiter);
-      this.safetyLimiter.connect(this.masterGain);
+      // Signal pipeline: Deck -> ReplayGain -> EQ -> Parametric -> Preamp+Limiter -> MasterGain -> Analyser -> Destination
+      this.replayGainNode.connect(this.eqProcessor.input);
+      this.eqProcessor.output.connect(this.parametricProcessor.input);
+      this.parametricProcessor.output.connect(this.preampProcessor.input);
+      this.preampProcessor.output.connect(this.masterGain);
       this.masterGain.connect(this.analyser);
       this.analyser.connect(this.ctx.destination);
     }
@@ -90,7 +139,8 @@ export class AudioProcessingGraph {
     if (!deck.deckGain) {
       deck.deckGain = this.ctx.createGain();
       deck.deckGain.gain.value = deckId === 'A' ? 1 : 0;
-      deck.deckGain.connect(this.eqProcessor.input);
+      const targetInput = this.replayGainNode ?? this.eqProcessor.input;
+      deck.deckGain.connect(targetInput);
     }
 
     if (!deck.mediaSource) {
@@ -142,6 +192,87 @@ export class AudioProcessingGraph {
       // Keep element.volume at 1 when Web Audio MediaElementAudioSource is active so masterGain controls it cleanly
       deck.element.volume = deck.mediaSource ? 1 : effective;
     });
+  }
+
+  public crossfadeDecksEqualPower(
+    fromDeck: DeckId,
+    toDeck: DeckId,
+    durationSec: number
+  ): void {
+    const dur = Math.max(0.1, durationSec);
+    const fromGain = this.decks[fromDeck]?.deckGain;
+    const toGain = this.decks[toDeck]?.deckGain;
+    if (fromGain && toGain && this.ctx) {
+      const now = this.ctx.currentTime;
+      const { fadeOut, fadeIn } = buildEqualPowerCrossfadeCurves(32);
+      fromGain.gain.cancelScheduledValues(now);
+      toGain.gain.cancelScheduledValues(now);
+      if (
+        typeof fromGain.gain.setValueCurveAtTime === 'function' &&
+        typeof toGain.gain.setValueCurveAtTime === 'function'
+      ) {
+        fromGain.gain.setValueCurveAtTime(fadeOut, now, dur);
+        toGain.gain.setValueCurveAtTime(fadeIn, now, dur);
+      } else {
+        fromGain.gain.setValueAtTime(fromGain.gain.value, now);
+        fromGain.gain.linearRampToValueAtTime(0, now + dur);
+        toGain.gain.setValueAtTime(0, now);
+        toGain.gain.linearRampToValueAtTime(1, now + dur);
+      }
+      return;
+    }
+
+    this.setDeckGain(fromDeck, 0, dur);
+    this.setDeckGain(toDeck, 1, dur);
+  }
+
+  public applyReplayGainDb(db: number): void {
+    const clamped = Math.max(-18, Math.min(12, Number.isFinite(db) ? db : 0));
+    this.replayGainDb = clamped;
+    if (this.replayGainNode && this.ctx) {
+      this.replayGainNode.gain.setTargetAtTime(dbToLinear(clamped), this.ctx.currentTime, 0.02);
+    }
+  }
+
+  public applyPreamp(db: number): void {
+    const clamped = Math.max(-12, Math.min(12, Number.isFinite(db) ? db : 0));
+    this.preampDb = clamped;
+    this.preampProcessor?.applyPreamp(clamped);
+  }
+
+  public setLimiterEnabled(enabled: boolean): void {
+    this.limiterEnabled = Boolean(enabled);
+    this.preampProcessor?.setLimiterEnabled(this.limiterEnabled);
+  }
+
+  public applyParametricEq(enabled: boolean, bands: ParametricBand[]): void {
+    this.parametricEnabled = Boolean(enabled);
+    this.parametricBands = bands;
+    if (!this.parametricProcessor && (enabled || bands.some((b) => b.enabled && b.gainDb !== 0))) {
+      this.ensureContext();
+    }
+    this.parametricProcessor?.apply(this.parametricEnabled, bands);
+  }
+
+  public sampleClippingTelemetry(): ClippingTelemetry {
+    if (!this.preampProcessor) {
+      return {
+        isClipping: false,
+        peakLinear: 0,
+        peakDbfs: -120,
+        clipCount: 0,
+        limiterEnabled: this.limiterEnabled,
+      };
+    }
+    return this.preampProcessor.sampleClippingTelemetry();
+  }
+
+  public resetClipCounter(): void {
+    this.preampProcessor?.resetClipCounter();
+  }
+
+  public sampleSpectrum(config: VisualizationConfig, barCount = 40): SpectrumFrame {
+    return this.spectrumAnalyzer.sample(this.analyser, config, barCount);
   }
 
   public applyEqualizer(enabled: boolean, gains: number[]): void {
@@ -218,9 +349,13 @@ export class AudioProcessingGraph {
 
     this.eqProcessor?.destroy();
     this.eqProcessor = null;
+    this.parametricProcessor?.destroy();
+    this.parametricProcessor = null;
+    this.preampProcessor?.destroy();
+    this.preampProcessor = null;
 
     try {
-      this.safetyLimiter?.disconnect();
+      this.replayGainNode?.disconnect();
       this.masterGain?.disconnect();
       this.analyser?.disconnect();
     } catch {
@@ -231,7 +366,7 @@ export class AudioProcessingGraph {
       void this.ctx.close().catch(() => {});
     }
     this.ctx = null;
-    this.safetyLimiter = null;
+    this.replayGainNode = null;
     this.masterGain = null;
     this.analyser = null;
   }

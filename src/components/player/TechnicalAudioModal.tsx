@@ -12,12 +12,14 @@ export function TechnicalAudioModal() {
     verifiedAudioProperties,
     eqState,
     audioCapabilities,
+    getDiagnosticSnapshot,
   } = usePlayer();
 
   if (!currentTrack) return null;
 
   const meta = currentTrack.audioMetadata;
   const verified = verifiedAudioProperties ?? currentTrack.audioProperties ?? null;
+  const diag = getDiagnosticSnapshot();
 
   const sourceRows: { label: string; value: string }[] = [
     { label: 'Format / Codec', value: verified?.codec ?? meta.codec ?? 'Unknown' },
@@ -67,6 +69,7 @@ export function TechnicalAudioModal() {
 
   const outputRateHz = verified?.outputSampleRateHz ?? audioCapabilities?.audioContextSampleRateHz ?? null;
   const outputRows: { label: string; value: string }[] = [
+    { label: 'Playback Backend', value: diag.activeBackend.label },
     { label: 'Output Device', value: activeOutputDevice.name },
     {
       label: 'AudioContext Mix Rate',
@@ -77,7 +80,19 @@ export function TechnicalAudioModal() {
     { label: 'Processing Path', value: verified?.outputBitDepthLabel ?? '32-bit float (Browser Web Audio mix)' },
     {
       label: 'Equalizer Routing',
-      value: eqState.enabled ? 'Active (10-Band Biquad EQ + Limiter)' : 'True Bypass',
+      value: eqState.enabled
+        ? `10-Band EQ${diag.parametricActiveCount > 0 ? ` + ${diag.parametricActiveCount} Parametric` : ''}`
+        : diag.parametricActiveCount > 0
+          ? `${diag.parametricActiveCount} Parametric Filters Active`
+          : 'True Bypass',
+    },
+    {
+      label: 'Preamp & Normalization',
+      value: `Preamp ${diag.preampDb > 0 ? '+' : ''}${diag.preampDb} dB • RG ${diag.replayGainAppliedDb > 0 ? '+' : ''}${diag.replayGainAppliedDb} dB`,
+    },
+    {
+      label: 'Bit-Perfect Hardware Lock',
+      value: 'False (Browser OS Mixer Active)',
     },
   ];
 

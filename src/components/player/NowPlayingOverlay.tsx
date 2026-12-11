@@ -13,7 +13,9 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState, type TouchEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { PLAYBACK_SPEED_STEPS } from '../../audio/playback/PlaybackEnhancements';
 import { usePlayer } from '../../context/PlayerContext';
+import { SpectrumVisualizer } from '../audio/SpectrumVisualizer';
 import { QualityBadge } from '../ui/QualityBadge';
 import { CircularArtwork } from './CircularArtwork';
 import { PlaybackControls } from './PlaybackControls';
@@ -54,6 +56,11 @@ export function NowPlayingOverlay() {
     setLyricsOpen,
     setAudioInfoOpen,
     activeOutputDevice,
+    visualizationConfig,
+    abLoop,
+    setAbPointAAtCurrent,
+    setAbPointBAtCurrent,
+    clearAbLoopPoints,
   } = usePlayer();
 
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
@@ -385,14 +392,64 @@ export function NowPlayingOverlay() {
               </button>
             </div>
 
-            {/* Waveform Progress */}
+            {/* Waveform Progress + Optional Live Spectrum */}
             <WaveformProgress
               peaks={currentTrack.waveformPeaks}
               positionSec={positionSec}
               durationSec={safeDur}
               onSeek={seekTo}
               isDemonstration={currentTrack.audioMetadata.isDemonstration}
+              abLoop={abLoop}
             />
+
+            <SpectrumVisualizer
+              config={visualizationConfig}
+              isPlaying={isPlaying}
+              height={46}
+              barCount={36}
+            />
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <button
+                  type="button"
+                  className={`v-pill ${abLoop.pointASec !== null ? 'v-pill--active' : ''}`}
+                  style={{ minHeight: 26, padding: '0 10px', fontSize: 11 }}
+                  onClick={setAbPointAAtCurrent}
+                >
+                  Set A
+                </button>
+                <button
+                  type="button"
+                  className={`v-pill ${abLoop.pointBSec !== null ? 'v-pill--active' : ''}`}
+                  style={{ minHeight: 26, padding: '0 10px', fontSize: 11 }}
+                  onClick={setAbPointBAtCurrent}
+                >
+                  Set B
+                </button>
+                {(abLoop.pointASec !== null || abLoop.pointBSec !== null) && (
+                  <button
+                    type="button"
+                    className="v-pill"
+                    style={{ minHeight: 26, padding: '0 10px', fontSize: 11 }}
+                    onClick={clearAbLoopPoints}
+                  >
+                    Clear A–B
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                className="v-pill"
+                style={{ minHeight: 26, padding: '0 10px', fontSize: 11 }}
+                onClick={() => {
+                  closeNowPlaying();
+                  navigate('/audio');
+                }}
+              >
+                <SlidersHorizontal size={12} style={{ marginRight: 4 }} /> EQ &amp; DSP
+              </button>
+            </div>
 
             {/* Playback notice banner (unavailable source / decode or network recovery) */}
             {playbackError && (
@@ -480,7 +537,7 @@ export function NowPlayingOverlay() {
                 className="v-badge tabular-nums"
                 aria-label={`Cycle playback speed (currently ${playbackRate}x)`}
                 onClick={() => {
-                  const steps = [0.75, 1, 1.25, 1.5, 2];
+                  const steps: readonly number[] = PLAYBACK_SPEED_STEPS;
                   const next = steps[(steps.indexOf(playbackRate) + 1) % steps.length];
                   setPlaybackRate(next);
                 }}
