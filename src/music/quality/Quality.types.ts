@@ -15,6 +15,7 @@ export interface EmbeddedAudioTags {
   title?: string;
   artist?: string;
   album?: string;
+  genre?: string;
   isrc?: string;
   year?: string;
   trackNumber?: number;

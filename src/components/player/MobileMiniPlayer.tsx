@@ -1,4 +1,4 @@
-import { Heart, Loader2, Pause, Play } from 'lucide-react';
+import { Heart, Loader2, Mic2, Pause, Play } from 'lucide-react';
 import { useRef, type TouchEvent } from 'react';
 import { usePlayer } from '../../context/PlayerContext';
 import { ArtworkImage } from '../ui/ArtworkImage';
@@ -18,6 +18,7 @@ export function MobileMiniPlayer() {
     nextTrack,
     prevTrack,
     openNowPlaying,
+    openLyricsForTrack,
   } = usePlayer();
 
   const touchStartX = useRef<number | null>(null);
@@ -137,6 +138,15 @@ export function MobileMiniPlayer() {
       </button>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+        <button
+          type="button"
+          className="v-icon-btn v-icon-btn--plain"
+          style={{ width: 40, height: 40, minWidth: 40, minHeight: 40, color: '#b3b3b3' }}
+          aria-label={`Open lyrics for ${currentTrack.title}`}
+          onClick={() => openLyricsForTrack(currentTrack.id)}
+        >
+          <Mic2 size={18} />
+        </button>
         <button
           type="button"
           className="v-icon-btn v-icon-btn--plain"

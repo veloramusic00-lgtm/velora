@@ -26,7 +26,28 @@ vi.mock('../../lib/supabase', () => ({
 import {
   deletePrivateUserAudioAsset,
   fetchPrivateUserAudioTracks,
+  validateUserAudioUpload,
 } from '../audioAssets.repository';
+
+describe('personal FLAC/WAV upload validation', () => {
+  it('accepts FLAC and WAV files at or below the 50 MiB limit', () => {
+    const flac = new File([new Uint8Array(1024)], 'private.flac', { type: 'audio/flac' });
+    const wav = new File([new Uint8Array(1024)], 'private.wav', { type: 'audio/wav' });
+
+    expect(validateUserAudioUpload(flac)).toBeNull();
+    expect(validateUserAudioUpload(wav)).toBeNull();
+  });
+
+  it('rejects unsupported formats and files above the configured size limit', () => {
+    const mp3 = new File([new Uint8Array(1024)], 'private.mp3', { type: 'audio/mpeg' });
+    expect(validateUserAudioUpload(mp3)).toContain('FLAC and WAV');
+
+    const oversized = new File([new Uint8Array(50 * 1024 * 1024 + 1)], 'private.flac', {
+      type: 'audio/flac',
+    });
+    expect(validateUserAudioUpload(oversized)).toContain('50 MiB');
+  });
+});
 
 function queryBuilder(data: unknown, calls: Array<[string, ...unknown[]]>) {
   const builder = {

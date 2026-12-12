@@ -1,5 +1,5 @@
-import { ArrowUpDown, Check, Heart, LayoutGrid, List, Pin, Plus, Search, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { ArrowUpDown, Check, CloudUpload, Heart, LayoutGrid, List, Pencil, Pin, Plus, Search, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AlbumCard, ArtistCard, PlaylistCard } from '../../components/music/MediaCard';
 import { TrackRow } from '../../components/music/TrackRow';
@@ -13,8 +13,10 @@ import { usePlayer } from '../../context/PlayerContext';
 import { ALBUMS, ARTISTS } from '../../data/catalog';
 import { DownloadsSection } from './DownloadsPage';
 import { LocalMusicSection } from './LocalMusicPage';
+import { recordUserLibraryAssociation } from '../../repositories/musicCatalogue.repository';
+import type { Track } from '../../types/velora';
 
-type LibraryTab = 'all' | 'playlists' | 'songs' | 'albums' | 'artists' | 'downloads' | 'local';
+type LibraryTab = 'all' | 'playlists' | 'songs' | 'albums' | 'artists' | 'music' | 'downloads' | 'local';
 type SortMode = 'recent' | 'title' | 'artist';
 type FilterMode =
   | 'all'
@@ -32,6 +34,7 @@ const VALID_LIBRARY_TABS: ReadonlySet<LibraryTab> = new Set([
   'songs',
   'albums',
   'artists',
+  'music',
   'downloads',
   'local',
 ]);
@@ -39,9 +42,20 @@ const VALID_LIBRARY_TABS: ReadonlySet<LibraryTab> = new Set([
 export function LibraryPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { catalogBundle } = useAuthContext();
+  const { catalogBundle, isAuthenticated, user } = useAuthContext();
   const { profile, savedAlbumIds, followedArtistIds, pinnedPlaylistIds, togglePinPlaylist, settings } = useAppState();
-  const { allTracks, playlists, likedTrackIds, offlineAssets, isLoadingLibrary, createPlaylist } = usePlayer();
+  const {
+    allTracks,
+    playlists,
+    likedTrackIds,
+    offlineAssets,
+    isLoadingLibrary,
+    createPlaylist,
+    privateAudioTracks,
+    uploadPersonalAudioFiles,
+    deletePrivateAudioTrack,
+    refreshPrivateAudioTracks,
+  } = usePlayer();
 
   const rawTab = searchParams.get('tab') as LibraryTab | null;
   const tab: LibraryTab = rawTab && VALID_LIBRARY_TABS.has(rawTab) ? rawTab : 'all';
@@ -57,6 +71,15 @@ export function LibraryPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newDesc, setNewDesc] = useState('');
+  const personalFileRef = useRef<HTMLInputElement | null>(null);
+  const personalUploadFileCache = useRef<Map<string, File>>(new Map());
+  const [uploadRows, setUploadRows] = useState<
+    Record<string, { pct: number; state: 'uploading' | 'success' | 'error'; message?: string }>
+  >({});
+  const [editingTrack, setEditingTrack] = useState<Track | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editArtist, setEditArtist] = useState('');
+  const [editAlbum, setEditAlbum] = useState('');
 
   const changeTab = (next: LibraryTab) => {
     setSearchParams(next === 'all' ? {} : { tab: next });
@@ -103,6 +126,20 @@ export function LibraryPage() {
     if (sortBy === 'artist') list = [...list].sort((a, b) => a.artistName.localeCompare(b.artistName));
     return list;
   }, [allTracks, filterBy, offlineIdSet, q, sortBy]);
+
+  const filteredPrivateTracks = useMemo(() => {
+    let list = privateAudioTracks.filter((track) => {
+      if (!q) return true;
+      return (
+        track.title.toLowerCase().includes(q) ||
+        track.artistName.toLowerCase().includes(q) ||
+        track.albumTitle.toLowerCase().includes(q)
+      );
+    });
+    if (sortBy === 'title') list = [...list].sort((a, b) => a.title.localeCompare(b.title));
+    if (sortBy === 'artist') list = [...list].sort((a, b) => a.artistName.localeCompare(b.artistName));
+    return list;
+  }, [privateAudioTracks, q, sortBy]);
 
   const filteredPlaylists = useMemo(() => {
     const base = playlists.filter((p) =>
@@ -191,6 +228,38 @@ export function LibraryPage() {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <input
+            ref={personalFileRef}
+            type="file"
+            accept=".flac,.wav,audio/flac,audio/wav,audio/x-wav,audio/wave,audio/x-flac"
+            multiple
+            aria-label="Select FLAC or WAV files"
+            style={{ display: 'none' }}
+            onChange={(event) => {
+              const files = Array.from(event.target.files ?? []);
+              event.target.value = '';
+              if (files.length === 0) return;
+              files.forEach((file) => personalUploadFileCache.current.set(file.name, file));
+              void uploadPersonalAudioFiles(files, (fileName, pct, state, message) => {
+                setUploadRows((current) => ({
+                  ...current,
+                  [fileName]: { pct, state, message },
+                }));
+              });
+            }}
+          />
+          {isAuthenticated && (
+            <button
+              type="button"
+              className="v-btn v-btn--primary"
+              onClick={() => personalFileRef.current?.click()}
+              aria-label="Upload FLAC or WAV files"
+              style={{ minHeight: 36, gap: 6, padding: '0 10px', fontSize: 12 }}
+            >
+              <CloudUpload size={16} />
+              Upload
+            </button>
+          )}
           <button
             type="button"
             className="v-icon-btn v-icon-btn--plain"
@@ -253,6 +322,7 @@ export function LibraryPage() {
             ['artists', 'Artists'],
             ['albums', 'Albums'],
             ['songs', 'Songs'],
+            ['music', 'My Music'],
             ['downloads', 'Downloads'],
             ['local', 'Local Music'],
           ] as const
@@ -503,8 +573,211 @@ export function LibraryPage() {
         </section>
       )}
 
+      {tab === 'music' && (
+        <section style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+          <div className="v-card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+              <div>
+                <h2 style={{ fontSize: 17, marginBottom: 4 }}>My Music</h2>
+                <p style={{ fontSize: 12.5, color: 'var(--v-text-secondary)' }}>
+                  Private original audio • FLAC and WAV • 50 MiB per file
+                </p>
+              </div>
+              {isAuthenticated ? (
+                <button
+                  type="button"
+                  className="v-btn v-btn--primary"
+                  onClick={() => personalFileRef.current?.click()}
+                  style={{ minHeight: 38 }}
+                >
+                  <CloudUpload size={16} />
+                  Upload files
+                </button>
+              ) : (
+                <span style={{ fontSize: 12.5, color: 'var(--v-text-secondary)' }}>Sign in to upload</span>
+              )}
+            </div>
+
+            {Object.entries(uploadRows).length > 0 && (
+              <div role="status" aria-live="polite" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {Object.entries(uploadRows).map(([name, row]) => (
+                  <div key={name} style={{ display: 'grid', gap: 5 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 12 }}>
+                      <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span>
+                      <span style={{ color: row.state === 'error' ? 'var(--v-danger, #ff8080)' : row.state === 'success' ? 'var(--v-accent)' : 'var(--v-text-secondary)' }}>
+                        {row.state === 'success' ? 'Uploaded' : row.state === 'error' ? 'Failed' : `${row.pct}%`}
+                      </span>
+                    </div>
+                    <progress max={100} value={row.pct} style={{ width: '100%', height: 5 }} />
+                    {row.state === 'error' && row.message && (
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 11, color: 'var(--v-text-secondary)' }}>
+                        <span>{row.message}</span>
+                        <button
+                          type="button"
+                          className="v-text-btn"
+                          onClick={() => {
+                            const original = personalUploadFileCache.current.get(name);
+                            if (original) {
+                              void uploadPersonalAudioFiles([original], (fileName, pct, state, retryMessage) => {
+                                setUploadRows((current) => ({
+                                  ...current,
+                                  [fileName]: { pct, state, message: retryMessage },
+                                }));
+                              });
+                            }
+                          }}
+                          style={{ whiteSpace: 'nowrap' }}
+                        >
+                          Retry
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {isLoadingLibrary ? (
+            <TrackListSkeleton rows={4} />
+          ) : filteredPrivateTracks.length === 0 ? (
+            <div className="v-card" style={{ padding: 24, textAlign: 'center' }}>
+              <h3 style={{ fontSize: 15, marginBottom: 6 }}>No personal tracks yet</h3>
+              <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', marginBottom: 12 }}>
+                Upload FLAC or WAV files to create your private music library.
+              </p>
+              {isAuthenticated && (
+                <button type="button" className="v-btn v-btn--primary" onClick={() => personalFileRef.current?.click()}>
+                  <CloudUpload size={16} />
+                  Upload your first track
+                </button>
+              )}
+            </div>
+          ) : (
+            <>
+              <div>
+                <h3 style={{ fontSize: 15, marginBottom: 10 }}>Tracks ({filteredPrivateTracks.length})</h3>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  {filteredPrivateTracks.map((track, index) => (
+                    <div key={track.id} className="v-card" style={{ padding: '6px 8px', display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <TrackRow track={track} index={index} queueIds={filteredPrivateTracks.map((item) => item.id)} />
+                      </div>
+                      <button
+                        type="button"
+                        className="v-icon-btn v-icon-btn--plain"
+                        aria-label={`Edit metadata for ${track.title}`}
+                        onClick={() => {
+                          setEditingTrack(track);
+                          setEditTitle(track.title);
+                          setEditArtist(track.artistName);
+                          setEditAlbum(track.albumTitle);
+                        }}
+                        style={{ width: 36, height: 36, flexShrink: 0 }}
+                      >
+                        <Pencil size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        className="v-icon-btn v-icon-btn--plain"
+                        aria-label={`Delete ${track.title} from My Music`}
+                        onClick={() => void deletePrivateAudioTrack(track.id)}
+                        style={{ width: 36, height: 36, flexShrink: 0 }}
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <h3 style={{ fontSize: 15, marginBottom: 10 }}>Albums</h3>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 10 }}>
+                  {Array.from(new Set(filteredPrivateTracks.map((track) => track.albumTitle))).map((album) => {
+                    const count = filteredPrivateTracks.filter((track) => track.albumTitle === album).length;
+                    return (
+                      <div key={album} className="v-card" style={{ padding: 12 }}>
+                        <div style={{ fontSize: 13, fontWeight: 600 }}>{album}</div>
+                        <div style={{ fontSize: 12, color: 'var(--v-text-secondary)', marginTop: 4 }}>{count} track{count === 1 ? '' : 's'}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <h3 style={{ fontSize: 15, marginBottom: 10 }}>Artists</h3>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 10 }}>
+                  {Array.from(new Set(filteredPrivateTracks.map((track) => track.artistName))).map((artist) => {
+                    const count = filteredPrivateTracks.filter((track) => track.artistName === artist).length;
+                    return (
+                      <div key={artist} className="v-card" style={{ padding: 12 }}>
+                        <div style={{ fontSize: 13, fontWeight: 600 }}>{artist}</div>
+                        <div style={{ fontSize: 12, color: 'var(--v-text-secondary)', marginTop: 4 }}>{count} track{count === 1 ? '' : 's'}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </>
+          )}
+        </section>
+      )}
+
       {tab === 'downloads' && <DownloadsSection searchQuery={query} />}
       {tab === 'local' && <LocalMusicSection searchQuery={query} />}
+
+      <DialogModal
+        open={Boolean(editingTrack)}
+        onClose={() => setEditingTrack(null)}
+        title="Edit Track Metadata"
+        maxWidth={420}
+      >
+        {editingTrack && (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!user?.id || !editingTrack.audioAssetId) return;
+              void recordUserLibraryAssociation({
+                userId: user.id,
+                audioAssetId: editingTrack.audioAssetId,
+                titleOverride: editTitle.trim() || editingTrack.title,
+                artistOverride: editArtist.trim() || 'Unknown Artist',
+                albumOverride: editAlbum.trim() || 'Uncategorized',
+                metadataOverrides: {
+                  genre: editingTrack.genreIds[0] ?? null,
+                  trackNumber: editingTrack.trackNumber ?? null,
+                  year: editingTrack.releaseYear ? String(editingTrack.releaseYear) : null,
+                  artwork: editingTrack.artworkUrl || null,
+                  isrc: editingTrack.isrc ?? null,
+                },
+              }).then(() => {
+                setEditingTrack(null);
+                void refreshPrivateAudioTracks();
+              });
+            }}
+            style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+          >
+            <label style={{ display: 'grid', gap: 5, fontSize: 12 }}>
+              Title
+              <input className="v-input" value={editTitle} onChange={(event) => setEditTitle(event.target.value)} />
+            </label>
+            <label style={{ display: 'grid', gap: 5, fontSize: 12 }}>
+              Artist
+              <input className="v-input" value={editArtist} onChange={(event) => setEditArtist(event.target.value)} />
+            </label>
+            <label style={{ display: 'grid', gap: 5, fontSize: 12 }}>
+              Album
+              <input className="v-input" value={editAlbum} onChange={(event) => setEditAlbum(event.target.value)} />
+            </label>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+              <button type="button" className="v-btn v-btn--secondary" onClick={() => setEditingTrack(null)}>Cancel</button>
+              <button type="submit" className="v-btn v-btn--primary">Save metadata</button>
+            </div>
+          </form>
+        )}
+      </DialogModal>
 
       {/* Sort Bottom Sheet */}
       <BottomSheet open={sortSheetOpen} onClose={() => setSortSheetOpen(false)} title="Sort by">

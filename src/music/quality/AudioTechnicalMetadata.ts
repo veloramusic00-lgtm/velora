@@ -80,6 +80,7 @@ export function extractEmbeddedTagsFromBuffer(
       if (frameId === 'TIT2') tags.title = normalizeUnicodeText(decodeId3Text(frameData));
       else if (frameId === 'TPE1') tags.artist = normalizeUnicodeText(decodeId3Text(frameData));
       else if (frameId === 'TALB') tags.album = normalizeUnicodeText(decodeId3Text(frameData));
+      else if (frameId === 'TCON') tags.genre = normalizeUnicodeText(decodeId3Text(frameData));
       else if (frameId === 'TSSE') tags.encoder = normalizeUnicodeText(decodeId3Text(frameData));
       else if (frameId === 'TDRC' || frameId === 'TYER') tags.year = decodeId3Text(frameData).slice(0, 4);
       else if (frameId === 'TRCK') {
@@ -165,6 +166,13 @@ export function extractEmbeddedTagsFromBuffer(
             if (k === 'TITLE') tags.title = val;
             else if (k === 'ARTIST') tags.artist = val;
             else if (k === 'ALBUM') tags.album = val;
+            else if (k === 'GENRE') tags.genre = val;
+            else if (k === 'TRACKNUMBER' || k === 'TRACK') {
+              const num = Number.parseInt(val.split('/')[0] ?? '', 10);
+              if (Number.isFinite(num) && num > 0) tags.trackNumber = num;
+            } else if (k === 'DATE' || k === 'YEAR') {
+              tags.year = val.slice(0, 4);
+            }
             else if (k === 'ISRC') {
               const check = validateIsrc(val);
               if (check.valid && check.normalized) tags.isrc = check.normalized;
@@ -174,6 +182,46 @@ export function extractEmbeddedTagsFromBuffer(
       }
 
       pos = payloadEnd;
+    }
+  }
+
+  // 3. Parse common RIFF INFO metadata embedded in WAV files.
+  if (view.byteLength >= 12 && readAscii(view, 0, 4) === 'RIFF' && readAscii(view, 8, 4) === 'WAVE') {
+    let pos = 12;
+    while (pos + 8 <= view.byteLength) {
+      const chunkId = readAscii(view, pos, 4);
+      const chunkSize = view.getUint32(pos + 4, true);
+      const payloadStart = pos + 8;
+      const payloadEnd = Math.min(view.byteLength, payloadStart + chunkSize);
+      if (chunkId === 'LIST' && readAscii(view, payloadStart, 4) === 'INFO') {
+        let infoPos = payloadStart + 4;
+        while (infoPos + 8 <= payloadEnd) {
+          const infoId = readAscii(view, infoPos, 4);
+          const infoSize = view.getUint32(infoPos + 4, true);
+          const infoStart = infoPos + 8;
+          const infoEnd = Math.min(payloadEnd, infoStart + infoSize);
+          if (infoEnd > infoStart) {
+            const value = new TextDecoder('utf-8')
+              .decode(bytes.subarray(infoStart, infoEnd))
+              .replace(/\0/g, '')
+              .trim();
+            if (value) {
+              if (infoId === 'INAM') tags.title = normalizeUnicodeText(value);
+              else if (infoId === 'IART') tags.artist = normalizeUnicodeText(value);
+              else if (infoId === 'IPRD') tags.album = normalizeUnicodeText(value);
+              else if (infoId === 'IGNR') tags.genre = normalizeUnicodeText(value);
+              else if (infoId === 'ITRK') {
+                const num = Number.parseInt(value.split('/')[0] ?? '', 10);
+                if (Number.isFinite(num) && num > 0) tags.trackNumber = num;
+              } else if (infoId === 'ICRD') {
+                tags.year = value.slice(0, 4);
+              }
+            }
+          }
+          infoPos = infoStart + infoSize + (infoSize % 2);
+        }
+      }
+      pos = payloadEnd + (chunkSize % 2);
     }
   }
 

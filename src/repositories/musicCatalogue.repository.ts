@@ -129,6 +129,7 @@ export async function recordUserLibraryAssociation(params: {
   titleOverride?: string | null;
   artistOverride?: string | null;
   albumOverride?: string | null;
+  metadataOverrides?: Record<string, string | number | null>;
 }): Promise<void> {
   const supabase = getOptionalSupabaseClient();
   if (!supabase) return;
@@ -140,6 +141,7 @@ export async function recordUserLibraryAssociation(params: {
     title_override: params.titleOverride ?? null,
     artist_override: params.artistOverride ?? null,
     album_override: params.albumOverride ?? null,
+    user_metadata_overrides: params.metadataOverrides ?? {},
   };
   let existingQuery = supabase
     .from('user_library_items')

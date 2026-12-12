@@ -56,6 +56,7 @@ import {
 import type { OfflineStoredAssetRecord } from '../music/offline/OfflineDatabase';
 import { offlineManager } from '../music/offline/OfflineManager';
 import type { QualityVersionOption } from '../music/quality/Quality.types';
+import { audioQualityAnalyzer } from '../music/quality/AudioQualityAnalyzer';
 import { defaultAcquisitionManager } from '../music/sources/services/AcquisitionManager';
 import { audioSourceResolver } from '../music/sources/services/AudioSourceResolver';
 import type { AudioSourceCandidate } from '../music/sources/types/source.types';
@@ -65,6 +66,7 @@ import {
   fetchPrivateUserAudioTracks,
   fetchUserStorageStats,
   uploadPrivateUserAudioAsset,
+  validateUserAudioUpload,
 } from '../repositories/audioAssets.repository';
 import {
   syncDownloadHistoryToCloud,
@@ -285,6 +287,10 @@ interface PlayerContextValue {
   applyVerifiedMetadataToLocalTrack: (trackId: string, outcome: IdentificationOutcome) => void;
   refreshPrivateAudioTracks: () => Promise<void>;
   uploadLocalTrackToCloud: (trackId: string) => Promise<boolean>;
+  uploadPersonalAudioFiles: (
+    files: File[],
+    onProgress?: (fileName: string, pct: number, state: 'uploading' | 'success' | 'error', message?: string) => void
+  ) => Promise<number>;
   deletePrivateAudioTrack: (trackId: string) => Promise<boolean>;
   externalOpenTracks: Track[];
   registerExternalTrack: (candidate: AudioSourceCandidate) => Track;
@@ -3019,6 +3025,72 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     [isAuthenticated, user?.id, localTracks, notify, refreshPrivateAudioTracks, refreshStorageStats]
   );
 
+  const uploadPersonalAudioFiles = useCallback(
+    async (
+      files: File[],
+      onProgress?: (fileName: string, pct: number, state: 'uploading' | 'success' | 'error', message?: string) => void
+    ): Promise<number> => {
+      if (!isAuthenticated || !user?.id) {
+        files.forEach((file) => onProgress?.(file.name, 0, 'error', 'Sign in to upload personal audio.'));
+        notify('Sign in first to save personal audio files.', 'warning');
+        return 0;
+      }
+
+      let successful = 0;
+      for (const file of files) {
+        onProgress?.(file.name, 5, 'uploading');
+        try {
+          const validationError = validateUserAudioUpload(file);
+          if (validationError) throw new Error(validationError);
+          const report = await audioQualityAnalyzer.analyzeFile(file);
+          const tags = report.embeddedTags;
+          const baseTitle = file.name.replace(/\.[^/.]+$/, '').trim();
+          const title = tags.title || baseTitle || 'Untitled';
+          const artist = tags.artist || 'Unknown Artist';
+          const album = tags.album || 'Uncategorized';
+          onProgress?.(file.name, 20, 'uploading');
+
+          const asset = await uploadPrivateUserAudioAsset({
+            userId: user.id,
+            file,
+          });
+          onProgress?.(file.name, 75, 'uploading');
+
+          await recordUserLibraryAssociation({
+            userId: user.id,
+            audioAssetId: asset.id,
+            titleOverride: title,
+            artistOverride: artist,
+            albumOverride: album,
+            metadataOverrides: {
+              genre: tags.genre ?? null,
+              trackNumber: tags.trackNumber ?? null,
+              year: tags.year ?? null,
+              artwork: tags.embeddedArtworkDataUrl ?? null,
+              isrc: tags.isrc ?? null,
+            },
+          });
+          onProgress?.(file.name, 100, 'success');
+          successful += 1;
+        } catch (err) {
+          onProgress?.(
+            file.name,
+            100,
+            'error',
+            err instanceof Error ? err.message : 'Upload failed.'
+          );
+        }
+      }
+
+      await Promise.all([refreshPrivateAudioTracks(), refreshStorageStats()]);
+      if (successful > 0) {
+        notify(`${successful} personal audio file${successful === 1 ? '' : 's'} saved.`, 'success');
+      }
+      return successful;
+    },
+    [isAuthenticated, user?.id, notify, refreshPrivateAudioTracks, refreshStorageStats]
+  );
+
   const deletePrivateAudioTrack = useCallback(
     async (trackId: string): Promise<boolean> => {
       if (!isAuthenticated || !user?.id) {
@@ -3211,6 +3283,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setInspectedTrackId(trackId ?? null);
     setLyricsOpen(true);
   }, []);
+  useEffect(() => {
+    if (isLyricsOpen && currentTrack?.id) {
+      setInspectedTrackId(currentTrack.id);
+    }
+  }, [isLyricsOpen, currentTrack?.id]);
   const openAudioInfoForTrack = useCallback((trackId?: string) => {
     setInspectedTrackId(trackId ?? null);
     setAudioInfoOpen(true);
@@ -3341,6 +3418,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         privateAudioTracks,
         refreshPrivateAudioTracks,
         uploadLocalTrackToCloud,
+        uploadPersonalAudioFiles,
         deletePrivateAudioTrack,
         externalOpenTracks,
         registerExternalTrack,

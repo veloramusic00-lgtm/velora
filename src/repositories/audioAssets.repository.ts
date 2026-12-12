@@ -47,14 +47,6 @@ const ALLOWED_AUDIO_MIME_TYPES = new Set([
   'audio/wav',
   'audio/wave',
   'audio/x-wav',
-  'audio/mpeg',
-  'audio/mp3',
-  'audio/mp4',
-  'audio/x-m4a',
-  'audio/aac',
-  'audio/ogg',
-  'audio/opus',
-  'audio/webm',
 ]);
 
 const MAX_USER_AUDIO_BYTES = 50 * 1024 * 1024;
@@ -77,14 +69,14 @@ export function validateUserAudioUpload(file: File): string | null {
     return 'Selected audio file is empty.';
   }
   if (file.size > MAX_USER_AUDIO_BYTES) {
-    return `Audio upload exceeds the 50 MB private storage limit (${(file.size / (1024 * 1024)).toFixed(1)} MB).`;
+    return `Audio upload exceeds the 50 MiB private storage limit (${(file.size / (1024 * 1024)).toFixed(1)} MiB).`;
   }
-  const hasAllowedExt = /\.(flac|wav|mp3|m4a|aac|ogg|opus|webm)$/i.test(file.name);
-  if (file.type && !ALLOWED_AUDIO_MIME_TYPES.has(file.type.toLowerCase()) && !hasAllowedExt) {
-    return 'Unsupported audio file format. Allowed: FLAC, WAV, MP3, M4A/AAC, OGG, Opus.';
+  const ext = file.name.split('.').pop()?.toLowerCase();
+  if (ext !== 'flac' && ext !== 'wav') {
+    return 'Unsupported audio file format. Allowed formats: FLAC and WAV.';
   }
-  if (!file.type && !hasAllowedExt) {
-    return 'Unable to verify audio file extension for private upload.';
+  if (file.type && !ALLOWED_AUDIO_MIME_TYPES.has(file.type.toLowerCase())) {
+    return 'Unsupported audio MIME type. Allowed formats: FLAC and WAV.';
   }
   return null;
 }
@@ -119,21 +111,20 @@ export async function uploadPrivateUserAudioAsset(params: {
   }
 
   const ext = (file.name.split('.').pop()?.toLowerCase() ?? 'audio').replace(/[^a-z0-9]/g, '');
-  const storagePath = `${userId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+  const storagePath = sha256
+    ? `${userId}/${sha256}.${ext}`
+    : `${userId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+  if (headerMetadata.format !== 'FLAC' && headerMetadata.format !== 'WAV') {
+    throw new Error('The file header does not match FLAC or WAV audio.');
+  }
   const mimeType =
-    file.type && ALLOWED_AUDIO_MIME_TYPES.has(file.type.toLowerCase())
-      ? file.type
-      : headerMetadata.format === 'FLAC'
-        ? 'audio/flac'
-        : headerMetadata.format === 'WAV'
-          ? 'audio/wav'
-          : 'audio/mpeg';
+    headerMetadata.format === 'FLAC' ? 'audio/flac' : 'audio/wav';
 
   const { error: uploadErr } = await supabase.storage
     .from('user-audio')
     .upload(storagePath, file, {
       contentType: mimeType,
-      upsert: false,
+      upsert: true,
     });
 
   if (uploadErr) {
@@ -168,8 +159,16 @@ export async function uploadPrivateUserAudioAsset(params: {
     .single();
 
   if (insertErr) {
-    // Roll back orphan storage upload cleanly
-    await supabase.storage.from('user-audio').remove([storagePath]);
+    // The unique owner+SHA constraint makes concurrent/retried uploads converge on one record.
+    if (sha256) {
+      const { data: existing } = await supabase
+        .from('audio_assets')
+        .select('*')
+        .eq('owner_user_id', userId)
+        .eq('file_sha256', sha256)
+        .maybeSingle();
+      if (existing) return mapDbAsset(existing);
+    }
     throw logBackendError('audioAssets.insert', insertErr);
   }
 
@@ -242,7 +241,7 @@ export async function fetchPrivateUserAudioTracks(userId: string): Promise<Track
 
   const { data: associations, error: associationError } = await supabase
     .from('user_library_items')
-    .select('id, audio_asset_id, title_override, artist_override, album_override')
+    .select('id, audio_asset_id, title_override, artist_override, album_override, user_metadata_overrides')
     .eq('user_id', userId)
     .not('audio_asset_id', 'is', null)
     .order('date_added', { ascending: false });
@@ -299,21 +298,40 @@ export async function fetchPrivateUserAudioTracks(userId: string): Promise<Track
           ) {
             badges.push('High-Res Container');
           }
+          const metadataOverrides =
+            association.user_metadata_overrides &&
+            typeof association.user_metadata_overrides === 'object' &&
+            !Array.isArray(association.user_metadata_overrides)
+              ? association.user_metadata_overrides as Record<string, unknown>
+              : {};
 
           return {
             id: `cloud-${association.id}`,
             providerId: 'supabase-storage' as const,
             ownershipClass: 'user-owned' as const,
             title: association.title_override ?? asset.sourceKey.split('/').pop() ?? 'Private Audio',
-            artistId: 'cloud-library-artist',
-            artistName: association.artist_override ?? 'Private Cloud Library',
-            albumId: 'cloud-library-album',
-            albumTitle: association.album_override ?? 'Private Cloud Library',
+            artistId: `cloud-artist-${encodeURIComponent(association.artist_override ?? 'Unknown Artist')}`,
+            artistName: association.artist_override ?? 'Unknown Artist',
+            albumId: `cloud-album-${encodeURIComponent(association.album_override ?? 'Uncategorized')}`,
+            albumTitle: association.album_override ?? 'Uncategorized',
             durationSec: asset.durationSec ?? 0,
-            artworkUrl: '',
-            genreIds: [],
+            artworkUrl:
+              typeof metadataOverrides.artwork === 'string'
+                ? metadataOverrides.artwork
+                : '',
+            genreIds:
+              typeof metadataOverrides.genre === 'string'
+                ? [metadataOverrides.genre]
+                : [],
             language: 'Unknown' as const,
-            releaseYear: 0,
+            releaseYear:
+              typeof metadataOverrides.year === 'string'
+                ? Number.parseInt(metadataOverrides.year.slice(0, 4), 10) || 0
+                : 0,
+            trackNumber:
+              typeof metadataOverrides.trackNumber === 'number'
+                ? metadataOverrides.trackNumber
+                : undefined,
             waveformPeaks: [],
             audioMetadata: {
               codec: verified ? asset.codec : 'Unknown',
