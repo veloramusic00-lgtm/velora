@@ -89,9 +89,69 @@ export interface NativeTrackPayload {
   mimeType?: string;
 }
 
+export interface NativeSourceQuality {
+  container: string | null;
+  codec: string | null;
+  codecMimeType: string | null;
+  decoder: string | null;
+  sampleRateHz: number | null;
+  bitDepth: number | null;
+  channels: number | null;
+  bitrateBps: number | null;
+  durationSec: number | null;
+  evidence: string;
+}
+
+export interface NativeOutputDeviceCapability {
+  id: number;
+  name: string;
+  type: string;
+  usb: boolean;
+  supportedSampleRatesHz: number[];
+  supportedChannelCounts: number[];
+  supportedEncodings: string[];
+}
+
+export interface NativeAudioCodecCapability {
+  format: string;
+  codecMimeType: string;
+  media3ContainerExtractorAvailable: boolean;
+  container: string;
+  platformDecoderAvailable: boolean;
+  platformDecoderNames: string[];
+  evidence: string;
+}
+
+export interface NativeAudioDiagnostics {
+  sourceQuality: NativeSourceQuality;
+  outputDevices: NativeOutputDeviceCapability[];
+  activeOutputRoute: Array<{
+    id: number;
+    name: string;
+    type: string;
+    usb: boolean;
+  }>;
+  activeRouteKnown: boolean;
+  usbAudioDeviceConnected: boolean;
+  audioSessionId: number;
+  audioTrackNativeOutputSampleRateHz: number | null;
+  audioTrackSystemDefaultStereoPcm16MinBufferBytes: number | null;
+  currentOutputSampleRateHz: null;
+  currentOutputConfiguration: string;
+  puristMode: boolean;
+  outputPath: string;
+  exclusiveOutputSupported: false;
+  bitPerfectVerified: false;
+  resamplingLimitation: string;
+  usbRouting: string;
+  codecs: NativeAudioCodecCapability[];
+  puristLimitations: string[];
+}
+
 export interface NativePlaybackState {
   status: 'idle' | 'loading' | 'buffering' | 'ready' | 'playing' | 'paused' | 'ended' | 'error';
   trackId: string | null;
+  queueTrackIds?: string[];
   currentTimeSec: number;
   durationSec: number;
   bufferedEndSec: number;
@@ -101,4 +161,7 @@ export interface NativePlaybackState {
   isBuffering: boolean;
   errorCode: string | null;
   errorMessage: string | null;
+  errorRecoverable?: boolean;
+  sourceQuality?: NativeSourceQuality;
+  puristMode?: boolean;
 }

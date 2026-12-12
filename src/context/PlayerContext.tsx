@@ -108,7 +108,7 @@ import {
 import {
   isNativeAndroidPlaybackAvailable,
   nativeLoadTrack,
-  nativeSetQueue,
+  nativeAppendQueue,
   nativePlay,
   nativePause,
   nativeStop,
@@ -117,8 +117,12 @@ import {
   nativeSetVolume,
   nativeNext,
   nativeGetState,
+  nativeGetAudioDiagnostics,
+  nativeSetPuristMode,
   addNativePlaybackListener,
 } from '../platform/nativePlaybackBridge';
+import { reconcileNativeQueue } from '../platform/nativeQueueRecovery';
+import type { NativeAudioDiagnostics } from '../platform/platform.types';
 import type {
   DownloadItem,
   EqualizerPreset,
@@ -160,6 +164,7 @@ interface PlayerContextValue {
   repeat: RepeatMode;
   playbackError: AudioPlaybackError | null;
   audioCapabilities: AudioCapabilitiesSnapshot | null;
+  nativeAudioDiagnostics: NativeAudioDiagnostics | null;
   verifiedAudioProperties: VerifiedTrackAudioProperties | null;
   browserOutputDevices: AudioOutputDeviceInfo[];
   upNextIds: string[];
@@ -395,6 +400,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   );
   const [playbackError, setPlaybackError] = useState<AudioPlaybackError | null>(null);
   const [audioCapabilities, setAudioCapabilities] = useState<AudioCapabilitiesSnapshot | null>(null);
+  const [nativeAudioDiagnostics, setNativeAudioDiagnostics] =
+    useState<NativeAudioDiagnostics | null>(null);
   const [verifiedAudioProperties, setVerifiedAudioProperties] =
     useState<VerifiedTrackAudioProperties | null>(null);
   const [upNextIds, setUpNextIds] = useState<string[]>(() =>
@@ -459,6 +466,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [inspectedTrackId, setInspectedTrackId] = useState<string | null>(null);
 
   const queueManagerRef = useRef<QueueManager | null>(null);
+  const nativeRecoveryStartedRef = useRef(false);
   if (!queueManagerRef.current) {
     queueManagerRef.current = new QueueManager({
       queue: { currentTrackId, upNextIds, historyIds: [] },
@@ -1024,8 +1032,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [playbackRate]);
 
   useEffect(() => {
-    audioEngine.applyEqualizer(eqState.enabled, eqState.gains, dspConfig.puristMode);
+    if (!isNativeAndroidPlaybackAvailable()) {
+      audioEngine.applyEqualizer(eqState.enabled, eqState.gains, dspConfig.puristMode);
+    }
   }, [eqState.enabled, eqState.gains, dspConfig.puristMode]);
+
+  useEffect(() => {
+    if (isNativeAndroidPlaybackAvailable()) void nativeSetPuristMode(dspConfig.puristMode);
+  }, [dspConfig.puristMode]);
 
   const recordHistory = useCallback(
     (track: Track, completed = false, listenedSec?: number) => {
@@ -1169,6 +1183,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       if (disposed) return;
       const state = event as {
         status: PlaybackStatus;
+        trackId: string | null;
         currentTimeSec: number;
         durationSec: number;
         bufferedEndSec: number;
@@ -1178,8 +1193,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         isBuffering: boolean;
         errorCode: string | null;
         errorMessage: string | null;
+        errorRecoverable?: boolean;
+        sourceQuality?: NativeAudioDiagnostics['sourceQuality'];
       };
       setPlaybackStatus(state.status);
+      if (state.trackId) setCurrentTrackId(state.trackId);
       setIsPlaying(state.isPlaying);
       setIsLoadingAudio(state.isLoading);
       setIsBuffering(state.isBuffering);
@@ -1187,17 +1205,73 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setBufferedEndSec(Number.isFinite(state.bufferedEndSec) ? state.bufferedEndSec : 0);
       setPlaybackRateState(Number.isFinite(state.playbackRate) ? state.playbackRate : 1);
       setIsSeekable(state.durationSec > 0);
+      if (state.sourceQuality) {
+        setNativeAudioDiagnostics((previous) =>
+          previous ? { ...previous, sourceQuality: state.sourceQuality! } : previous
+        );
+      }
       if (state.errorCode && state.errorMessage) {
         setPlaybackError({
           code: 'NETWORK_ERROR',
           message: state.errorMessage,
-          recoverable: true,
+          recoverable: state.errorRecoverable ?? true,
           detail: state.errorCode,
         });
       } else if (state.status !== 'error') {
         setPlaybackError(null);
       }
     }).then((handle) => {
+      if (disposed) void handle.remove();
+      else removers.push(handle.remove);
+    });
+    void nativeGetState().then((state) => {
+      if (!disposed && state) {
+        setPlaybackStatus(state.status);
+        if (state.trackId) {
+          setCurrentTrackId(state.trackId);
+          const queueSnapshot = queueManagerRef.current?.getSnapshot();
+          if (queueSnapshot) {
+            const recoveredQueue = reconcileNativeQueue(state, queueSnapshot.queue);
+            queueManagerRef.current?.setState({
+              queue: {
+                ...queueSnapshot.queue,
+                ...recoveredQueue,
+              },
+              shuffle: queueSnapshot.shuffle,
+              repeat: queueSnapshot.repeat,
+            });
+            setUpNextIds(recoveredQueue.upNextIds);
+          }
+        }
+        setIsPlaying(state.isPlaying);
+        setIsLoadingAudio(state.isLoading);
+        setIsBuffering(state.isBuffering);
+        setPositionSec(Number.isFinite(state.currentTimeSec) ? state.currentTimeSec : 0);
+        setBufferedEndSec(Number.isFinite(state.bufferedEndSec) ? state.bufferedEndSec : 0);
+        setPlaybackRateState(Number.isFinite(state.playbackRate) ? state.playbackRate : 1);
+        setIsSeekable(state.durationSec > 0);
+        if (state.errorCode && state.errorMessage) {
+          setPlaybackError({
+            code: 'NETWORK_ERROR',
+            message: state.errorMessage,
+            recoverable: state.errorRecoverable ?? true,
+            detail: state.errorCode,
+          });
+        }
+        if (state.sourceQuality) {
+          setNativeAudioDiagnostics((previous) =>
+            previous ? { ...previous, sourceQuality: state.sourceQuality! } : previous
+          );
+        }
+      }
+    });
+    const refreshNativeDiagnostics = () => {
+      void nativeGetAudioDiagnostics().then((diagnostics) => {
+        if (!disposed) setNativeAudioDiagnostics(diagnostics);
+      });
+    };
+    refreshNativeDiagnostics();
+    void addNativePlaybackListener('veloraOutputChanged', refreshNativeDiagnostics).then((handle) => {
       if (disposed) void handle.remove();
       else removers.push(handle.remove);
     });
@@ -1257,7 +1331,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         listenedSec: 0,
         thresholdRecorded: false,
       };
-      if (backendId !== 'browser-standard') {
+      if (!isNativeAndroidPlaybackAvailable() && backendId !== 'browser-standard') {
         audioEngine.applyEqualizer(eqState.enabled, eqState.gains, dspConfig.puristMode);
       }
 
@@ -1385,6 +1459,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
               streamUrl: candidate.streamUrl,
               durationSec: hydratedTrack.durationSec,
               mimeType: undefined,
+            }, {
+              positionSec: startSec,
+              autoplay,
             });
             if (!nativeOk) {
               setPlaybackError({
@@ -1415,24 +1492,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
                   };
                 })
               ).then((nativeQueue) => {
-                const payloads = [
-                  {
-                    id: hydratedTrack.id,
-                    title: hydratedTrack.title,
-                    artist: hydratedTrack.artistName,
-                    album: hydratedTrack.albumTitle ?? '',
-                    artworkUrl: hydratedTrack.artworkUrl,
-                    streamUrl: candidate!.streamUrl!,
-                    durationSec: hydratedTrack.durationSec,
-                  },
-                  ...nativeQueue.filter((item): item is NonNullable<typeof item> => item !== null),
-                ];
-                void nativeSetQueue(payloads, hydratedTrack.id);
+                const payloads = nativeQueue.filter(
+                  (item): item is NonNullable<typeof item> => item !== null
+                );
+                if (payloads.length > 0) {
+                  void nativeAppendQueue(payloads, hydratedTrack.id);
+                }
               });
             }
 
-            setPlaybackStatus('loading');
-            setIsLoadingAudio(true);
             setPlaybackError(null);
             setVerifiedAudioProperties(track.audioProperties ?? null);
             return true;
@@ -1458,7 +1526,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
             }
           } else {
             const nextId = queueManagerRef.current?.peekNextTrackId();
-            if (nextId) {
+            if (nextId && !isNativeAndroidPlaybackAvailable()) {
               const upcoming = getTrackById(nextId) ?? null;
               void audioEngine.preloadTrack(upcoming);
             }
@@ -1479,6 +1547,26 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       settings.general.demoOfflineMode,
     ]
   );
+
+  useEffect(() => {
+    if (!isNativeAndroidPlaybackAvailable() || nativeRecoveryStartedRef.current) return;
+    let cancelled = false;
+    void nativeGetState().then((state) => {
+      if (cancelled || nativeRecoveryStartedRef.current) return;
+      if (state?.trackId) {
+        nativeRecoveryStartedRef.current = true;
+        return;
+      }
+      const savedTrack = currentTrackRef.current;
+      if (!savedTrack) return;
+      nativeRecoveryStartedRef.current = true;
+      setHasActiveSession(true);
+      startTrackInEngine(savedTrack, Math.max(0, positionSec), false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentTrack?.id, positionSec, startTrackInEngine]);
 
   const playTrack = useCallback(
     (trackId: string, queueTrackIds?: string[]) => {
@@ -1570,7 +1658,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         }
       }
 
-      audioEngine.pause();
+      if (isNativeAndroidPlaybackAvailable()) void nativePause();
+      else audioEngine.pause();
     },
     [
       allTracks,
@@ -1584,7 +1673,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   );
 
   const nextTrack = useCallback(() => {
-    if (isNativeAndroidPlaybackAvailable()) void nativeNext();
+    if (isNativeAndroidPlaybackAvailable()) {
+      void nativeNext();
+      return;
+    }
     advanceQueue(true);
   }, [advanceQueue]);
 
@@ -1642,7 +1734,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         return;
       }
     }
-    if (audioEngine.getCurrentTime() > 3 || positionSec > 3) {
+    if (
+      !isNativeAndroidPlaybackAvailable() &&
+      (audioEngine.getCurrentTime() > 3 || positionSec > 3)
+    ) {
       audioEngine.seek(0);
       setPositionSec(0);
       if (!isPlaying) {
@@ -3002,6 +3097,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         repeat,
         playbackError,
         audioCapabilities,
+        nativeAudioDiagnostics,
         verifiedAudioProperties,
         browserOutputDevices,
         upNextIds,

@@ -59,7 +59,7 @@ export function detectAvailableBackends(): AudioBackendInfo[] {
       exclusiveSupported: false,
       bitPerfectVerified: false,
       reason: isNativeAndroidPlaybackAvailable()
-        ? 'Native AndroidX Media3 player backed by the foreground MediaSessionService.'
+        ? 'AndroidX Media3 -> AudioTrack -> Android system audio policy; device-specific resampling may occur and exclusive/bit-perfect output is not exposed.'
         : 'Unavailable outside the Capacitor Android application.',
     },
     {

@@ -1,9 +1,18 @@
 import { registerPlugin } from '@capacitor/core';
-import type { NativePlaybackState, NativeTrackPayload } from './platform.types';
+import type {
+  NativeAudioDiagnostics,
+  NativePlaybackState,
+  NativeTrackPayload,
+} from './platform.types';
 
 export interface VeloraPlaybackPlugin {
-  load(options: { track: NativeTrackPayload }): Promise<{ ok: boolean }>;
+  load(options: {
+    track: NativeTrackPayload;
+    positionSec?: number;
+    autoplay?: boolean;
+  }): Promise<{ ok: boolean }>;
   setQueue(options: { tracks: NativeTrackPayload[]; currentTrackId?: string | null }): Promise<{ ok: boolean }>;
+  appendQueue(options: { tracks: NativeTrackPayload[]; currentTrackId: string }): Promise<{ ok: boolean }>;
   play(): Promise<{ ok: boolean }>;
   pause(): Promise<{ ok: boolean }>;
   stop(): Promise<{ ok: boolean }>;
@@ -13,10 +22,19 @@ export interface VeloraPlaybackPlugin {
   next(): Promise<{ ok: boolean }>;
   previous(): Promise<{ ok: boolean }>;
   getState(): Promise<NativePlaybackState>;
-  addListener(eventName: 'veloraState', listener: (state: NativePlaybackState) => void): Promise<{ remove: () => Promise<void> }>;
-  addListener(eventName: 'veloraError', listener: (error: { code: string; message: string; recoverable: boolean }) => void): Promise<{ remove: () => Promise<void> }>;
+  setPuristMode(options: { enabled: boolean }): Promise<{ ok: boolean }>;
+  getAudioDiagnostics(): Promise<NativeAudioDiagnostics>;
+  addListener(
+    eventName: 'veloraState',
+    listener: (state: NativePlaybackState) => void
+  ): Promise<{ remove: () => Promise<void> }>;
+  addListener(
+    eventName: 'veloraError',
+    listener: (error: { code: string; message: string; recoverable: boolean }) => void
+  ): Promise<{ remove: () => Promise<void> }>;
   addListener(eventName: 'veloraNext', listener: () => void): Promise<{ remove: () => Promise<void> }>;
   addListener(eventName: 'veloraPrevious', listener: () => void): Promise<{ remove: () => Promise<void> }>;
+  addListener(eventName: 'veloraOutputChanged', listener: () => void): Promise<{ remove: () => Promise<void> }>;
 }
 
 const nativePlayback = registerPlugin<VeloraPlaybackPlugin>('VeloraPlayback');
@@ -29,10 +47,26 @@ export function isNativeAndroidPlaybackAvailable(): boolean {
   return Boolean(cap?.isNativePlatform?.() && cap.getPlatform?.() === 'android');
 }
 
-export async function nativeLoadTrack(track: NativeTrackPayload): Promise<boolean> {
+export async function nativeLoadTrack(
+  track: NativeTrackPayload,
+  options: { positionSec?: number; autoplay?: boolean } = {}
+): Promise<boolean> {
   if (!isNativeAndroidPlaybackAvailable()) return false;
   try {
-    const result = await nativePlayback.load({ track });
+    const result = await nativePlayback.load({ track, ...options });
+    return result.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function nativeAppendQueue(
+  tracks: NativeTrackPayload[],
+  currentTrackId: string
+): Promise<boolean> {
+  if (!isNativeAndroidPlaybackAvailable()) return false;
+  try {
+    const result = await nativePlayback.appendQueue({ tracks, currentTrackId });
     return result.ok;
   } catch {
     return false;
@@ -98,8 +132,27 @@ export async function nativeGetState(): Promise<NativePlaybackState | null> {
   }
 }
 
+export async function nativeSetPuristMode(enabled: boolean): Promise<boolean> {
+  if (!isNativeAndroidPlaybackAvailable()) return false;
+  try {
+    const result = await nativePlayback.setPuristMode({ enabled });
+    return result.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function nativeGetAudioDiagnostics(): Promise<NativeAudioDiagnostics | null> {
+  if (!isNativeAndroidPlaybackAvailable()) return null;
+  try {
+    return await nativePlayback.getAudioDiagnostics();
+  } catch {
+    return null;
+  }
+}
+
 export function addNativePlaybackListener(
-  eventName: 'veloraState' | 'veloraError' | 'veloraNext' | 'veloraPrevious',
+  eventName: 'veloraState' | 'veloraError' | 'veloraNext' | 'veloraPrevious' | 'veloraOutputChanged',
   listener: (event: unknown) => void
 ): Promise<{ remove: () => Promise<void> }> {
   const listenerRegistrar = nativePlayback as unknown as {

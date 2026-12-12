@@ -2,24 +2,20 @@ package music.velora.android;
 
 import android.content.Context;
 import android.content.Intent;
-import android.content.pm.PackageManager;
-import android.os.Build;
+import android.net.Uri;
 
-import com.getcapacitor.JSArray;
-import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.JSArray;
+import com.getcapacitor.JSObject;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import androidx.core.app.ActivityCompat;
-import androidx.core.content.ContextCompat;
 
 @CapacitorPlugin(name = "VeloraPlayback")
 public class VeloraPlaybackPlugin extends Plugin {
@@ -52,6 +48,11 @@ public class VeloraPlaybackPlugin extends Plugin {
                 public void onPrevious() {
                     notifyListeners("veloraPrevious", new JSObject());
                 }
+
+                @Override
+                public void onOutputDevicesChanged() {
+                    notifyListeners("veloraOutputChanged", new JSObject());
+                }
             };
 
     private VeloraPlaybackManager manager;
@@ -59,19 +60,7 @@ public class VeloraPlaybackPlugin extends Plugin {
     @Override
     public void load() {
         manager = VeloraPlaybackManager.getInstance();
-        manager.initialize(getContext());
         manager.addListener(stateListener);
-        startPlaybackService();
-        if (Build.VERSION.SDK_INT >= 33 &&
-                getActivity() != null &&
-                ContextCompat.checkSelfPermission(getContext(), "android.permission.POST_NOTIFICATIONS")
-                        != PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(
-                    getActivity(),
-                    new String[]{"android.permission.POST_NOTIFICATIONS"},
-                    4101
-            );
-        }
     }
 
     @Override
@@ -83,23 +72,46 @@ public class VeloraPlaybackPlugin extends Plugin {
     private void startPlaybackService() {
         Context context = getContext();
         Intent intent = new Intent(context, VeloraPlaybackService.class);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            context.startForegroundService(intent);
-        } else {
-            context.startService(intent);
-        }
+        context.startService(intent);
+    }
+
+    private VeloraPlaybackManager ensureManager() {
+        if (manager == null) manager = VeloraPlaybackManager.getInstance();
+        manager.initialize(getContext());
+        return manager;
     }
 
     private VeloraTrack trackFromObject(JSONObject object) {
-        if (object == null) return null;
-        long durationMs = (long) (object.optDouble("durationSec", 0) * 1000);
+        if (object == null || !object.has("id") || object.isNull("id")) return null;
+        String id = object.optString("id");
+        if (id.trim().isEmpty()) return null;
+        double durationSec = object.optDouble("durationSec", 0);
+        long durationMs = Double.isFinite(durationSec) && durationSec > 0
+                ? (long) (durationSec * 1000)
+                : 0;
+        String streamUrl = object.optString("streamUrl", null);
+        if (streamUrl == null || streamUrl.trim().isEmpty()) return null;
+        Uri uri = Uri.parse(streamUrl);
+        String scheme = uri.getScheme();
+        if (!("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme) ||
+                "file".equalsIgnoreCase(scheme) || "content".equalsIgnoreCase(scheme))) {
+            return null;
+        }
+        if (("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme)) &&
+                (uri.getHost() == null || uri.getHost().trim().isEmpty())) {
+            return null;
+        }
+        if (("file".equalsIgnoreCase(scheme) || "content".equalsIgnoreCase(scheme)) &&
+                (uri.getPath() == null || uri.getPath().trim().isEmpty())) {
+            return null;
+        }
         return new VeloraTrack(
-                object.optString("id"),
+                id,
                 object.optString("title"),
                 object.optString("artist"),
                 object.optString("album"),
                 object.optString("artworkUrl", null),
-                object.optString("streamUrl"),
+                streamUrl,
                 durationMs,
                 object.optString("mimeType", null)
         );
@@ -107,8 +119,12 @@ public class VeloraPlaybackPlugin extends Plugin {
 
     @PluginMethod
     public void setQueue(PluginCall call) {
-        startPlaybackService();
+        VeloraPlaybackManager playbackManager = ensureManager();
         JSArray array = call.getArray("tracks");
+        if (array == null) {
+            call.reject("Native playback queue is missing.");
+            return;
+        }
         String currentTrackId = call.getString("currentTrackId");
         List<VeloraTrack> tracks = new ArrayList<>();
         try {
@@ -117,7 +133,14 @@ public class VeloraPlaybackPlugin extends Plugin {
                     Object value = array.get(i);
                     if (value instanceof JSONObject) {
                         VeloraTrack track = trackFromObject((JSONObject) value);
-                        if (track != null) tracks.add(track);
+                        if (track == null) {
+                            call.reject("Native playback queue contains an invalid track.");
+                            return;
+                        }
+                        tracks.add(track);
+                    } else {
+                        call.reject("Native playback queue contains an invalid item.");
+                        return;
                     }
                 }
             }
@@ -125,15 +148,47 @@ public class VeloraPlaybackPlugin extends Plugin {
             call.reject("Invalid native playback queue.", error);
             return;
         }
-        manager.setQueue(tracks, currentTrackId);
+        playbackManager.setQueue(tracks, currentTrackId);
         JSObject result = new JSObject();
         result.put("ok", true);
         call.resolve(result);
     }
 
     @PluginMethod
+    public void appendQueue(PluginCall call) {
+        VeloraPlaybackManager playbackManager = ensureManager();
+        JSArray array = call.getArray("tracks");
+        String currentTrackId = call.getString("currentTrackId");
+        List<VeloraTrack> tracks = new ArrayList<>();
+        try {
+            if (array != null) {
+                for (int i = 0; i < array.length(); i++) {
+                    Object value = array.get(i);
+                    if (!(value instanceof JSONObject)) {
+                        call.reject("Native playback queue contains an invalid item.");
+                        return;
+                    }
+                    VeloraTrack track = trackFromObject((JSONObject) value);
+                    if (track == null) {
+                        call.reject("Native playback queue contains an invalid track.");
+                        return;
+                    }
+                    tracks.add(track);
+                }
+            }
+        } catch (Exception error) {
+            call.reject("Invalid native playback queue.", error);
+            return;
+        }
+        boolean accepted = playbackManager.appendQueue(tracks, currentTrackId);
+        JSObject result = new JSObject();
+        result.put("ok", accepted);
+        call.resolve(result);
+    }
+
+    @PluginMethod
     public void load(PluginCall call) {
-        startPlaybackService();
+        VeloraPlaybackManager playbackManager = ensureManager();
         JSObject trackObject = call.getObject("track");
         if (trackObject == null) {
             call.reject("Native playback track is missing.");
@@ -144,7 +199,13 @@ public class VeloraPlaybackPlugin extends Plugin {
             call.reject("Native playback URL is missing.");
             return;
         }
-        boolean ok = manager.loadTrack(track, true);
+        startPlaybackService();
+        Double position = call.getDouble("positionSec");
+        Boolean autoplay = call.getBoolean("autoplay", true);
+        long startPositionMs = position == null || !Double.isFinite(position)
+                ? 0
+                : Math.max(0, (long) (position * 1000));
+        boolean ok = playbackManager.loadTrack(track, autoplay, startPositionMs);
         JSObject result = new JSObject();
         result.put("ok", ok);
         if (!ok) {
@@ -156,7 +217,9 @@ public class VeloraPlaybackPlugin extends Plugin {
 
     @PluginMethod
     public void play(PluginCall call) {
-        manager.play();
+        VeloraPlaybackManager playbackManager = ensureManager();
+        startPlaybackService();
+        playbackManager.play();
         JSObject result = new JSObject();
         result.put("ok", true);
         call.resolve(result);
@@ -164,7 +227,7 @@ public class VeloraPlaybackPlugin extends Plugin {
 
     @PluginMethod
     public void pause(PluginCall call) {
-        manager.pause();
+        ensureManager().pause();
         JSObject result = new JSObject();
         result.put("ok", true);
         call.resolve(result);
@@ -172,7 +235,8 @@ public class VeloraPlaybackPlugin extends Plugin {
 
     @PluginMethod
     public void stop(PluginCall call) {
-        manager.stop();
+        ensureManager().stop();
+        getContext().stopService(new Intent(getContext(), VeloraPlaybackService.class));
         JSObject result = new JSObject();
         result.put("ok", true);
         call.resolve(result);
@@ -180,8 +244,11 @@ public class VeloraPlaybackPlugin extends Plugin {
 
     @PluginMethod
     public void seek(PluginCall call) {
+        VeloraPlaybackManager playbackManager = ensureManager();
         Double position = call.getDouble("positionSec");
-        manager.seekTo(position == null ? 0 : position.longValue());
+        playbackManager.seekTo(position == null || !Double.isFinite(position)
+                ? 0
+                : (long) position.doubleValue());
         JSObject result = new JSObject();
         result.put("ok", true);
         call.resolve(result);
@@ -189,8 +256,9 @@ public class VeloraPlaybackPlugin extends Plugin {
 
     @PluginMethod
     public void setPlaybackRate(PluginCall call) {
+        VeloraPlaybackManager playbackManager = ensureManager();
         Double rate = call.getDouble("rate");
-        manager.setPlaybackRate(rate == null ? 1f : rate.floatValue());
+        playbackManager.setPlaybackRate(rate == null || !Double.isFinite(rate) ? 1f : rate.floatValue());
         JSObject result = new JSObject();
         result.put("ok", true);
         call.resolve(result);
@@ -198,8 +266,9 @@ public class VeloraPlaybackPlugin extends Plugin {
 
     @PluginMethod
     public void setVolume(PluginCall call) {
+        VeloraPlaybackManager playbackManager = ensureManager();
         Double volume = call.getDouble("volume");
-        manager.setVolume(volume == null ? 1f : volume.floatValue());
+        playbackManager.setVolume(volume == null || !Double.isFinite(volume) ? 1f : volume.floatValue());
         JSObject result = new JSObject();
         result.put("ok", true);
         call.resolve(result);
@@ -207,7 +276,9 @@ public class VeloraPlaybackPlugin extends Plugin {
 
     @PluginMethod
     public void next(PluginCall call) {
-        manager.next();
+        VeloraPlaybackManager playbackManager = ensureManager();
+        startPlaybackService();
+        playbackManager.next();
         JSObject result = new JSObject();
         result.put("ok", true);
         call.resolve(result);
@@ -215,7 +286,9 @@ public class VeloraPlaybackPlugin extends Plugin {
 
     @PluginMethod
     public void previous(PluginCall call) {
-        manager.previous();
+        VeloraPlaybackManager playbackManager = ensureManager();
+        startPlaybackService();
+        playbackManager.previous();
         JSObject result = new JSObject();
         result.put("ok", true);
         call.resolve(result);
@@ -223,10 +296,31 @@ public class VeloraPlaybackPlugin extends Plugin {
 
     @PluginMethod
     public void getState(PluginCall call) {
+        VeloraPlaybackManager playbackManager = ensureManager();
         JSObject state = new JSObject();
-        for (Map.Entry<String, Object> entry : manager.getState().entrySet()) {
+        for (Map.Entry<String, Object> entry : playbackManager.getState().entrySet()) {
             state.put(entry.getKey(), entry.getValue());
         }
         call.resolve(state);
+    }
+
+    @PluginMethod
+    public void setPuristMode(PluginCall call) {
+        ensureManager().setPuristMode(Boolean.TRUE.equals(call.getBoolean("enabled")));
+        JSObject result = new JSObject();
+        result.put("ok", true);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void getAudioDiagnostics(PluginCall call) {
+        try {
+            JSObject diagnostics = JSObject.fromJSONObject(
+                    ensureManager().getAudioDiagnostics(getContext())
+            );
+            call.resolve(diagnostics);
+        } catch (org.json.JSONException error) {
+            call.reject("Could not serialize native audio diagnostics.", error);
+        }
     }
 }

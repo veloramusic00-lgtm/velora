@@ -17,6 +17,7 @@ export {
   isNativeAndroidPlaybackAvailable,
   nativeLoadTrack,
   nativeSetQueue,
+  nativeAppendQueue,
   nativePlay,
   nativePause,
   nativeStop,
@@ -26,5 +27,7 @@ export {
   nativeNext,
   nativePrevious,
   nativeGetState,
+  nativeSetPuristMode,
+  nativeGetAudioDiagnostics,
   addNativePlaybackListener,
 } from './nativePlaybackBridge';

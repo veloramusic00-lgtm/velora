@@ -13,8 +13,8 @@
 
 - `android/app/src/main/java/music/velora/android/MainActivity.java` registers the custom Capacitor playback plugin.
 - `VeloraPlaybackPlugin.java` exposes load, queue, play, pause, stop, seek, rate, volume, next, and previous operations plus native state/error/transport events.
-- `VeloraPlaybackManager.java` owns AndroidX Media3 `ExoPlayer`, `MediaSession`, audio attributes, queue metadata, playback position, and playback error state.
-- `VeloraPlaybackService.java` extends `MediaSessionService` and keeps playback independent from React/Activity lifecycle. Its `START_STICKY` service and foreground media-session behavior support background and lock-screen use.
+- `VeloraPlaybackManager.java` owns AndroidX Media3 `ExoPlayer`, `MediaSession`, audio attributes, queue metadata, playback position, source-format diagnostics, and playback error state.
+- `VeloraPlaybackService.java` extends `MediaSessionService` and keeps playback independent from React/Activity lifecycle. Media3 manages foreground media-session behavior while playback is active; actual device and lock-screen behavior still requires hardware validation.
 - `VeloraTrack.java` provides the native media-item payload.
 
 ## Integration
@@ -29,10 +29,10 @@ Native track URLs are restricted to HTTPS, HTTP, file, and content URI schemes. 
 - `WAKE_LOCK`
 - `FOREGROUND_SERVICE`
 - `FOREGROUND_SERVICE_MEDIA_PLAYBACK`
-- `POST_NOTIFICATIONS` (requested at native plugin load on Android 13+)
+- `POST_NOTIFICATIONS` is declared but not requested by the playback plugin. Media playback startup does not trigger a new permission prompt.
 
 No USB, DAC, location, contacts, storage, or promotional notification permission is used.
 
 ## Not yet hardware-validated
 
-The Android project exists and the Media3 implementation sources are present, but Gradle dependency resolution is blocked in this environment by DNS/TLS failures reaching Google Maven and Maven Central. A successful APK/AAB build, device lifecycle test, hardware audio test, and notification appearance test have not been performed.
+See [Phase Android 02](phase-android-02-audio-quality.md) for the current build failure, native diagnostics, reliability changes, and hardware-validation status.
