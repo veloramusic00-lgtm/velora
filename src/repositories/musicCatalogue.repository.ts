@@ -133,16 +133,38 @@ export async function recordUserLibraryAssociation(params: {
   const supabase = getOptionalSupabaseClient();
   if (!supabase) return;
 
-  const { error } = await supabase.from('user_library_items').insert({
+  const association = {
     user_id: params.userId,
     track_id: params.trackUuid ?? null,
     audio_asset_id: params.audioAssetId ?? null,
     title_override: params.titleOverride ?? null,
     artist_override: params.artistOverride ?? null,
     album_override: params.albumOverride ?? null,
-  });
+  };
+  let existingQuery = supabase
+    .from('user_library_items')
+    .select('id')
+    .eq('user_id', params.userId);
+  existingQuery = params.audioAssetId
+    ? existingQuery.eq('audio_asset_id', params.audioAssetId)
+    : existingQuery.is('audio_asset_id', null);
+  existingQuery = params.trackUuid
+    ? existingQuery.eq('track_id', params.trackUuid)
+    : existingQuery.is('track_id', null);
+  const { data: existing, error: lookupError } = await existingQuery.maybeSingle();
+
+  if (lookupError) {
+    throw logBackendError('userLibrary.lookupAssociation', lookupError);
+  }
+
+  const { error } = existing
+    ? await supabase
+        .from('user_library_items')
+        .update(association)
+        .eq('id', existing.id)
+    : await supabase.from('user_library_items').insert(association);
 
   if (error) {
-    logBackendError('userLibrary.insert', error);
+    throw logBackendError('userLibrary.saveAssociation', error);
   }
 }

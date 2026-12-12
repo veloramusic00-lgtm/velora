@@ -10,7 +10,8 @@ export type AudioProviderId =
   | 'audius'
   | 'bandcamp'
   | 'qobuz'
-  | 'soundcloud';
+  | 'soundcloud'
+  | 'authorized-https';
 
 export type OwnershipClassification =
   | 'user-owned'

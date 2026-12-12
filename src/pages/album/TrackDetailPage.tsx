@@ -296,8 +296,10 @@ export function TrackDetailPage() {
             <dt style={{ fontSize: 11, color: 'var(--v-text-muted)' }}>Quality Classification</dt>
             <dd style={{ margin: '2px 0 0', fontSize: 13, fontWeight: 500 }}>
               {importDetails?.qualityReport.qualityLabel ??
-                (track.audioMetadata.badges.includes('High Resolution')
-                  ? 'Hi-Res Lossless'
+                (track.audioMetadata.badges.includes('High-Res Container')
+                  ? 'Hi-Res container (source provenance unknown)'
+                  : track.audioMetadata.badges.includes('High Resolution')
+                  ? 'Hi-Res Lossless (demonstration metadata)'
                   : track.audioMetadata.badges.includes('Lossless')
                     ? 'Lossless'
                     : track.audioMetadata.codec)}

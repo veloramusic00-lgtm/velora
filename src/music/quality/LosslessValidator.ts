@@ -1,7 +1,7 @@
 import type { ParsedAudioHeaderMetadata } from '../../audio/utils/audioMetadata';
 
 export interface LosslessValidationResult {
-  isGenuineLosslessContainer: boolean;
+  isVerifiedLosslessContainer: boolean;
   suspiciousUpsample: boolean;
   suspiciousReasons: string[];
 }
@@ -69,11 +69,11 @@ export function validateLosslessAudio(
     }
   }
 
-  const isGenuineLosslessContainer =
+  const isVerifiedLosslessContainer =
     parsed.isLossless && parsed.verifiedBySignature && LOSSLESS_FORMATS.has(fmt);
 
   return {
-    isGenuineLosslessContainer,
+    isVerifiedLosslessContainer,
     suspiciousUpsample,
     suspiciousReasons,
   };

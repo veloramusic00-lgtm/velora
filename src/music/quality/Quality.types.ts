@@ -2,6 +2,8 @@ export type CompressionType = 'lossless' | 'lossy' | 'unknown';
 
 export type QualityTier = 'hi-res' | 'cd-quality' | 'lossless' | 'lossy' | 'unknown';
 
+export type AcquisitionQualityMode = 'best-available' | 'lossless-priority' | 'hi-res-priority';
+
 export type BitrateMode =
   | 'CBR'
   | 'VBR'

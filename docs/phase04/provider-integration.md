@@ -1,5 +1,7 @@
 # VELORA Phase 04 — Provider Integration Research & Official Policies
 
+> Historical research snapshot. Provider access, licensing, regional availability, and production approval below were not independently verified in the current audit. Do not treat adapter presence as evidence of authorized/live playback. See [the current acquisition audit](../phase03/genuine-lossless-acquisition-audit.md).
+
 All candidate acquisition providers were audited against official documentation before writing provider adapters.
 
 | Provider | Priority | Official API / Endpoint | Auth Required | Streaming | Downloads | Highest Supported Formats | Licence / Legal Constraints | VELORA Status |
@@ -12,10 +14,10 @@ All candidate acquisition providers were audited against official documentation 
 | **Jamendo** | P1 | `api.jamendo.com/v3.0/tracks/` | `VITE_JAMENDO_CLIENT_ID` | Creative Commons MP3 | `audiodownload_allowed` only | MP3 (320 kbps); FLAC/WAV on commercial plan | Free tier strictly **non-commercial** (35k req/mo) | **Credential-Gated Adapter** |
 | **Audius** | P2 | `api.audius.co/v1/tracks/*` | Keyless public REST / OAuth | `/v1/tracks/{id}/stream` (`is_streamable`) | `/v1/tracks/{id}/download` (`is_downloadable`) | MP3 stream; original creator download where enabled | Honors creator Open Music License (OML) & CC flags | **Implemented (`is_downloadable` enforced)** |
 | **Qobuz** | P2 | Partner API (`qobuz.com/api.json/0.2`) | Partner `app_id` + `app_secret` + `X-User-Auth-Token` | Partner subscription only | Partner purchase entitlement only | Up to 24-bit/192 kHz FLAC (with partner access) | Closed partner program (`api@qobuz.com`); scraping prohibited | **Partner-Credential Adapter (Blocked without `app_id`/token)** |
-| **SoundCloud** | P2 | `api.soundcloud.com/tracks/*` | OAuth 2.1 PKCE (`client_id` + Bearer) | Track `streamable` | Creator `downloadable` + `download_url` only | Creator original upload / transcoded MP3/AAC | Per-track creator permission + OAuth portal approval | **OAuth-Gated Adapter (Blocked without `client_id`/token)** |
+| **SoundCloud** | P2 | `api.soundcloud.com/tracks/*` | Approved runtime OAuth token | Track `streamable` | Creator `downloadable` + `download_url` only | Not verified | Per-track creator permission and API approval remain unverified | **Adapter only; no authorized runtime OAuth flow configured** |
 
 ## Mandatory Configuration for Credential-Gated Providers
 - `VITE_JAMENDO_CLIENT_ID` (or server Edge secret `JAMENDO_CLIENT_ID`)
 - `VITE_BANDCAMP_ACCESS_TOKEN` (authorized partner OAuth bearer token)
 - `VITE_QOBUZ_APP_ID` + `VITE_QOBUZ_USER_TOKEN` (official partner program credentials)
-- `VITE_SOUNDCLOUD_CLIENT_ID` + `VITE_SOUNDCLOUD_ACCESS_TOKEN` (OAuth 2.1 token)
+- SoundCloud requires an approved runtime OAuth flow; do not place access tokens in `VITE_*` variables.

@@ -8,5 +8,6 @@
   - `VITE_AUDIUS_APP_NAME` (default `VELORA`)
   - `VITE_JAMENDO_CLIENT_ID` (optional client ID)
   - `VITE_BANDCAMP_PROXY_URL`, `VITE_QOBUZ_PROXY_URL` (optional backend proxy endpoints)
-  - `VITE_SOUNDCLOUD_ACCESS_TOKEN`, `VITE_AUDIO_NATIVE_BRIDGE`
+  - `VITE_AUDIO_NATIVE_BRIDGE`
+  - SoundCloud access tokens must be supplied by an approved runtime OAuth flow and must not be built into `VITE_*` variables.
 - **Edge Function Server Secrets (Supabase Secrets Only)**: `SUPABASE_SERVICE_ROLE_KEY` (used only in `delete-account`), optional `ACOUSTID_CLIENT_KEY` and `JAMENDO_CLIENT_ID` (used only in `metadata-proxy`). Zero server secrets appear anywhere in `src/` or `dist/`.

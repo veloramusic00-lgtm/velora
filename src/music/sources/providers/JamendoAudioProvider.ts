@@ -97,11 +97,11 @@ export class JamendoAudioProvider implements AudioProvider {
             ? [
                 {
                   id: `jam-dl-${t.id}`,
-                  formatLabel: 'MP3 (Jamendo Authorized Download)',
+                  formatLabel: 'MP3 download (provider-reported)',
                   codec: 'MP3',
-                  sampleRateHz: 44100,
+                  sampleRateHz: null,
                   bitDepth: null,
-                  bitrateKbps: 320,
+                  bitrateKbps: null,
                   fileSizeBytes: null,
                   isLossless: false,
                   tier: 'lossy' as const,
@@ -115,11 +115,11 @@ export class JamendoAudioProvider implements AudioProvider {
             ? [
                 {
                   id: `jam-stream-${t.id}`,
-                  formatLabel: 'MP3 320 kbps Stream',
+                  formatLabel: 'MP3 stream (provider-reported)',
                   codec: 'MP3',
-                  sampleRateHz: 44100,
+                  sampleRateHz: null,
                   bitDepth: null,
-                  bitrateKbps: 320,
+                  bitrateKbps: null,
                   fileSizeBytes: null,
                   isLossless: false,
                   tier: 'lossy' as const,
@@ -131,9 +131,9 @@ export class JamendoAudioProvider implements AudioProvider {
             : []),
         ],
         license: {
-          ownershipClass: 'open-license' as const,
-          licenseName: 'Creative Commons (Jamendo)',
-          licenseUrl: t.license_ccurl ?? 'https://creativecommons.org/',
+          ownershipClass: 'licensed-stream' as const,
+          licenseName: t.license_ccurl ? `Jamendo track licence: ${t.license_ccurl}` : 'Jamendo terms; track licence unavailable',
+          licenseUrl: t.license_ccurl ?? null,
           attribution: `${t.artist_name ?? 'Artist'} via Jamendo`,
           downloadEligible: Boolean(t.audiodownload_allowed && t.audiodownload),
         },
@@ -157,8 +157,8 @@ export class JamendoAudioProvider implements AudioProvider {
       durationSec: track.durationSec,
       artworkUrl: track.artworkUrl,
       license: {
-        ownershipClass: 'open-license',
-        licenseName: track.licenseName ?? 'Creative Commons (Jamendo)',
+        ownershipClass: 'licensed-stream',
+        licenseName: track.licenseName ?? 'Jamendo terms; track licence unavailable',
         licenseUrl: track.licenseUrl ?? null,
         downloadEligible: Boolean(track.downloadEligible),
       },

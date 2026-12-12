@@ -64,7 +64,7 @@ export function parseAiffHeader(
 
   const badges: ParsedAudioHeaderMetadata['badges'] = ['Lossless'];
   if ((sampleRateHz ?? 0) > 44100 || (bitDepth ?? 0) >= 24) {
-    badges.push('High Resolution');
+    badges.push('High-Res Container');
   }
 
   return {

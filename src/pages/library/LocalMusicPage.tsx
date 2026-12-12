@@ -66,8 +66,9 @@ export function LocalMusicSection({ searchQuery = '' }: { searchQuery?: string }
         <div style={{ flex: 1, minWidth: 240 }}>
           <h2 style={{ fontSize: 16, fontWeight: 600 }}>Browser Local Audio &amp; Folder Importer</h2>
           <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', marginTop: 4, lineHeight: 1.5 }}>
-            Import individual tracks or entire folders (FLAC, WAV, AIFF, ALAC, MP3, AAC, M4A, OGG, Opus). VELORA
-            extracts embedded tags/artwork, verifies binary signatures, flags suspicious upsampling, and computes SHA-256 checksums without uploading files.
+            Select individual files or folders in supported browsers (FLAC, WAV, AIFF, ALAC, MP3, AAC, M4A, OGG, Opus).
+            Tags and artwork are extracted where supported; technical properties are shown only when inspected from file headers.
+            Files stay on this device unless you explicitly save a copy to your private cloud vault.
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -316,6 +317,66 @@ export function LocalMusicPage() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18, paddingTop: 'calc(12px + env(safe-area-inset-top, 0px))' }}>
       <h1 style={{ fontSize: 28, fontWeight: 600 }}>Local Music</h1>
       <LocalMusicSection />
+      <PrivateCloudAudioSection />
     </div>
+  );
+}
+
+function PrivateCloudAudioSection() {
+  const { privateAudioTracks, deletePrivateAudioTrack } = usePlayer();
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  if (privateAudioTracks.length === 0) return null;
+
+  return (
+    <section aria-label="Private Cloud Audio" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div>
+        <h2 style={{ fontSize: 18, fontWeight: 600 }}>Private Cloud Audio</h2>
+        <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', marginTop: 4 }}>
+          Owner-only files stream from signed URLs. Deleting a track removes its private storage object.
+        </p>
+      </div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {privateAudioTracks.map((track, index) => {
+          const isDeleting = deletingId === track.id;
+          const isConfirming = confirmingId === track.id;
+          return (
+            <div key={track.id} className="v-card" style={{ padding: 10, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <TrackRow track={track} index={index} queueIds={privateAudioTracks.map((item) => item.id)} />
+              </div>
+              <button
+                type="button"
+                className="v-btn v-btn--secondary"
+                disabled={isDeleting}
+                onClick={async () => {
+                  if (!isConfirming) {
+                    setConfirmingId(track.id);
+                    return;
+                  }
+                  setDeletingId(track.id);
+                  try {
+                    if (await deletePrivateAudioTrack(track.id)) setConfirmingId(null);
+                  } finally {
+                    setDeletingId(null);
+                  }
+                }}
+                aria-label={isConfirming ? `Confirm deletion of ${track.title}` : `Delete ${track.title} from private cloud`}
+                style={{ fontSize: 12, padding: '6px 10px' }}
+              >
+                <Trash2 size={14} />
+                {isDeleting ? 'Deleting...' : isConfirming ? 'Confirm delete' : 'Delete'}
+              </button>
+              {isConfirming && !isDeleting && (
+                <button type="button" className="v-btn v-btn--ghost" onClick={() => setConfirmingId(null)}>
+                  Cancel
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
   );
 }

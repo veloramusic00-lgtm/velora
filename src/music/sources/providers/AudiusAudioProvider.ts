@@ -162,14 +162,16 @@ export class AudiusAudioProvider implements AudioProvider {
     if (downloadUrl) {
       versions.push({
         id: `audius-dl-${trackId}`,
-        formatLabel: t.has_original_file ? 'Original Artist Master (MP3/WAV)' : 'MP3 320 kbps Download',
-        codec: t.has_original_file ? 'Original Master' : 'MP3',
-        sampleRateHz: 44100,
+        formatLabel: t.has_original_file
+          ? 'Creator-provided original file (format unverified)'
+          : 'MP3 download (provider-reported)',
+        codec: t.has_original_file ? 'Unknown original codec' : 'MP3',
+        sampleRateHz: null,
         bitDepth: null,
-        bitrateKbps: 320,
+        bitrateKbps: null,
         fileSizeBytes: null,
         isLossless: false,
-        tier: t.has_original_file ? 'lossless' : 'lossy',
+        tier: t.has_original_file ? 'unknown' : 'lossy',
         downloadUrl,
         downloadEligible: true,
         licenseNote: 'Creator-authorized Audius download',
@@ -178,11 +180,11 @@ export class AudiusAudioProvider implements AudioProvider {
     if (streamUrl) {
       versions.push({
         id: `audius-stream-${trackId}`,
-        formatLabel: 'MP3 320 kbps Stream',
+        formatLabel: 'MP3 stream (provider-reported)',
         codec: 'MP3',
-        sampleRateHz: 44100,
+        sampleRateHz: null,
         bitDepth: null,
-        bitrateKbps: 320,
+        bitrateKbps: null,
         fileSizeBytes: null,
         isLossless: false,
         tier: 'lossy',
@@ -212,8 +214,6 @@ export class AudiusAudioProvider implements AudioProvider {
         format: 'MP3',
         codec: 'MP3 (Audius Stream)',
         container: 'MP3',
-        bitrateKbps: 320,
-        sampleRateHz: 44100,
         isLossless: false,
         sourceType: 'remote-url',
         verifiedBySignature: false,
@@ -221,8 +221,8 @@ export class AudiusAudioProvider implements AudioProvider {
       },
       availableVersions: versions,
       license: {
-        ownershipClass: downloadEligible ? 'open-license' : 'licensed-stream',
-        licenseName: t.license || (downloadEligible ? 'Audius Creator Download' : 'Audius Stream Only'),
+        ownershipClass: 'licensed-stream',
+        licenseName: t.license || (downloadEligible ? 'Creator-authorized Audius download' : 'Audius stream only'),
         licenseUrl: `https://audius.co/tracks/${encodeURIComponent(trackId)}`,
         attribution: `${artistName} on Audius`,
         downloadEligible,

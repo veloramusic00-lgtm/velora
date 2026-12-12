@@ -1,5 +1,7 @@
 # VELORA Phase 03 — Engineering Completion Report
 
+> Historical completion snapshot. Several provider-access, local-library, quality, and verification claims below are not evidence of current authorized playback or persistent local indexing. See [the current acquisition audit](genuine-lossless-acquisition-audit.md) for verified scope and blockers.
+
 ## 1. Phase 03 Implementation Summary
 Phase 03 delivered a modular music intelligence, identification, artwork, discovery, source acquisition, and offline storage architecture under `src/music/` paired with normalized PostgreSQL migrations on project `zbeegacjlvuqgrttutol`. Metadata and artwork pipelines remain decoupled from Phase 02's real-time `AudioEngine` so playback is never blocked.
 

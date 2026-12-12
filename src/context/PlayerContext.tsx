@@ -61,6 +61,8 @@ import { audioSourceResolver } from '../music/sources/services/AudioSourceResolv
 import type { AudioSourceCandidate } from '../music/sources/types/source.types';
 import {
   createSignedAudioUrl,
+  deletePrivateUserAudioAsset,
+  fetchPrivateUserAudioTracks,
   fetchUserStorageStats,
   uploadPrivateUserAudioAsset,
 } from '../repositories/audioAssets.repository';
@@ -70,7 +72,6 @@ import {
   syncQualityReportToCloud,
   syncStorageUsageSnapshot,
 } from '../repositories/acquisition.repository';
-import { inspectAudioFile } from '../audio/utils/audioMetadata';
 import {
   clearUserHistoryInDb,
   fetchHistoryPage,
@@ -177,6 +178,7 @@ interface PlayerContextValue {
   outputDevices: OutputDevice[];
   activeOutputDevice: OutputDevice;
   localTracks: Track[];
+  privateAudioTracks: Track[];
   localImportDetails: Record<string, ImportedLocalAudioItem>;
   downloads: DownloadItem[];
   downloadSnapshot: DownloadManagerSnapshot;
@@ -271,7 +273,9 @@ interface PlayerContextValue {
   importLocalFiles: (files: FileList | File[]) => Promise<number>;
   removeLocalTrack: (trackId: string) => void;
   applyVerifiedMetadataToLocalTrack: (trackId: string, outcome: IdentificationOutcome) => void;
+  refreshPrivateAudioTracks: () => Promise<void>;
   uploadLocalTrackToCloud: (trackId: string) => Promise<boolean>;
+  deletePrivateAudioTrack: (trackId: string) => Promise<boolean>;
   externalOpenTracks: Track[];
   registerExternalTrack: (candidate: AudioSourceCandidate) => Track;
   offlineAssets: OfflineStoredAssetRecord[];
@@ -369,6 +373,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   } = useAppState();
 
   const [localTracks, setLocalTracks] = useState<Track[]>([]);
+  const [privateAudioTracks, setPrivateAudioTracks] = useState<Track[]>([]);
   const [discoveredTracks, setDiscoveredTracks] = useState<Track[]>([]);
   const [isLoadingDiscovery, setIsLoadingDiscovery] = useState(false);
   const [discoveryError, setDiscoveryError] = useState<string | null>(null);
@@ -495,6 +500,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   eqStateRef.current = eqState;
 
   const [externalOpenTracks, setExternalOpenTracks] = useState<Track[]>([]);
+  const privateAudioLoadRef = useRef(0);
+  const privateAudioOwnerRef = useRef<string | null>(null);
   const [localImportDetails, setLocalImportDetails] = useState<Record<string, ImportedLocalAudioItem>>({});
   const [downloadSnapshot, setDownloadSnapshot] = useState<DownloadManagerSnapshot>(() =>
     defaultDownloadManager.getSnapshot()
@@ -517,11 +524,43 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const allTracks = useMemo(() => {
     const map = new Map<string, Track>();
-    for (const t of [...catalogTracks, ...localTracks, ...externalOpenTracks, ...discoveredTracks]) {
+    for (const t of [
+      ...catalogTracks,
+      ...localTracks,
+      ...privateAudioTracks,
+      ...externalOpenTracks,
+      ...discoveredTracks,
+    ]) {
       if (!map.has(t.id)) map.set(t.id, t);
     }
     return Array.from(map.values());
-  }, [catalogTracks, localTracks, externalOpenTracks, discoveredTracks]);
+  }, [catalogTracks, localTracks, privateAudioTracks, externalOpenTracks, discoveredTracks]);
+
+  const refreshPrivateAudioTracks = useCallback(async () => {
+    const requestId = ++privateAudioLoadRef.current;
+    if (!isAuthenticated || !user?.id) {
+      privateAudioOwnerRef.current = null;
+      setPrivateAudioTracks([]);
+      return;
+    }
+    if (privateAudioOwnerRef.current !== user.id) {
+      privateAudioOwnerRef.current = user.id;
+      setPrivateAudioTracks([]);
+    }
+
+    try {
+      const tracks = await fetchPrivateUserAudioTracks(user.id);
+      if (privateAudioLoadRef.current === requestId) setPrivateAudioTracks(tracks);
+    } catch (err) {
+      if (privateAudioLoadRef.current === requestId) {
+        notify(err instanceof Error ? err.message : 'Unable to load private cloud audio.', 'warning');
+      }
+    }
+  }, [isAuthenticated, user?.id, notify]);
+
+  useEffect(() => {
+    void refreshPrivateAudioTracks();
+  }, [refreshPrivateAudioTracks]);
 
   const extraTrackUuidRef = useRef<Map<string, string>>(new Map());
   const trackUuidBySlug = useMemo(() => {
@@ -2781,48 +2820,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [refreshStorageStats]);
 
   const registerExternalTrack = useCallback((candidate: AudioSourceCandidate): Track => {
-    const badge = candidate.quality?.isLossless
-      ? (['FLAC', 'Lossless'] as const)
-      : candidate.quality?.format === 'MP3'
-        ? (['MP3'] as const)
-        : (['AAC'] as const);
-
-    const newTrack: Track = {
-      id: candidate.trackId,
-      title: candidate.title,
-      artistId: 'external-artist',
-      artistName: candidate.artistName,
-      albumId: 'external-open-album',
-      albumTitle: candidate.providerLabel,
-      durationSec: candidate.durationSec ?? 180,
-      artworkUrl: candidate.artworkUrl ?? '',
-      genreIds: [],
-      language: 'English',
-      releaseYear: candidate.releaseYear ? Number(candidate.releaseYear) || 2025 : 2025,
-      waveformPeaks: [],
-      sourceKind: 'remote-url',
-      audioUrl: candidate.streamUrl,
-      externalIdentifier: candidate.id.startsWith('ia:') ? candidate.id.split(':')[1] : null,
-      licenseName: candidate.license.licenseName,
-      licenseUrl: candidate.license.licenseUrl ?? null,
-      downloadEligible: candidate.license.downloadEligible,
-      audioMetadata: {
-        codec: candidate.quality?.codec ?? candidate.quality?.format ?? 'Audio Stream',
-        bitDepth: candidate.quality?.bitDepth ? `${candidate.quality.bitDepth}-bit` : 'Unknown',
-        sampleRate: candidate.quality?.sampleRateHz
-          ? `${(candidate.quality.sampleRateHz / 1000).toFixed(1).replace(/\.0$/, '')} kHz`
-          : 'Unknown',
-        bitrate: candidate.quality?.bitrateKbps ? `${candidate.quality.bitrateKbps} kbps` : 'Unknown',
-        fileSize: candidate.quality?.fileSizeBytes
-          ? formatFileSize(candidate.quality.fileSizeBytes)
-          : 'Unknown',
-        audioSource: candidate.providerLabel,
-        playbackFormat: candidate.license.licenseName,
-        badges: [...badge],
-        isDemonstration: false,
-        notes: candidate.license.attribution ?? undefined,
-      },
-    };
+    const newTrack = defaultAcquisitionManager.candidateToPlayableTrack(candidate);
 
     setExternalOpenTracks((prev) =>
       prev.some((t) => t.id === newTrack.id)
@@ -2875,12 +2873,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       }
 
       try {
-        const header = await inspectAudioFile(target.localFile);
-        const trackUuid = target.dbId ?? (await resolveOrEnsureTrackUuid(target.id));
+        const trackUuid = target.dbId ?? null;
         const asset = await uploadPrivateUserAudioAsset({
           userId: user.id,
           file: target.localFile,
-          headerMetadata: header,
           trackUuid,
         });
         await recordUserLibraryAssociation({
@@ -2890,7 +2886,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           titleOverride: target.title,
           artistOverride: target.artistName,
           albumOverride: target.albumTitle,
-        }).catch(() => {});
+        });
         setLocalTracks((prev) =>
           prev.map((t) =>
             t.id === trackId
@@ -2907,6 +2903,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
               : t
           )
         );
+        await Promise.all([refreshPrivateAudioTracks(), refreshStorageStats()]);
         notify(`Saved "${target.title}" to your private cloud vault.`, 'success');
         return true;
       } catch (err) {
@@ -2915,7 +2912,52 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         return false;
       }
     },
-    [isAuthenticated, user?.id, localTracks, notify, resolveOrEnsureTrackUuid]
+    [isAuthenticated, user?.id, localTracks, notify, refreshPrivateAudioTracks, refreshStorageStats]
+  );
+
+  const deletePrivateAudioTrack = useCallback(
+    async (trackId: string): Promise<boolean> => {
+      if (!isAuthenticated || !user?.id) {
+        notify('Sign in first to manage your private cloud audio.', 'warning');
+        return false;
+      }
+
+      const target = privateAudioTracks.find((track) => track.id === trackId);
+      if (!target?.audioAssetId) {
+        notify('This private cloud audio asset could not be found.', 'warning');
+        return false;
+      }
+
+      try {
+        const deleted = await deletePrivateUserAudioAsset({
+          userId: user.id,
+          assetId: target.audioAssetId,
+        });
+        if (!deleted) {
+          notify('This private cloud audio asset could not be found.', 'warning');
+          await refreshPrivateAudioTracks();
+          return false;
+        }
+
+        await Promise.all([refreshPrivateAudioTracks(), refreshStorageStats()]);
+        notify(`Deleted "${target.title}" from your private cloud vault.`, 'success');
+        return true;
+      } catch (err) {
+        notify(
+          err instanceof Error ? err.message : 'Unable to delete private cloud audio.',
+          'error'
+        );
+        return false;
+      }
+    },
+    [
+      isAuthenticated,
+      user?.id,
+      privateAudioTracks,
+      notify,
+      refreshPrivateAudioTracks,
+      refreshStorageStats,
+    ]
   );
 
   const downloadTrackOffline = useCallback(
@@ -3188,7 +3230,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         importLocalFiles,
         removeLocalTrack,
         applyVerifiedMetadataToLocalTrack,
+        privateAudioTracks,
+        refreshPrivateAudioTracks,
         uploadLocalTrackToCloud,
+        deletePrivateAudioTrack,
         externalOpenTracks,
         registerExternalTrack,
         offlineAssets,

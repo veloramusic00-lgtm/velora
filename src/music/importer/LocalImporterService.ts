@@ -1,5 +1,6 @@
 import { computeFileSha256Hex } from '../../repositories/audioAssets.repository';
 import type { QualityBadgeType, Track } from '../../types/velora';
+import type { VerifiedTrackAudioProperties } from '../../audio/types/audio.types';
 import { artworkResolver } from '../artwork/services/ArtworkResolver';
 import {
   duplicateDetector,
@@ -40,21 +41,57 @@ function makeLocalId(): string {
 function deriveBadges(report: AudioQualityReport): QualityBadgeType[] {
   const badges: QualityBadgeType[] = [];
   const fmt = report.reportedProperties.format.toUpperCase();
-  if (fmt === 'FLAC') badges.push('FLAC');
-  else if (fmt === 'WAV') badges.push('WAV');
-  else if (fmt === 'ALAC') badges.push('ALAC');
-  else if (fmt === 'MP3') badges.push('MP3');
-  else if (fmt === 'AAC' || fmt === 'M4A') badges.push('AAC');
-  else if (fmt === 'OPUS') badges.push('Opus');
+  if (report.verifiedBySignature) {
+    if (fmt === 'FLAC') badges.push('FLAC');
+    else if (fmt === 'WAV') badges.push('WAV');
+    else if (fmt === 'AIFF') badges.push('AIFF');
+    else if (fmt === 'ALAC') badges.push('ALAC');
+    else if (fmt === 'MP3') badges.push('MP3');
+    else if (fmt === 'AAC' || fmt === 'M4A') badges.push('AAC');
+    else if (fmt === 'OGG') badges.push('OGG');
+    else if (fmt === 'OPUS') badges.push('Opus');
+  }
 
-  if (report.qualityTier === 'hi-res' && !report.suspiciousUpsample) {
-    badges.push('High Resolution');
-    badges.push('Lossless');
-  } else if (report.isLossless && !badges.includes('Lossless')) {
+  if (
+    report.verifiedBySignature &&
+    report.qualityTier === 'hi-res' &&
+    !report.suspiciousUpsample
+  ) {
+    badges.push('High-Res Container');
+  }
+  if (report.verifiedBySignature && report.isLossless && !badges.includes('Lossless')) {
     badges.push('Lossless');
   }
 
-  return badges.length > 0 ? badges : ['MP3'];
+  return badges;
+}
+
+function toVerifiedAudioProperties(
+  report: AudioQualityReport,
+  fileSizeBytes: number
+): VerifiedTrackAudioProperties {
+  const properties = report.reportedProperties;
+  return {
+    format: properties.format,
+    codec: properties.codec,
+    container: properties.container,
+    sampleRateHz: report.verifiedBySignature ? properties.sampleRateHz : null,
+    bitDepth: report.verifiedBySignature ? properties.bitDepth : null,
+    channels: report.verifiedBySignature ? properties.channels : null,
+    bitrateKbps: report.verifiedBySignature ? properties.bitrateKbps : null,
+    fileSizeBytes,
+    durationSec: report.verifiedBySignature ? properties.durationSec : null,
+    sourceType: 'local-file',
+    isLossless: report.verifiedBySignature && report.isLossless,
+    verifiedBySignature: report.verifiedBySignature,
+    seekable: true,
+    outputSampleRateHz: null,
+    outputBitDepthLabel: 'Unknown',
+    isProcessedThroughEq: false,
+    notes: report.suspiciousReasons.length
+      ? report.suspiciousReasons.join(' ')
+      : 'Container and codec signature inspected; source/master provenance cannot be established from file metadata.',
+  };
 }
 
 export class LocalImporterService {
@@ -103,11 +140,7 @@ export class LocalImporterService {
       const title = rawTags.title || cleanBaseTitle || 'Local Audio File';
       const artistName = rawTags.artist || 'Local Audio File';
       const albumTitle = rawTags.album || 'Local Device Library';
-      const durationSec =
-        qualityReport.reportedProperties.durationSec &&
-        qualityReport.reportedProperties.durationSec > 0
-          ? qualityReport.reportedProperties.durationSec
-          : 0;
+      const durationSec = qualityReport.verifiedProperties.durationSec ?? 0;
 
       const trackId = makeLocalId();
       const incomingCandidate: DuplicateCheckCandidate = {
@@ -117,9 +150,15 @@ export class LocalImporterService {
         title,
         artistName,
         durationSec,
-        codec: qualityReport.reportedProperties.codec,
-        sampleRateHz: qualityReport.reportedProperties.sampleRateHz,
-        bitDepth: qualityReport.reportedProperties.bitDepth,
+        codec: qualityReport.verifiedBySignature
+          ? qualityReport.reportedProperties.codec
+          : 'Unknown',
+        sampleRateHz: qualityReport.verifiedBySignature
+          ? qualityReport.reportedProperties.sampleRateHz
+          : null,
+        bitDepth: qualityReport.verifiedBySignature
+          ? qualityReport.reportedProperties.bitDepth
+          : null,
       };
 
       const duplicateOutcome = duplicateDetector.inspectCandidate(
@@ -159,9 +198,15 @@ export class LocalImporterService {
           ? URL.createObjectURL(file)
           : undefined;
 
-      const srHz = qualityReport.reportedProperties.sampleRateHz;
-      const bdNum = qualityReport.reportedProperties.bitDepth;
-      const brKbps = qualityReport.reportedProperties.bitrateKbps;
+      const srHz = qualityReport.verifiedBySignature
+        ? qualityReport.reportedProperties.sampleRateHz
+        : null;
+      const bdNum = qualityReport.verifiedBySignature
+        ? qualityReport.reportedProperties.bitDepth
+        : null;
+      const brKbps = qualityReport.verifiedBySignature
+        ? qualityReport.reportedProperties.bitrateKbps
+        : null;
 
       const track: Track = {
         id: trackId,
@@ -173,17 +218,26 @@ export class LocalImporterService {
         durationSec,
         artworkUrl: resolvedArtworkUrl,
         genreIds: ['local'],
-        language: 'Instrumental',
-        releaseYear: rawTags.year ? Number(rawTags.year.slice(0, 4)) || 2025 : 2025,
+        language: 'Unknown',
+        releaseYear: rawTags.year ? Number(rawTags.year.slice(0, 4)) || 0 : 0,
         trackNumber: rawTags.trackNumber,
         waveformPeaks: [],
         audioMetadata: {
-          codec: qualityReport.reportedProperties.codec,
-          bitDepth: bdNum ? `${bdNum} bit` : 'Native / Variable',
-          sampleRate: srHz ? `${(srHz / 1000).toFixed(1)} kHz` : 'Unknown',
-          bitrate: brKbps ? `${brKbps} kbps` : 'Uncompressed / VBR',
+          codec: qualityReport.verifiedBySignature
+            ? qualityReport.reportedProperties.codec
+            : 'Unknown',
+          bitDepth:
+            qualityReport.verifiedBySignature && bdNum ? `${bdNum} bit` : 'Unknown',
+          sampleRate:
+            qualityReport.verifiedBySignature && srHz
+              ? `${(srHz / 1000).toFixed(1)} kHz`
+              : 'Unknown',
+          bitrate:
+            qualityReport.verifiedBySignature && brKbps ? `${brKbps} kbps` : 'Unknown',
           fileSize: `${(file.size / (1024 * 1024)).toFixed(2)} MB`,
-          audioSource: 'Local Device File (Verified Header)',
+          audioSource: qualityReport.verifiedBySignature
+            ? 'Local Device File (Container Signature Inspected)'
+            : 'Local Device File (Source Format Unverified)',
           playbackFormat: qualityReport.reportedProperties.container,
           badges: deriveBadges(qualityReport),
           isDemonstration: false,
@@ -196,6 +250,7 @@ export class LocalImporterService {
           verifiedBySignature: qualityReport.verifiedBySignature,
           fileSizeBytes: file.size,
         },
+        audioProperties: toVerifiedAudioProperties(qualityReport, file.size),
         sourceKind: 'local-file',
         localFile: file,
         localObjectUrl: objectUrl,

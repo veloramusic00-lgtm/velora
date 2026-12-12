@@ -135,7 +135,7 @@ describe('Phase 02 Audio Metadata Header Inspection', () => {
     expect(parsed.isLossless).toBe(true);
     expect(parsed.verifiedBySignature).toBe(true);
     expect(parsed.badges).toContain('WAV');
-    expect(parsed.badges).toContain('High Resolution');
+    expect(parsed.badges).toContain('High-Res Container');
   });
 
   it('parses FLAC STREAMINFO block properties accurately', async () => {
@@ -151,7 +151,7 @@ describe('Phase 02 Audio Metadata Header Inspection', () => {
     expect(parsed.isLossless).toBe(true);
     expect(parsed.verifiedBySignature).toBe(true);
     expect(parsed.badges).toContain('FLAC');
-    expect(parsed.badges).toContain('High Resolution');
+    expect(parsed.badges).toContain('High-Res Container');
   });
 
   it('parses MPEG-1 Layer III frame headers without falsely labeling lossy files as lossless', async () => {

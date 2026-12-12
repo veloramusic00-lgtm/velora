@@ -103,7 +103,9 @@ function collectAvailableVersions(cleanId: string, files: IaItemFile[]): Quality
     const sizeBytes = f.size && Number.isFinite(Number(f.size)) ? Number(f.size) : null;
     versions.push({
       id: `ia-ver-${cleanId}-${f.name}`,
-      formatLabel: lossless ? `${format} (Lossless Source)` : `${format} (Compressed Archive)`,
+      formatLabel: lossless
+        ? `${format} container (file signature not inspected)`
+        : `${format} (provider-reported archive file)`,
       codec,
       sampleRateHz: null,
       bitDepth: null,

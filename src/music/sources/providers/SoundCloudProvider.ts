@@ -17,7 +17,8 @@ interface SoundCloudTrackRaw {
 
 /**
  * Official SoundCloud API v2 / OAuth 2.1 Adapter.
- * Requires VITE_SOUNDCLOUD_ACCESS_TOKEN (or backend proxy) obtained via registered app.
+ * Requires an access token supplied at runtime by an approved OAuth flow.
+ * Static VITE_ tokens are intentionally not supported because they become public bundle data.
  */
 export class SoundCloudProvider implements AudioProvider {
   public readonly id = 'soundcloud' as const;
@@ -31,7 +32,7 @@ export class SoundCloudProvider implements AudioProvider {
   }
 
   private getToken(): string | undefined {
-    return this.explicitToken ?? import.meta.env.VITE_SOUNDCLOUD_ACCESS_TOKEN;
+    return this.explicitToken;
   }
 
   public isConfigured(): boolean {
@@ -41,7 +42,7 @@ export class SoundCloudProvider implements AudioProvider {
   public getConfigurationNotice(): string | null {
     if (this.isConfigured()) return null;
     return (
-      'Requires SoundCloud OAuth 2.1 token (VITE_SOUNDCLOUD_ACCESS_TOKEN). Only tracks explicitly marked downloadable by their creators permit downloads.'
+      'Requires an access token from an approved SoundCloud OAuth flow. Static VITE_ access tokens are disabled because client build variables are public. Creator download permissions are still enforced.'
     );
   }
 
@@ -110,7 +111,7 @@ export class SoundCloudProvider implements AudioProvider {
         artworkUrl: t.artwork_url ? t.artwork_url.replace('-large.', '-t500x500.') : null,
         availableVersions: versions,
         license: {
-          ownershipClass: downloadEligible ? 'open-license' : 'licensed-stream',
+          ownershipClass: 'licensed-stream',
           licenseName: t.license || 'SoundCloud Creator License',
           downloadEligible,
           offlinePermitted: downloadEligible,

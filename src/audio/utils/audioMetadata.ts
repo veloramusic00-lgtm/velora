@@ -43,7 +43,7 @@ function buildBadges(format: string, isLossless: boolean, sampleRateHz: number |
   if (isLossless) {
     badges.push('Lossless');
     if ((sampleRateHz !== null && sampleRateHz > 44100) || (bitDepth !== null && bitDepth >= 24)) {
-      badges.push('High Resolution');
+      badges.push('High-Res Container');
     }
   }
   return badges;
@@ -189,7 +189,7 @@ function parseOgg(view: DataView, byteSize: number): ParsedAudioHeaderMetadata |
 
   return {
     format: 'OGG',
-    codec: 'Ogg Audio',
+    codec: 'Unknown',
     container: 'Ogg',
     sampleRateHz: null,
     bitDepth: null,
@@ -217,18 +217,18 @@ function parseWebmEbml(view: DataView): ParsedAudioHeaderMetadata | null {
   const isWebm = headText.includes('webm') || headText.includes('matroska');
   if (!isWebm) return null;
   return {
-    format: 'Opus',
-    codec: 'WebM / Opus',
+    format: 'WebM',
+    codec: 'Unknown (WebM codec not parsed)',
     container: 'WebM (EBML)',
-    sampleRateHz: 48000,
+    sampleRateHz: null,
     bitDepth: null,
-    channels: 2,
+    channels: null,
     bitrateKbps: null,
     durationSec: null,
     isLossless: false,
     verifiedBySignature: true,
-    badges: buildBadges('Opus', false, 48000, null),
-    notes: 'Parsed from EBML WebM container signature.',
+    badges: [],
+    notes: 'WebM container signature found; codec and stream properties were not parsed.',
   };
 }
 
@@ -319,13 +319,9 @@ function parseMp3OrAdts(
 function parseIsoBmff(view: DataView): ParsedAudioHeaderMetadata | null {
   if (view.byteLength < 16 || readAscii(view, 4, 4) !== 'ftyp') return null;
 
-  // Scan the bounded buffer window for 'alac' or 'mp4a' sample description markers
+  // Marker presence is only a codec hint until the sample-description hierarchy is parsed.
   const max = Math.min(view.byteLength - 36, 131072);
   let hasAlac = false;
-  let hasMp4a = false;
-  let sampleRateHz: number | null = null;
-  let channels: number | null = null;
-  let bitDepth: number | null = null;
 
   for (let i = 8; i < max; i++) {
     if (
@@ -335,61 +331,23 @@ function parseIsoBmff(view: DataView): ParsedAudioHeaderMetadata | null {
       view.getUint8(i + 3) === 0x63
     ) {
       hasAlac = true;
-      // Check ALAC specific box magic inside stsd entry where channels & bit depth live
-      if (i + 28 < view.byteLength && view.getUint16(i + 12, false) > 0) {
-        const chCandidate = view.getUint16(i + 12, false);
-        const bdCandidate = view.getUint16(i + 14, false);
-        const srCandidate = view.getUint32(i + 20, false) >>> 16;
-        if (chCandidate >= 1 && chCandidate <= 8) channels = chCandidate;
-        if ([16, 24, 32].includes(bdCandidate)) bitDepth = bdCandidate;
-        if (srCandidate >= 8000) sampleRateHz = srCandidate;
-      }
       break;
     }
-    if (
-      view.getUint8(i) === 0x6d &&
-      view.getUint8(i + 1) === 0x70 &&
-      view.getUint8(i + 2) === 0x34 &&
-      view.getUint8(i + 3) === 0x61
-    ) {
-      hasMp4a = true;
-      const chCandidate = view.getUint16(i + 12, false);
-      const srCandidate = view.getUint32(i + 20, false) >>> 16;
-      if (chCandidate >= 1 && chCandidate <= 8) channels = chCandidate;
-      if (srCandidate >= 8000) sampleRateHz = srCandidate;
-    }
-  }
-
-  if (hasAlac) {
-    return {
-      format: 'ALAC',
-      codec: 'ALAC',
-      container: 'MP4 / M4A',
-      sampleRateHz,
-      bitDepth,
-      channels,
-      bitrateKbps: null,
-      durationSec: null,
-      isLossless: true,
-      verifiedBySignature: true,
-      badges: buildBadges('ALAC', true, sampleRateHz, bitDepth),
-      notes: 'Parsed from ISO BMFF / M4A ALAC atom.',
-    };
   }
 
   return {
     format: 'M4A',
-    codec: hasMp4a ? 'AAC' : 'MP4 Audio',
+    codec: hasAlac ? 'ALAC marker (unverified)' : 'Codec not parsed',
     container: 'MP4 / M4A',
-    sampleRateHz,
+    sampleRateHz: null,
     bitDepth: null,
-    channels,
+    channels: null,
     bitrateKbps: null,
     durationSec: null,
     isLossless: false,
-    verifiedBySignature: true,
-    badges: buildBadges('AAC', false, sampleRateHz, null),
-    notes: 'Parsed from ISO BMFF / M4A container signature.',
+    verifiedBySignature: false,
+    badges: [],
+    notes: 'ISO BMFF ftyp container signature found; codec and stream properties were not verified.',
   };
 }
 

@@ -9,14 +9,14 @@ import {
   ShieldAlert,
   Sparkles,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ArtworkImage } from '../../components/ui/ArtworkImage';
 import { DialogModal } from '../../components/ui/DialogModal';
 import { QualityBadge } from '../../components/ui/QualityBadge';
 import { useAppState } from '../../context/AppStateContext';
 import { usePlayer } from '../../context/PlayerContext';
-import type { QualityVersionOption } from '../../music/quality/Quality.types';
+import type { AcquisitionQualityMode, QualityVersionOption } from '../../music/quality/Quality.types';
 import { describeVersionComparison } from '../../music/quality/QualityComparison';
 import {
   defaultAcquisitionManager,
@@ -52,8 +52,11 @@ export function AcquisitionPage() {
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [results, setResults] = useState<AcquisitionSearchResponse | null>(null);
+  const [incrementalItems, setIncrementalItems] = useState<AudioSourceCandidate[]>([]);
+  const [qualityMode, setQualityMode] = useState<AcquisitionQualityMode>('best-available');
   const [inspectCandidate, setInspectCandidate] = useState<AudioSourceCandidate | null>(null);
   const [chosenVersionId, setChosenVersionId] = useState<string | null>(null);
+  const searchControllerRef = useRef<AbortController | null>(null);
 
   const statuses = useMemo(() => defaultAcquisitionManager.listProviderStatuses(), []);
 
@@ -69,22 +72,36 @@ export function AcquisitionPage() {
       notify('Offline mode is enabled — reconnect in Settings before querying online providers.', 'warning');
       return;
     }
+    searchControllerRef.current?.abort();
+    const controller = new AbortController();
+    searchControllerRef.current = controller;
     const prov = providerOverride ?? selectedProvider;
     setSearching(true);
     setSearchError(null);
+    setResults(null);
+    setIncrementalItems([]);
     try {
       const response = await defaultAcquisitionManager.searchProviders({
         query: clean,
         providerIds: prov === 'all' ? undefined : [prov],
         limitPerProvider: 8,
+        signal: controller.signal,
+        qualityMode,
+        onResults: (items) => {
+          if (searchControllerRef.current === controller) setIncrementalItems(items);
+        },
       });
-      setResults(response);
+      if (searchControllerRef.current === controller) setResults(response);
     } catch (err) {
+      if (controller.signal.aborted) return;
       const msg = err instanceof Error ? err.message : 'Unable to query acquisition providers right now.';
       setSearchError(msg);
       notify(msg, 'error');
     } finally {
-      setSearching(false);
+      if (searchControllerRef.current === controller) {
+        searchControllerRef.current = null;
+        setSearching(false);
+      }
     }
   };
 
@@ -95,6 +112,9 @@ export function AcquisitionPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialQuery]);
 
+  useEffect(() => () => searchControllerRef.current?.abort(), []);
+
+  const displayedItems = results?.items ?? incrementalItems;
   const inspectVersions: QualityVersionOption[] = useMemo(() => {
     if (!inspectCandidate) return [];
     if (inspectCandidate.availableVersions && inspectCandidate.availableVersions.length > 0) {
@@ -110,7 +130,11 @@ export function AcquisitionPage() {
         bitrateKbps: inspectCandidate.quality?.bitrateKbps ?? null,
         fileSizeBytes: inspectCandidate.quality?.fileSizeBytes ?? null,
         isLossless: Boolean(inspectCandidate.quality?.isLossless),
-        tier: inspectCandidate.quality?.isLossless ? 'lossless' : 'lossy',
+        tier: inspectCandidate.quality?.verifiedBySignature
+          ? inspectCandidate.quality.isLossless
+            ? 'lossless'
+            : 'lossy'
+          : 'unknown',
         downloadUrl: inspectCandidate.downloadUrl ?? inspectCandidate.streamUrl,
         downloadEligible: inspectCandidate.license.downloadEligible,
       },
@@ -135,7 +159,7 @@ export function AcquisitionPage() {
         <div>
           <h1 style={{ fontSize: 28, fontWeight: 600 }}>Music Acquisition &amp; Open Discovery</h1>
           <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', marginTop: 4 }}>
-            Discover open-licensed, public domain, and authorized creator releases with verified format comparison and SHA-256 downloads.
+            Review candidates from available providers. Track permissions and audio quality depend on the source; provider claims are distinct from file-signature verification.
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -168,7 +192,7 @@ export function AcquisitionPage() {
               style={{ paddingLeft: 42 }}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search Audius stems, Internet Archive FLAC/WAV, Creative Commons..."
+              placeholder="Search music across available providers..."
               aria-label="Search external audio providers"
             />
           </div>
@@ -176,6 +200,20 @@ export function AcquisitionPage() {
             <Sparkles size={15} />
             {searching ? 'Querying Providers...' : 'Discover Audio'}
           </button>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12 }}>
+            Quality
+            <select
+              className="v-input"
+              aria-label="Acquisition quality mode"
+              value={qualityMode}
+              onChange={(event) => setQualityMode(event.target.value as AcquisitionQualityMode)}
+              style={{ minWidth: 180, width: 'auto' }}
+            >
+              <option value="best-available">Best Available</option>
+              <option value="lossless-priority">Lossless Priority (strict)</option>
+              <option value="hi-res-priority">Hi-Res Priority (strict)</option>
+            </select>
+          </label>
         </form>
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
@@ -272,19 +310,49 @@ export function AcquisitionPage() {
         </div>
       )}
 
+      {results?.qualityNotice && (
+        <div className="v-card" role="status" style={{ padding: 14, color: 'var(--v-warning)' }}>
+          {results.qualityNotice}
+        </div>
+      )}
+
       {results && results.items.length === 0 && !searching && (
         <div className="v-card" style={{ padding: 32, textAlign: 'center' }}>
-          <div style={{ fontSize: 16, fontWeight: 600 }}>No authorized audio sources matched "{query}"</div>
+          <div style={{ fontSize: 16, fontWeight: 600 }}>
+            {qualityMode === 'best-available'
+              ? `No authorized audio sources matched "${query}"`
+              : `No source met the strict ${qualityMode === 'hi-res-priority' ? 'hi-res lossless' : 'lossless'} evidence requirement`}
+          </div>
           <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', marginTop: 6 }}>
-            Try another query or verify provider credentials if selecting a gated partner catalog.
+            {qualityMode === 'best-available'
+              ? 'Try another query or verify provider credentials if selecting a gated partner catalog.'
+              : 'VELORA did not downgrade to an unverified or lower-quality stream. Use Best Available or import a local source with inspected file metadata.'}
           </p>
         </div>
       )}
 
-      {results && results.items.length > 0 && (
+      {displayedItems.length > 0 && (
         <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <h2 className="v-section-head__title">Available Sources ({results.items.length})</h2>
-          {results.items.map((candidate) => {
+          <h2 className="v-section-head__title">
+            {searching
+              ? 'Provider-reported source candidates (updating)'
+              : `Provider-reported source candidates (${displayedItems.length})`}
+          </h2>
+          {results && (
+            <p style={{ fontSize: 11, color: 'var(--v-text-muted)' }}>
+              Discovery took {results.metrics.totalLatencyMs} ms
+              {results.metrics.firstResultLatencyMs !== null
+                ? `; first stream candidate in ${results.metrics.firstResultLatencyMs} ms`
+                : ''}
+              {results.metrics.cacheHit ? ' (metadata cache)' : ''}
+              {Object.entries(results.providerLatencyMs).length > 0
+                ? ` • Provider response times: ${Object.entries(results.providerLatencyMs)
+                    .map(([providerId, latency]) => `${providerId} ${latency} ms`)
+                    .join(', ')}`
+                : ''}
+            </p>
+          )}
+          {displayedItems.map((candidate) => {
             const isOffline = offlineAssets.some((a) => a.trackId === candidate.trackId);
             const activeTask = downloadSnapshot.tasks.find(
               (t) => t.trackId === candidate.trackId && t.state !== 'cancelled'
@@ -315,9 +383,17 @@ export function AcquisitionPage() {
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                       <strong style={{ fontSize: 15 }}>{candidate.title}</strong>
-                      <QualityBadge
-                        badge={candidate.quality?.isLossless ? 'Lossless' : 'MP3'}
-                      />
+                      {candidate.quality?.verifiedBySignature ? (
+                        candidate.quality.isLossless ? (
+                          <QualityBadge badge="Lossless" />
+                        ) : (
+                          <span className="v-badge">Codec signature verified</span>
+                        )
+                      ) : (
+                        <span className="v-badge">
+                          {candidate.quality?.isLossless ? 'Lossless claim — unverified' : 'Quality unverified'}
+                        </span>
+                      )}
                       <span className="v-badge">{candidate.providerLabel}</span>
                       {candidate.license.downloadEligible ? (
                         <span className="v-badge" style={{ color: 'var(--v-accent-soft)' }}>
@@ -420,7 +496,7 @@ export function AcquisitionPage() {
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--v-text-muted)' }}>
-                Available Provider Formats (Verified Offerings Only)
+                Provider-reported formats; source bytes are not verified unless explicitly stated
               </div>
               {inspectVersions.map((ver) => {
                 const isSelected = activeVersion?.id === ver.id;

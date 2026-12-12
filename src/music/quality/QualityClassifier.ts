@@ -42,7 +42,7 @@ export function classifyAudioQuality(params: {
     return {
       compressionType: 'lossless',
       qualityTier: 'hi-res',
-      qualityLabel: `Hi-Res Lossless • ${bd}-bit / ${(sr / 1000).toFixed(1).replace(/\.0$/, '')} kHz`,
+      qualityLabel: `Hi-Res lossless container • ${bd || 'Unknown'}-bit / ${sr ? `${(sr / 1000).toFixed(1).replace(/\.0$/, '')} kHz` : 'Unknown sample rate'} (source provenance unknown)`,
     };
   }
 
@@ -50,13 +50,13 @@ export function classifyAudioQuality(params: {
     return {
       compressionType: 'lossless',
       qualityTier: 'cd-quality',
-      qualityLabel: 'CD Quality Lossless • 16-bit / 44.1 kHz',
+      qualityLabel: 'CD-quality lossless container • 16-bit / 44.1 kHz (source provenance unknown)',
     };
   }
 
   return {
     compressionType: 'lossless',
     qualityTier: 'lossless',
-    qualityLabel: `Lossless${bd && sr ? ` • ${bd}-bit / ${(sr / 1000).toFixed(1).replace(/\.0$/, '')} kHz` : ''}`,
+    qualityLabel: `Lossless codec container${bd && sr ? ` • ${bd}-bit / ${(sr / 1000).toFixed(1).replace(/\.0$/, '')} kHz` : ''}${params.suspiciousUpsample ? ' (suspected upsample)' : ''} (source provenance unknown)`,
   };
 }

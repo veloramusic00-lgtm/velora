@@ -5,12 +5,18 @@ import {
   normalizeSearchKey,
 } from '../../metadata/utils/metadataNormalizer';
 import { validateIsrc } from '../../metadata/utils/metadataValidator';
+import type { AcquisitionQualityMode } from '../../quality/Quality.types';
 import type { AudioProvider, AudioSourceCandidate } from '../types/source.types';
 
 export interface ProviderSearchResults {
   results: AudioSourceCandidate[];
   providerNotes: string[];
   providerLatencyMs: Record<string, number>;
+  metrics: {
+    cacheHit: boolean;
+    totalLatencyMs: number;
+    firstResultLatencyMs: number | null;
+  };
 }
 
 interface SearchRun {
@@ -19,6 +25,8 @@ interface SearchRun {
   listeners: Set<(results: AudioSourceCandidate[]) => void>;
   results: AudioSourceCandidate[];
   consumers: number;
+  startedAtMs: number;
+  firstResultLatencyMs: number | null;
 }
 
 interface SearchCacheEntry {
@@ -30,6 +38,7 @@ interface ProviderHealth {
   failures: number;
   unavailableUntil: number;
   latencyMs: number | null;
+  reliabilityScore: number;
 }
 
 interface CandidateRank {
@@ -37,6 +46,7 @@ interface CandidateRank {
   relevance: number;
   availability: number;
   verifiedQuality: number;
+  providerReliability: number;
   resolutionSpeed: number;
 }
 
@@ -46,6 +56,7 @@ function compareRank(a: CandidateRank, b: CandidateRank): number {
     b.relevance - a.relevance ||
     b.availability - a.availability ||
     b.verifiedQuality - a.verifiedQuality ||
+    b.providerReliability - a.providerReliability ||
     b.resolutionSpeed - a.resolutionSpeed
   );
 }
@@ -84,7 +95,8 @@ function sameRecording(a: AudioSourceCandidate, b: AudioSourceCandidate): boolea
 function rankCandidate(
   query: string,
   candidate: AudioSourceCandidate,
-  latencyMs: number | null
+  latencyMs: number | null,
+  providerReliability: number
 ): CandidateRank {
   const normalizedQuery = normalizeSearchKey(query);
   const title = normalizeSearchKey(candidate.title);
@@ -105,8 +117,11 @@ function rankCandidate(
     availability: candidate.available && candidate.streamUrl ? 1 : 0,
     verifiedQuality:
       candidate.quality?.verifiedBySignature && candidate.quality.isLossless
-        ? 1 + Math.min(0.1, (candidate.quality.sampleRateHz ?? 0) / 192000)
+        ? 1 +
+          Number((candidate.quality.bitDepth ?? 0) >= 24) +
+          Number((candidate.quality.sampleRateHz ?? 0) >= 88200)
         : 0,
+    providerReliability,
     resolutionSpeed: latencyMs == null ? 0 : Math.max(0, 1 - latencyMs / 10000),
   };
 }
@@ -114,13 +129,25 @@ function rankCandidate(
 function mergeAndRank(
   query: string,
   candidates: AudioSourceCandidate[],
-  latencies: Map<string, number | null>
+  latencies: Map<string, number | null>,
+  health: Map<string, ProviderHealth>,
+  qualityMode: AcquisitionQualityMode
 ): AudioSourceCandidate[] {
   const ranked: Array<{ candidate: AudioSourceCandidate; rank: CandidateRank }> = [];
   for (const candidate of candidates) {
     if (!candidate.available || !candidate.streamUrl || !isSafeAudioUrl(candidate.streamUrl)) continue;
+    const verifiedLossless =
+      candidate.quality?.verifiedBySignature === true && candidate.quality.isLossless === true;
+    const verifiedHiRes =
+      verifiedLossless &&
+      ((candidate.quality?.sampleRateHz ?? 0) >= 88200 ||
+        (candidate.quality?.bitDepth ?? 0) >= 24);
+    if (qualityMode === 'lossless-priority' && !verifiedLossless) continue;
+    if (qualityMode === 'hi-res-priority' && !verifiedHiRes) continue;
+
     const latency = latencies.get(candidate.providerId) ?? null;
-    const rank = rankCandidate(query, candidate, latency);
+    const providerReliability = health.get(candidate.providerId)?.reliabilityScore ?? 0.75;
+    const rank = rankCandidate(query, candidate, latency, providerReliability);
     const duplicateIndex = ranked.findIndex(({ candidate: existing }) =>
       sameRecording(existing, candidate)
     );
@@ -169,18 +196,30 @@ export class ProviderSearchCoordinator {
     query: string,
     limit = 6,
     signal?: AbortSignal,
-    onResults?: (results: AudioSourceCandidate[]) => void
+    onResults?: (results: AudioSourceCandidate[]) => void,
+    qualityMode: AcquisitionQualityMode = 'best-available',
+    providerIds?: string[]
   ): Promise<ProviderSearchResults> {
     const clean = query.trim();
     if (!clean) {
-      return Promise.resolve({ results: [], providerNotes: [], providerLatencyMs: {} });
+      return Promise.resolve({
+        results: [],
+        providerNotes: [],
+        providerLatencyMs: {},
+        metrics: { cacheHit: false, totalLatencyMs: 0, firstResultLatencyMs: null },
+      });
     }
     if (signal?.aborted) {
       return Promise.reject(new DOMException('Search cancelled', 'AbortError'));
     }
 
-    const key = `${normalizeSearchKey(clean)}:${limit}`;
-    const configuredProviders = this.providers.filter((provider) => {
+    const requestStartedAtMs = Date.now();
+    const selectedProviders = this.providers.filter(
+      (provider) => !providerIds || providerIds.includes(provider.id)
+    );
+    const providerScope = providerIds ? [...providerIds].sort().join(',') : 'all';
+    const key = `${normalizeSearchKey(clean)}:${limit}:${qualityMode}:${providerScope}`;
+    const configuredProviders = selectedProviders.filter((provider) => {
       try {
         return provider.isConfigured();
       } catch {
@@ -198,6 +237,11 @@ export class ProviderSearchCoordinator {
         results: [...cached.value.results],
         providerNotes: [...cached.value.providerNotes],
         providerLatencyMs: { ...cached.value.providerLatencyMs },
+        metrics: {
+          cacheHit: true,
+          totalLatencyMs: Date.now() - requestStartedAtMs,
+          firstResultLatencyMs: cached.value.results.length > 0 ? 0 : null,
+        },
       });
     }
     if (cached) this.cache.delete(key);
@@ -206,14 +250,21 @@ export class ProviderSearchCoordinator {
     if (!run) {
       run = {
         controller: new AbortController(),
-        promise: Promise.resolve({ results: [], providerNotes: [], providerLatencyMs: {} }),
+        promise: Promise.resolve({
+          results: [],
+          providerNotes: [],
+          providerLatencyMs: {},
+          metrics: { cacheHit: false, totalLatencyMs: 0, firstResultLatencyMs: null },
+        }),
         listeners: new Set(),
         results: [],
         consumers: 0,
+        startedAtMs: requestStartedAtMs,
+        firstResultLatencyMs: null,
       };
       this.inFlight.set(key, run);
       const activeRun = run;
-      activeRun.promise = this.execute(clean, limit, configuredProviders, activeRun)
+      activeRun.promise = this.execute(clean, limit, configuredProviders, selectedProviders, activeRun, qualityMode)
         .then((value) => {
           const providerFailed = value.providerNotes.some((note) =>
             /temporarily paused|timed out|search unavailable|global search deadline/i.test(note)
@@ -281,6 +332,7 @@ export class ProviderSearchCoordinator {
             results: [...value.results],
             providerNotes: [...value.providerNotes],
             providerLatencyMs: { ...value.providerLatencyMs },
+            metrics: { ...value.metrics },
           });
         },
         (error: unknown) => {
@@ -297,7 +349,9 @@ export class ProviderSearchCoordinator {
     query: string,
     limit: number,
     providers: AudioProvider[],
-    run: SearchRun
+    selectedProviders: AudioProvider[],
+    run: SearchRun,
+    qualityMode: AcquisitionQualityMode
   ): Promise<ProviderSearchResults> {
     const providerNotes: string[] = [];
     const latencies = new Map<string, number>();
@@ -315,7 +369,7 @@ export class ProviderSearchCoordinator {
       availableProviders.push(provider);
     }
 
-    for (const provider of this.providers) {
+    for (const provider of selectedProviders) {
       if (!providers.includes(provider)) {
         try {
           if (!provider.isConfigured()) {
@@ -329,7 +383,10 @@ export class ProviderSearchCoordinator {
     }
 
     const publish = () => {
-      run.results = mergeAndRank(query, allCandidates, latencies);
+      run.results = mergeAndRank(query, allCandidates, latencies, this.health, qualityMode);
+      if (run.results.length > 0 && run.firstResultLatencyMs === null) {
+        run.firstResultLatencyMs = Date.now() - run.startedAtMs;
+      }
       for (const listener of run.listeners) listener([...run.results]);
     };
 
@@ -349,6 +406,7 @@ export class ProviderSearchCoordinator {
             failures: 0,
             unavailableUntil: 0,
             latencyMs: null,
+            reliabilityScore: 0.75,
           };
           const startedAt = Date.now();
           const providerController = new AbortController();
@@ -381,11 +439,13 @@ export class ProviderSearchCoordinator {
             health.latencyMs = latency;
             health.failures = 0;
             health.unavailableUntil = 0;
+            health.reliabilityScore = Math.min(1, health.reliabilityScore * 0.8 + 0.2);
             allCandidates.push(...candidates);
             publish();
           } catch {
             if (!run.controller.signal.aborted || timedOut) {
               health.failures += 1;
+              health.reliabilityScore *= 0.75;
               if (health.failures >= 3) {
                 health.unavailableUntil = Date.now() + 30_000;
                 health.failures = 0;
@@ -414,10 +474,20 @@ export class ProviderSearchCoordinator {
 
     if (deadlineReached) providerNotes.push('Provider search stopped at the global search deadline.');
     publish();
+    if (run.results.length === 0 && qualityMode === 'lossless-priority') {
+      providerNotes.push('No playable source with verified lossless file-signature evidence was found.');
+    } else if (run.results.length === 0 && qualityMode === 'hi-res-priority') {
+      providerNotes.push('No playable source with verified hi-res lossless file-signature evidence was found.');
+    }
     return {
       results: [...run.results],
       providerNotes,
       providerLatencyMs: Object.fromEntries(latencies),
+      metrics: {
+        cacheHit: false,
+        totalLatencyMs: Date.now() - run.startedAtMs,
+        firstResultLatencyMs: run.firstResultLatencyMs,
+      },
     };
   }
 }

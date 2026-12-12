@@ -9,9 +9,12 @@ export type QualityBadgeType =
   | 'Opus'
   | 'FLAC'
   | 'ALAC'
+  | 'AIFF'
   | 'WAV'
+  | 'OGG'
   | 'Lossless'
-  | 'High Resolution';
+  | 'High Resolution'
+  | 'High-Res Container';
 
 export type RepeatMode = 'off' | 'all' | 'one';
 
@@ -46,6 +49,8 @@ export interface AudioMetadata {
 export interface Track {
   id: string;
   dbId?: string;
+  providerId?: 'local-device' | 'supabase-storage' | 'internet-archive' | 'jamendo' | 'audius' | 'bandcamp' | 'qobuz' | 'soundcloud' | 'authorized-https';
+  ownershipClass?: 'user-owned' | 'public-domain' | 'open-license' | 'licensed-stream';
   title: string;
   artistId: string;
   artistName: string;
@@ -54,7 +59,7 @@ export interface Track {
   durationSec: number;
   artworkUrl: string;
   genreIds: string[];
-  language: 'English' | 'Hindi' | 'Instrumental';
+  language: 'English' | 'Hindi' | 'Instrumental' | 'Unknown';
   releaseYear: number;
   trackNumber?: number;
   waveformPeaks: number[];
@@ -68,6 +73,7 @@ export interface Track {
   signedUrlExpiresAt?: string | number | null;
   storageBucket?: string | null;
   storagePath?: string | null;
+  audioAssetId?: string | null;
   externalIdentifier?: string | null;
   externalIdentifiers?: Record<string, string | number | null>;
   theAudioDbTrackId?: string | null;

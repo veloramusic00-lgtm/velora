@@ -1,7 +1,7 @@
 import type { Track } from '../../types/velora';
 import type { ResolvedAudioSource, VerifiedTrackAudioProperties } from '../types/audio.types';
 import { createAudioError } from '../utils/audioErrors';
-import { inspectAudioFile } from '../utils/audioMetadata';
+import { detectAudioFormatAndHeader } from '../../music/quality/AudioFormatDetector';
 
 export interface TrackResolutionResult {
   resolved: ResolvedAudioSource;
@@ -42,7 +42,10 @@ export class AudioSourceManager {
   public async registerLocalFile(
     trackId: string,
     file: File
-  ): Promise<{ objectUrl: string; metadata: Awaited<ReturnType<typeof inspectAudioFile>> }> {
+  ): Promise<{
+    objectUrl: string;
+    metadata: Awaited<ReturnType<typeof detectAudioFormatAndHeader>>['parsed'];
+  }> {
     const existingUrl = this.managedBlobUrls.get(trackId);
     if (existingUrl) {
       try {
@@ -56,7 +59,7 @@ export class AudioSourceManager {
     this.managedBlobUrls.set(trackId, objectUrl);
     this.managedFiles.set(trackId, file);
 
-    const metadata = await inspectAudioFile(file);
+    const { parsed: metadata } = await detectAudioFormatAndHeader(file);
     this.parsedFileMetadata.set(trackId, {
       format: metadata.format,
       codec: metadata.codec,

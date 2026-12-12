@@ -1,5 +1,6 @@
 import { getOptionalSupabaseClient, getSupabaseClient, logBackendError } from '../lib/supabase';
-import type { ParsedAudioHeaderMetadata } from '../audio/utils/audioMetadata';
+import { detectAudioFormatAndHeader } from '../music/quality/AudioFormatDetector';
+import type { Track, QualityBadgeType } from '../types/velora';
 
 export type StorageProviderKind =
   | 'local-session'
@@ -91,15 +92,15 @@ export function validateUserAudioUpload(file: File): string | null {
 export async function uploadPrivateUserAudioAsset(params: {
   userId: string;
   file: File;
-  headerMetadata: ParsedAudioHeaderMetadata;
   trackUuid?: string | null;
 }): Promise<StoredAudioAssetRecord> {
-  const { userId, file, headerMetadata, trackUuid } = params;
+  const { userId, file, trackUuid } = params;
   const validationErr = validateUserAudioUpload(file);
   if (validationErr) {
     throw new Error(validationErr);
   }
 
+  const { parsed: headerMetadata } = await detectAudioFormatAndHeader(file);
   const supabase = getSupabaseClient();
   const sha256 = await computeFileSha256Hex(file);
 
@@ -150,14 +151,14 @@ export async function uploadPrivateUserAudioAsset(params: {
       storage_path: storagePath,
       container_format: headerMetadata.container,
       codec: headerMetadata.codec,
-      sample_rate_hz: headerMetadata.sampleRateHz,
-      bit_depth: headerMetadata.bitDepth,
-      channels: headerMetadata.channels,
-      bitrate_kbps: headerMetadata.bitrateKbps,
-      duration_seconds: headerMetadata.durationSec,
+      sample_rate_hz: headerMetadata.verifiedBySignature ? headerMetadata.sampleRateHz : null,
+      bit_depth: headerMetadata.verifiedBySignature ? headerMetadata.bitDepth : null,
+      channels: headerMetadata.verifiedBySignature ? headerMetadata.channels : null,
+      bitrate_kbps: headerMetadata.verifiedBySignature ? headerMetadata.bitrateKbps : null,
+      duration_seconds: headerMetadata.verifiedBySignature ? headerMetadata.durationSec : null,
       file_size_bytes: file.size,
       file_sha256: sha256,
-      is_lossless: headerMetadata.isLossless,
+      is_lossless: headerMetadata.verifiedBySignature && headerMetadata.isLossless,
       verified_by_signature: headerMetadata.verifiedBySignature,
       availability_status: 'available',
       ownership_class: 'user-owned',
@@ -235,19 +236,176 @@ export async function fetchUserStorageStats(userId: string): Promise<{
   return { totalBytes, assetCount: rows.length };
 }
 
+export async function fetchPrivateUserAudioTracks(userId: string): Promise<Track[]> {
+  const supabase = getOptionalSupabaseClient();
+  if (!supabase) return [];
+
+  const { data: associations, error: associationError } = await supabase
+    .from('user_library_items')
+    .select('id, audio_asset_id, title_override, artist_override, album_override')
+    .eq('user_id', userId)
+    .not('audio_asset_id', 'is', null)
+    .order('date_added', { ascending: false });
+
+  if (associationError) {
+    throw logBackendError('userLibrary.fetchPrivateAudio', associationError);
+  }
+
+  const assetIds = Array.from(
+    new Set((associations ?? []).flatMap((item) => (item.audio_asset_id ? [item.audio_asset_id] : [])))
+  );
+  if (assetIds.length === 0) return [];
+
+  const { data: assets, error: assetError } = await supabase
+    .from('audio_assets')
+    .select('*')
+    .eq('owner_user_id', userId)
+    .eq('storage_provider', 'supabase-storage')
+    .in('id', assetIds);
+
+  if (assetError) {
+    throw logBackendError('audioAssets.fetchPrivateAudio', assetError);
+  }
+
+  const assetById = new Map((assets ?? []).map((row) => [row.id, mapDbAsset(row)]));
+  return Promise.all(
+    (associations ?? []).flatMap((association) => {
+      if (!association.audio_asset_id) return [];
+      const asset = assetById.get(association.audio_asset_id);
+      const storagePath = asset?.storagePath;
+      if (!asset || asset.availabilityStatus !== 'available' || !storagePath) return [];
+
+      return [
+        (async () => {
+          const signed = await createSignedAudioUrl(
+            storagePath,
+            asset.storageBucket ?? 'user-audio',
+            1800
+          );
+          const verified = asset.verifiedBySignature;
+          const lossless = verified && asset.isLossless;
+          const badges: QualityBadgeType[] = [];
+          const format = asset.containerFormat.toUpperCase();
+          if (verified && format.includes('FLAC')) badges.push('FLAC');
+          else if (verified && format.includes('WAVE')) badges.push('WAV');
+          else if (verified && format.includes('AIFF')) badges.push('AIFF');
+          else if (verified && format.includes('M4A')) badges.push('AAC');
+          else if (verified && format.includes('OGG')) badges.push('OGG');
+          else if (verified && format.includes('MP3')) badges.push('MP3');
+          if (lossless) badges.push('Lossless');
+          if (
+            lossless &&
+            ((asset.sampleRateHz ?? 0) >= 88200 || (asset.bitDepth ?? 0) >= 24)
+          ) {
+            badges.push('High-Res Container');
+          }
+
+          return {
+            id: `cloud-${association.id}`,
+            providerId: 'supabase-storage' as const,
+            ownershipClass: 'user-owned' as const,
+            title: association.title_override ?? asset.sourceKey.split('/').pop() ?? 'Private Audio',
+            artistId: 'cloud-library-artist',
+            artistName: association.artist_override ?? 'Private Cloud Library',
+            albumId: 'cloud-library-album',
+            albumTitle: association.album_override ?? 'Private Cloud Library',
+            durationSec: asset.durationSec ?? 0,
+            artworkUrl: '',
+            genreIds: [],
+            language: 'Unknown' as const,
+            releaseYear: 0,
+            waveformPeaks: [],
+            audioMetadata: {
+              codec: verified ? asset.codec : 'Unknown',
+              bitDepth: verified && asset.bitDepth ? `${asset.bitDepth} bit` : 'Unknown',
+              sampleRate:
+                verified && asset.sampleRateHz
+                  ? `${(asset.sampleRateHz / 1000).toFixed(1)} kHz`
+                  : 'Unknown',
+              bitrate: verified && asset.bitrateKbps ? `${asset.bitrateKbps} kbps` : 'Unknown',
+              fileSize: asset.fileSizeBytes
+                ? `${(asset.fileSizeBytes / (1024 * 1024)).toFixed(2)} MB`
+                : 'Unknown',
+              audioSource: 'VELORA Private Cloud Storage',
+              playbackFormat: asset.containerFormat,
+              badges,
+              isDemonstration: false,
+              notes: verified
+                ? 'Container signature inspected; source/master provenance is not established.'
+                : 'Container and codec properties are unverified.',
+              channels: verified ? asset.channels : null,
+              sampleRateHz: verified ? asset.sampleRateHz : null,
+              bitDepthNum: verified ? asset.bitDepth : null,
+              verifiedBySignature: verified,
+              fileSizeBytes: asset.fileSizeBytes,
+            },
+            audioProperties: {
+              format: asset.containerFormat,
+              codec: verified ? asset.codec : 'Unknown',
+              container: asset.containerFormat,
+              sampleRateHz: verified ? asset.sampleRateHz : null,
+              bitDepth: verified ? asset.bitDepth : null,
+              channels: verified ? asset.channels : null,
+              bitrateKbps: verified ? asset.bitrateKbps : null,
+              fileSizeBytes: asset.fileSizeBytes,
+              durationSec: verified ? asset.durationSec : null,
+              sourceType: 'supabase-storage',
+              isLossless: lossless,
+              verifiedBySignature: verified,
+              seekable: true,
+              outputSampleRateHz: null,
+              outputBitDepthLabel: 'Unknown',
+              isProcessedThroughEq: false,
+              notes: 'Signed private stream; source/master provenance is not established.',
+            },
+            sourceKind: 'supabase-storage' as const,
+            audioUrl: signed.signedUrl,
+            signedUrlExpiresAt: signed.expiresAtMs,
+            audioAssetId: asset.id,
+            storageBucket: asset.storageBucket ?? 'user-audio',
+            storagePath,
+            licenseName: 'User-owned private audio',
+            downloadEligible: asset.downloadEligible,
+          };
+        })(),
+      ];
+    })
+  );
+}
+
 export async function deletePrivateUserAudioAsset(params: {
   userId: string;
   assetId: string;
-  storagePath?: string | null;
 }): Promise<boolean> {
   const supabase = getSupabaseClient();
-  if (params.storagePath) {
+  const { data: asset, error: lookupError } = await supabase
+    .from('audio_assets')
+    .select('storage_provider, storage_bucket, storage_path')
+    .eq('id', params.assetId)
+    .eq('owner_user_id', params.userId)
+    .maybeSingle();
+
+  if (lookupError) {
+    throw logBackendError('audioAssets.delete.lookup', lookupError);
+  }
+  if (!asset) return false;
+
+  if (asset.storage_provider === 'supabase-storage' && asset.storage_path) {
     const { error: rmErr } = await supabase.storage
-      .from('user-audio')
-      .remove([params.storagePath]);
+      .from(asset.storage_bucket ?? 'user-audio')
+      .remove([asset.storage_path]);
     if (rmErr) {
-      logBackendError('audioStorage.remove', rmErr);
+      throw logBackendError('audioStorage.remove', rmErr);
     }
+  }
+
+  const { error: associationError } = await supabase
+    .from('user_library_items')
+    .delete()
+    .eq('user_id', params.userId)
+    .eq('audio_asset_id', params.assetId);
+  if (associationError) {
+    throw logBackendError('userLibrary.deleteAudioAssociation', associationError);
   }
 
   const { error: dbErr } = await supabase
@@ -265,7 +423,6 @@ export async function deletePrivateUserAudioAsset(params: {
 export async function uploadPrivateUserAudioAssetWithProgress(params: {
   userId: string;
   file: File;
-  headerMetadata: ParsedAudioHeaderMetadata;
   trackUuid?: string | null;
   onProgress?: (pct: number) => void;
 }): Promise<StoredAudioAssetRecord> {

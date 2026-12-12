@@ -6,6 +6,7 @@ import {
 } from '../../downloads/DownloadManager';
 import type { DownloadTaskRecord } from '../../downloads/Download.types';
 import { compareQualityVersions } from '../../quality/QualityComparison';
+import type { AcquisitionQualityMode } from '../../quality/Quality.types';
 import type { QualityVersionOption } from '../../quality/Quality.types';
 import { audiusAudioProvider } from '../providers/AudiusAudioProvider';
 import { bandcampProvider } from '../providers/BandcampProvider';
@@ -14,6 +15,7 @@ import { jamendoAudioProvider } from '../providers/JamendoAudioProvider';
 import { qobuzProvider } from '../providers/QobuzProvider';
 import { soundCloudProvider } from '../providers/SoundCloudProvider';
 import type { AudioProvider, AudioProviderId, AudioSourceCandidate } from '../types/source.types';
+import { ProviderSearchCoordinator } from './ProviderSearchCoordinator';
 
 export interface ProviderStatusInfo {
   id: AudioProviderId;
@@ -27,11 +29,19 @@ export interface ProviderStatusInfo {
 export interface AcquisitionSearchResponse {
   items: AudioSourceCandidate[];
   providerErrors: Array<{ providerId: AudioProviderId; message: string }>;
+  qualityNotice: string | null;
+  metrics: {
+    cacheHit: boolean;
+    totalLatencyMs: number;
+    firstResultLatencyMs: number | null;
+  };
+  providerLatencyMs: Record<string, number>;
 }
 
 export class AcquisitionManager {
   private readonly providers: AudioProvider[];
   private readonly downloadManager: DownloadManager;
+  private readonly searchCoordinator: ProviderSearchCoordinator;
 
   constructor(options: { providers?: AudioProvider[]; downloadManager?: DownloadManager } = {}) {
     this.providers = options.providers ?? [
@@ -43,6 +53,7 @@ export class AcquisitionManager {
       soundCloudProvider,
     ];
     this.downloadManager = options.downloadManager ?? defaultDownloadManager;
+    this.searchCoordinator = new ProviderSearchCoordinator(this.providers);
   }
 
   public listProviderStatuses(): ProviderStatusInfo[] {
@@ -61,62 +72,78 @@ export class AcquisitionManager {
     providerIds?: AudioProviderId[];
     limitPerProvider?: number;
     signal?: AbortSignal;
+    qualityMode?: AcquisitionQualityMode;
+    onResults?: (items: AudioSourceCandidate[]) => void;
   }): Promise<AcquisitionSearchResponse> {
     const clean = params.query.trim();
-    if (!clean) return { items: [], providerErrors: [] };
-
-    const activeProviders = this.providers.filter((p) => {
-      if (params.providerIds && params.providerIds.length > 0) {
-        return params.providerIds.includes(p.id);
-      }
-      return p.isConfigured();
-    });
-
-    const limit = params.limitPerProvider ?? 8;
-    const settled = await Promise.allSettled(
-      activeProviders.map(async (provider) => {
-        if (!provider.isConfigured()) {
-          throw new Error(
-            provider.getConfigurationNotice?.() ??
-              `${provider.displayName} requires explicit credentials before querying.`
-          );
-        }
-        return provider.search(clean, limit, params.signal);
-      })
+    const result = await this.searchCoordinator.search(
+      clean,
+      params.limitPerProvider ?? 8,
+      params.signal,
+      params.onResults,
+      params.qualityMode ?? 'best-available',
+      params.providerIds?.length ? params.providerIds : undefined
     );
-
-    const items: AudioSourceCandidate[] = [];
-    const providerErrors: Array<{ providerId: AudioProviderId; message: string }> = [];
-
-    settled.forEach((result, idx) => {
-      const provider = activeProviders[idx];
-      if (!provider) return;
-      if (result.status === 'fulfilled') {
-        for (const candidate of result.value) {
-          if (candidate.availableVersions && candidate.availableVersions.length > 1) {
-            candidate.availableVersions = compareQualityVersions(candidate.availableVersions);
-          }
-          items.push(candidate);
-        }
+    const providerErrors: AcquisitionSearchResponse['providerErrors'] = [];
+    const qualityNotes: string[] = [];
+    for (const note of result.providerNotes) {
+      const provider = this.providers.find((item) => note.startsWith(`${item.displayName}:`));
+      if (provider) {
+        providerErrors.push({
+          providerId: provider.id,
+          message: note.slice(provider.displayName.length + 1).trim(),
+        });
       } else {
-        const msg =
-          result.reason && typeof result.reason === 'object' && 'message' in result.reason
-            ? String((result.reason as { message: unknown }).message)
-            : String(result.reason ?? 'Provider query failed.');
-        providerErrors.push({ providerId: provider.id, message: msg });
+        qualityNotes.push(note);
       }
-    });
+    }
 
-    return { items, providerErrors };
+    return {
+      items: result.results.map((candidate) => ({
+        ...candidate,
+        availableVersions: candidate.availableVersions
+          ? compareQualityVersions(candidate.availableVersions)
+          : undefined,
+      })),
+      providerErrors,
+      qualityNotice: qualityNotes.length > 0 ? qualityNotes.join(' ') : null,
+      metrics: result.metrics,
+      providerLatencyMs: result.providerLatencyMs,
+    };
   }
 
   public candidateToPlayableTrack(candidate: AudioSourceCandidate): Track {
     const bestQuality = candidate.quality;
-    const isLossless = Boolean(bestQuality?.isLossless);
-    const fmt = bestQuality?.format ?? (isLossless ? 'FLAC' : 'MP3');
+    const hasVerifiedQuality = bestQuality?.verifiedBySignature === true;
+    const isVerifiedLossless = hasVerifiedQuality && bestQuality?.isLossless === true;
+    const reportedFormat = bestQuality?.format ?? bestQuality?.container ?? 'Unknown';
+    const metadataEvidence = hasVerifiedQuality
+      ? 'Container signature inspected; source/master provenance is not established.'
+      : 'Provider-advertised properties; source bytes have not been inspected.';
+    const badges: Track['audioMetadata']['badges'] = [];
+    if (hasVerifiedQuality) {
+      const normalizedFormat = reportedFormat.toUpperCase();
+      if (normalizedFormat.includes('FLAC')) badges.push('FLAC');
+      else if (normalizedFormat.includes('WAVE')) badges.push('WAV');
+      else if (normalizedFormat.includes('AIFF')) badges.push('AIFF');
+      else if (normalizedFormat.includes('ALAC')) badges.push('ALAC');
+      else if (normalizedFormat.includes('MP3')) badges.push('MP3');
+      else if (normalizedFormat.includes('AAC') || normalizedFormat.includes('M4A')) badges.push('AAC');
+      else if (normalizedFormat.includes('OGG')) badges.push('OGG');
+      else if (normalizedFormat.includes('OPUS')) badges.push('Opus');
+      if (isVerifiedLossless) badges.push('Lossless');
+      if (
+        isVerifiedLossless &&
+        ((bestQuality?.sampleRateHz ?? 0) >= 88200 || (bestQuality?.bitDepth ?? 0) >= 24)
+      ) {
+        badges.push('High-Res Container');
+      }
+    }
 
     return {
       id: candidate.trackId,
+      providerId: candidate.providerId,
+      ownershipClass: candidate.license.ownershipClass,
       title: candidate.title,
       artistId: `ext-${candidate.providerId}`,
       artistName: candidate.artistName,
@@ -124,31 +151,46 @@ export class AcquisitionManager {
       albumTitle: candidate.albumTitle ?? `${candidate.providerLabel} Discovery`,
       durationSec: candidate.durationSec ?? 0,
       artworkUrl: candidate.artworkUrl ?? '',
-      genreIds: ['open-audio'],
-      language: 'Instrumental',
-      releaseYear: candidate.releaseYear ? Number(candidate.releaseYear) || 2025 : 2025,
+      genreIds: [],
+      language: 'Unknown',
+      releaseYear: candidate.releaseYear ? Number(candidate.releaseYear) || 0 : 0,
       waveformPeaks: [],
       audioMetadata: {
-        codec: bestQuality?.codec ?? fmt,
-        bitDepth: bestQuality?.bitDepth ? `${bestQuality.bitDepth} bit` : 'Variable',
+        codec: bestQuality?.codec
+          ? `${bestQuality.codec}${hasVerifiedQuality ? '' : ' (provider-reported)'}`
+          : 'Unknown',
+        bitDepth: bestQuality?.bitDepth
+          ? `${bestQuality.bitDepth} bit${hasVerifiedQuality ? '' : ' (provider-reported)'}`
+          : 'Unknown',
         sampleRate: bestQuality?.sampleRateHz
-          ? `${(bestQuality.sampleRateHz / 1000).toFixed(1)} kHz`
-          : '44.1 kHz',
-        bitrate: bestQuality?.bitrateKbps ? `${bestQuality.bitrateKbps} kbps` : 'Provider stream',
+          ? `${bestQuality.sampleRateHz} Hz${hasVerifiedQuality ? '' : ' (provider-reported)'}`
+          : 'Unknown',
+        bitrate: bestQuality?.bitrateKbps
+          ? `${bestQuality.bitrateKbps} kbps${hasVerifiedQuality ? '' : ' (provider-reported)'}`
+          : 'Unknown',
         fileSize: bestQuality?.fileSizeBytes
           ? `${(bestQuality.fileSizeBytes / (1024 * 1024)).toFixed(2)} MB`
-          : 'Streaming',
+          : 'Unknown',
         audioSource: candidate.providerLabel,
-        playbackFormat: fmt,
-        badges: isLossless ? ['Lossless'] : ['MP3'],
+        playbackFormat:
+          reportedFormat === 'Unknown'
+            ? reportedFormat
+            : `${reportedFormat}${hasVerifiedQuality ? '' : ' (provider-reported)'}`,
+        badges,
         isDemonstration: false,
-        notes: candidate.license.licenseName,
-        verifiedBySignature: false,
+        notes: `${candidate.license.licenseName}. ${metadataEvidence}`,
+        verifiedBySignature: hasVerifiedQuality,
         fileSizeBytes: bestQuality?.fileSizeBytes ?? null,
       },
       sourceKind: 'remote-url',
       audioUrl: candidate.streamUrl,
-      externalIdentifier: candidate.trackId,
+      externalIdentifier:
+        candidate.providerId === 'internet-archive' && candidate.id.startsWith('ia:')
+          ? candidate.id.split(':')[1] ?? candidate.trackId
+          : candidate.trackId,
+      signedUrlExpiresAt: candidate.expiresAtMs ?? null,
+      storageBucket: candidate.storageBucket ?? null,
+      storagePath: candidate.storagePath ?? null,
       isrc: candidate.isrc ?? null,
       musicbrainzRecordingId: candidate.mbRecordingId ?? null,
       licenseName: candidate.license.licenseName,

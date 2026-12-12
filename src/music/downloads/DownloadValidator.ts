@@ -108,7 +108,7 @@ export class DownloadValidator {
     const { tags, bitrateMode } = extractEmbeddedTagsFromBuffer(headerBuffer);
     const losslessCheck = validateLosslessAudio(fileNameHint, parsed, headerBuffer);
     const classification = classifyAudioQuality({
-      isLossless: losslessCheck.isGenuineLosslessContainer,
+      isLossless: losslessCheck.isVerifiedLosslessContainer,
       verifiedBySignature: parsed.verifiedBySignature,
       sampleRateHz: parsed.sampleRateHz,
       bitDepth: parsed.bitDepth,
@@ -143,7 +143,7 @@ export class DownloadValidator {
       qualityTier: classification.qualityTier,
       bitrateMode,
       encoder: tags.encoder,
-      isLossless: losslessCheck.isGenuineLosslessContainer,
+      isLossless: losslessCheck.isVerifiedLosslessContainer,
       verifiedBySignature: parsed.verifiedBySignature,
       suspiciousUpsample: losslessCheck.suspiciousUpsample,
       suspiciousReasons: losslessCheck.suspiciousReasons,

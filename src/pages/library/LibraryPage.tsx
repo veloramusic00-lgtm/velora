@@ -70,7 +70,13 @@ export function LibraryPage() {
       if (filterBy === 'Hindi' && t.language !== 'Hindi') return false;
       if (filterBy === 'English' && t.language !== 'English') return false;
       if (filterBy === 'lossless' && !t.audioMetadata.badges.includes('Lossless')) return false;
-      if (filterBy === 'hires' && !t.audioMetadata.badges.includes('High Resolution')) return false;
+      if (
+        filterBy === 'hires' &&
+        !t.audioMetadata.badges.includes('High Resolution') &&
+        !t.audioMetadata.badges.includes('High-Res Container')
+      ) {
+        return false;
+      }
       if (filterBy === 'offline' && !offlineIdSet.has(t.id) && t.sourceKind !== 'local-file') return false;
       if (
         filterBy === 'missing-metadata' &&

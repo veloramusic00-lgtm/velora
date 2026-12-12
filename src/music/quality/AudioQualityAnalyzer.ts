@@ -20,7 +20,7 @@ export class AudioQualityAnalyzer {
             : 'unknown';
 
     const classification = classifyAudioQuality({
-      isLossless: losslessCheck.isGenuineLosslessContainer,
+      isLossless: losslessCheck.isVerifiedLosslessContainer,
       verifiedBySignature: parsed.verifiedBySignature,
       sampleRateHz: parsed.sampleRateHz,
       bitDepth: parsed.bitDepth,
@@ -41,6 +41,12 @@ export class AudioQualityAnalyzer {
       fileSizeBytes: file.size,
     };
 
+    const durationFromStructuredHeader =
+      parsed.format === 'FLAC' || parsed.format === 'WAV' || parsed.format === 'AIFF';
+    const fixedBitrateFromPcmHeader =
+      (parsed.format === 'WAV' || parsed.format === 'AIFF') &&
+      parsed.isLossless &&
+      parsed.verifiedBySignature;
     const verifiedProperties: Partial<TechnicalPropertiesSnapshot> = parsed.verifiedBySignature
       ? {
           format: parsed.format,
@@ -49,13 +55,24 @@ export class AudioQualityAnalyzer {
           ...(parsed.sampleRateHz ? { sampleRateHz: parsed.sampleRateHz } : {}),
           ...(parsed.bitDepth ? { bitDepth: parsed.bitDepth } : {}),
           ...(parsed.channels ? { channels: parsed.channels } : {}),
+          ...(durationFromStructuredHeader && parsed.durationSec
+            ? { durationSec: parsed.durationSec }
+            : {}),
+          ...(fixedBitrateFromPcmHeader && parsed.bitrateKbps
+            ? { bitrateKbps: parsed.bitrateKbps }
+            : {}),
           fileSizeBytes: file.size,
         }
       : { fileSizeBytes: file.size };
 
     const estimatedProperties: Partial<TechnicalPropertiesSnapshot> = {
       ...(!parsed.verifiedBySignature ? reportedProperties : {}),
-      ...(parsed.bitrateKbps ? { bitrateKbps: parsed.bitrateKbps } : {}),
+      ...(!fixedBitrateFromPcmHeader && parsed.bitrateKbps
+        ? { bitrateKbps: parsed.bitrateKbps }
+        : {}),
+      ...(!durationFromStructuredHeader && parsed.durationSec
+        ? { durationSec: parsed.durationSec }
+        : {}),
     };
 
     return {
@@ -66,7 +83,7 @@ export class AudioQualityAnalyzer {
       qualityTier: classification.qualityTier,
       bitrateMode: effectiveBitrateMode,
       encoder: tags.encoder,
-      isLossless: losslessCheck.isGenuineLosslessContainer,
+      isLossless: losslessCheck.isVerifiedLosslessContainer,
       verifiedBySignature: parsed.verifiedBySignature,
       suspiciousUpsample: losslessCheck.suspiciousUpsample,
       suspiciousReasons: losslessCheck.suspiciousReasons,

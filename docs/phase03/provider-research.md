@@ -1,6 +1,8 @@
 # VELORA Phase 03 — Provider Research & Licensing Evaluation
 
-Every candidate metadata and audio provider was evaluated against official developer documentation, authentication rules, licensing terms, and browser security constraints before implementation.
+> Historical research snapshot. Provider access, terms, quality, and production approval in this document were not independently verified in the current acquisition audit. Do not treat adapter presence or this table as evidence of authorized/live playback. See [the current acquisition audit](genuine-lossless-acquisition-audit.md).
+
+The original research snapshot recorded the assumptions used when adapters were first written; it is not current evidence for provider terms, authorization, or playback.
 
 ## 1. Metadata, Artwork & Identification Providers
 

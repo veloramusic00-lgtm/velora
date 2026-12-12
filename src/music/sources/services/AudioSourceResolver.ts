@@ -53,6 +53,7 @@ export class AudioSourceResolver {
     }
 
     const checked: string[] = [];
+    let resolutionError: MusicInfrastructureError | undefined;
 
     // 1. Offline IndexedDB cached binary asset (when eligible & verified)
     checked.push('offline-store');
@@ -105,6 +106,22 @@ export class AudioSourceResolver {
         }
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') throw err;
+        const detail =
+          err instanceof Error
+            ? err.message
+            : typeof err === 'object' &&
+                err !== null &&
+                'message' in err &&
+                typeof err.message === 'string'
+              ? err.message
+              : 'No additional error detail.';
+        resolutionError = createMusicError(
+          'AUDIO_SOURCE_UNAVAILABLE',
+          provider.id === 'supabase-storage'
+            ? 'Could not refresh private audio authorization.'
+            : `${provider.displayName} could not resolve this audio source.`,
+          { provider: provider.id, retryable: true, detail }
+        );
       }
     }
 
@@ -132,21 +149,30 @@ export class AudioSourceResolver {
         return {
           candidate: null,
           checkedProviders: checked,
-          error: createMusicError(
-            'AUDIO_SOURCE_EXPIRED',
-            'Signed audio stream URL expired and needs refresh.',
-            { provider: track.sourceKind, retryable: true }
-          ),
+          error:
+            resolutionError ??
+            createMusicError(
+              'AUDIO_SOURCE_EXPIRED',
+              'Signed audio stream URL expired and needs refresh.',
+              { provider: track.sourceKind, retryable: true }
+            ),
         };
       }
+
+      const providerId = track.providerId ?? 'authorized-https';
+      const ownershipClass =
+        track.ownershipClass ??
+        (track.sourceKind === 'local-file' || track.sourceKind === 'supabase-storage'
+          ? 'user-owned'
+          : 'licensed-stream');
 
       return {
         checkedProviders: [...checked, 'remote-url'],
         candidate: {
           id: `remote:${track.id}`,
           trackId: track.id,
-          providerId: 'internet-archive',
-          providerLabel: track.audioMetadata.audioSource || 'Authorized HTTPS Stream',
+          providerId,
+          providerLabel: track.audioMetadata.audioSource || 'Authorized HTTPS stream',
           sourceType: 'remote-url',
           streamUrl: track.audioUrl,
           requiresCors: !track.audioUrl.startsWith('/'),
@@ -157,10 +183,10 @@ export class AudioSourceResolver {
           artworkUrl: track.artworkUrl,
           quality: track.audioProperties,
           license: {
-            ownershipClass: 'open-license',
-            licenseName: track.licenseName ?? 'Authorized Remote Stream',
+            ownershipClass,
+            licenseName: track.licenseName ?? 'License not verified',
             licenseUrl: track.licenseUrl ?? null,
-            downloadEligible: Boolean(track.downloadEligible),
+            downloadEligible: Boolean(track.downloadEligible && track.licenseName),
           },
           available: true,
         },
@@ -171,9 +197,14 @@ export class AudioSourceResolver {
       candidate: null,
       checkedProviders: checked,
       error: createMusicError(
-        'AUDIO_SOURCE_UNAVAILABLE',
-        'No playable local, cloud, or openly licensed audio source is linked to this track.',
-        { retryable: false }
+        resolutionError?.code ?? 'AUDIO_SOURCE_UNAVAILABLE',
+        resolutionError?.message ??
+          'No playable local, cloud, or authorized external audio source is linked to this track.',
+        {
+          provider: resolutionError?.provider,
+          retryable: resolutionError?.retryable ?? false,
+          detail: resolutionError?.detail,
+        }
       ),
     };
   }
