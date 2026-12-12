@@ -1,5 +1,6 @@
 import type { VerifiedTrackAudioProperties } from '../audio/types/audio.types';
 import type { MetadataVerificationStatus } from '../music/metadata/types/metadata.types';
+import type { LyricsData } from '../music/lyrics/Lyrics.types';
 
 export type ThemeId = 'spotify-android' | 'velora-crimson' | 'ember-glass';
 
@@ -66,6 +67,7 @@ export interface Track {
   audioMetadata: AudioMetadata;
   lyrics?: string[];
   hasVerifiedSync?: boolean;
+  lyricsData?: LyricsData;
   sourceKind: AudioSourceKind;
   localObjectUrl?: string;
   localFile?: File;
