@@ -122,6 +122,12 @@ import {
   nativeSetPuristMode,
   addNativePlaybackListener,
 } from '../platform/nativePlaybackBridge';
+import {
+  nativeChooseLocalFiles,
+  nativeChooseLocalFolder,
+  nativeForgetLocalTrack,
+  nativeGetLocalLibrary,
+} from '../platform/nativeLocalLibraryBridge';
 import { reconcileNativeQueue } from '../platform/nativeQueueRecovery';
 import type { NativeAudioDiagnostics } from '../platform/platform.types';
 import type {
@@ -178,6 +184,7 @@ interface PlayerContextValue {
   outputDevices: OutputDevice[];
   activeOutputDevice: OutputDevice;
   localTracks: Track[];
+  androidLibraryError: string | null;
   privateAudioTracks: Track[];
   localImportDetails: Record<string, ImportedLocalAudioItem>;
   downloads: DownloadItem[];
@@ -271,6 +278,9 @@ interface PlayerContextValue {
 
   /* Local files, External Open Audio, Cloud Storage, Downloads & Offline Library */
   importLocalFiles: (files: FileList | File[]) => Promise<number>;
+  importAndroidLocalFiles: () => Promise<number>;
+  importAndroidLocalFolder: () => Promise<number>;
+  rescanAndroidLocalLibrary: () => Promise<number>;
   removeLocalTrack: (trackId: string) => void;
   applyVerifiedMetadataToLocalTrack: (trackId: string, outcome: IdentificationOutcome) => void;
   refreshPrivateAudioTracks: () => Promise<void>;
@@ -373,6 +383,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   } = useAppState();
 
   const [localTracks, setLocalTracks] = useState<Track[]>([]);
+  const [androidLibraryReady, setAndroidLibraryReady] = useState(false);
+  const [androidLibraryError, setAndroidLibraryError] = useState<string | null>(null);
   const [privateAudioTracks, setPrivateAudioTracks] = useState<Track[]>([]);
   const [discoveredTracks, setDiscoveredTracks] = useState<Track[]>([]);
   const [isLoadingDiscovery, setIsLoadingDiscovery] = useState(false);
@@ -1494,7 +1506,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
               title: hydratedTrack.title,
               artist: hydratedTrack.artistName,
               album: hydratedTrack.albumTitle ?? '',
-              artworkUrl: hydratedTrack.artworkUrl,
+              artworkUrl: hydratedTrack.artworkUrl.startsWith('data:')
+                ? undefined
+                : hydratedTrack.artworkUrl,
               streamUrl: candidate.streamUrl,
               durationSec: hydratedTrack.durationSec,
               mimeType: undefined,
@@ -1525,7 +1539,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
                     title: upcoming.title,
                     artist: upcoming.artistName,
                     album: upcoming.albumTitle ?? '',
-                    artworkUrl: upcoming.artworkUrl,
+                    artworkUrl: upcoming.artworkUrl.startsWith('data:')
+                      ? undefined
+                      : upcoming.artworkUrl,
                     streamUrl: outcome.candidate.streamUrl,
                     durationSec: upcoming.durationSec,
                   };
@@ -1588,7 +1604,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   );
 
   useEffect(() => {
-    if (!isNativeAndroidPlaybackAvailable() || nativeRecoveryStartedRef.current) return;
+    if (
+      !isNativeAndroidPlaybackAvailable() ||
+      !androidLibraryReady ||
+      nativeRecoveryStartedRef.current
+    ) return;
     let cancelled = false;
     void nativeGetState().then((state) => {
       if (cancelled || nativeRecoveryStartedRef.current) return;
@@ -1605,7 +1625,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [currentTrack?.id, positionSec, startTrackInEngine]);
+  }, [androidLibraryReady, currentTrack?.id, positionSec, startTrackInEngine]);
 
   const playTrack = useCallback(
     (trackId: string, queueTrackIds?: string[]) => {
@@ -2727,10 +2747,94 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     [catalogTracks, isAuthenticated, localImportDetails, localTracks, notify, pushActivityNotice, user?.id]
   );
 
+  const replaceAndroidLocalTracks = useCallback((tracks: Track[]) => {
+    setLocalTracks((previous) => [
+      ...tracks,
+      ...previous.filter(
+        (track) => !(track.providerId === 'local-device' && track.audioUrl?.startsWith('content://'))
+      ),
+    ]);
+  }, []);
+
+  const applyAndroidLibraryResult = useCallback((result: Awaited<ReturnType<typeof nativeGetLocalLibrary>>) => {
+    if (result.cancelled) return 0;
+    replaceAndroidLocalTracks(result.tracks);
+    setAndroidLibraryError(null);
+    if (result.skippedUnsupported > 0) {
+      notify(
+        `Skipped ${result.skippedUnsupported} files that Android could not identify as supported audio.`,
+        'warning'
+      );
+    }
+    return result.tracks.filter(
+      (track) => track.externalIdentifiers?.accessStatus === 'available'
+    ).length;
+  }, [notify, replaceAndroidLocalTracks]);
+
+  const runAndroidLibraryImport = useCallback(async (
+    action: () => ReturnType<typeof nativeGetLocalLibrary>
+  ) => {
+    try {
+      return applyAndroidLibraryResult(await action());
+    } catch (error) {
+      setAndroidLibraryError(
+        error instanceof Error ? error.message : 'Android local library operation failed.'
+      );
+      throw error;
+    }
+  }, [applyAndroidLibraryResult]);
+
+  const importAndroidLocalFolder = useCallback(
+    () => runAndroidLibraryImport(nativeChooseLocalFolder),
+    [runAndroidLibraryImport]
+  );
+  const importAndroidLocalFiles = useCallback(
+    () => runAndroidLibraryImport(nativeChooseLocalFiles),
+    [runAndroidLibraryImport]
+  );
+  const rescanAndroidLocalLibrary = useCallback(
+    () => runAndroidLibraryImport(nativeGetLocalLibrary),
+    [runAndroidLibraryImport]
+  );
+
   const removeLocalTrack = useCallback((trackId: string) => {
+    const target = localTracks.find((track) => track.id === trackId);
+    if (target?.providerId === 'local-device' && target.audioUrl?.startsWith('content://')) {
+      void nativeForgetLocalTrack(trackId).catch((error: unknown) => {
+        notify(
+          error instanceof Error ? error.message : 'Android could not remove this local library item.',
+          'error'
+        );
+      });
+    }
     audioEngine.getSourceManager().unregisterTrack(trackId);
     setLocalTracks((prev) => prev.filter((t) => t.id !== trackId));
-  }, []);
+  }, [localTracks, notify]);
+
+  useEffect(() => {
+    if (!isNativeAndroidPlaybackAvailable()) return;
+
+    let active = true;
+    void nativeGetLocalLibrary()
+      .then((result) => {
+        if (!active) return;
+        replaceAndroidLocalTracks(result.tracks);
+        setAndroidLibraryError(null);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setAndroidLibraryError(
+          error instanceof Error ? error.message : 'Android local library could not be restored.'
+        );
+      })
+      .finally(() => {
+        if (active) setAndroidLibraryReady(true);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [replaceAndroidLocalTracks]);
 
   const refreshOfflineLibrary = useCallback(async () => {
     try {
@@ -3152,6 +3256,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         outputDevices,
         activeOutputDevice,
         localTracks,
+        androidLibraryError,
         localImportDetails,
         downloads,
         downloadSnapshot,
@@ -3228,6 +3333,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         getDiagnosticSnapshot,
         selectOutputDevice,
         importLocalFiles,
+        importAndroidLocalFiles,
+        importAndroidLocalFolder,
+        rescanAndroidLocalLibrary,
         removeLocalTrack,
         applyVerifiedMetadataToLocalTrack,
         privateAudioTracks,

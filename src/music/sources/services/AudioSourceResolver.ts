@@ -13,6 +13,7 @@ import { supabaseAudioProvider } from '../providers/SupabaseAudioProvider';
 import type { AudioProvider, AudioSourceCandidate } from '../types/source.types';
 import { ProviderSearchCoordinator } from './ProviderSearchCoordinator';
 import type { ProviderSearchResults } from './ProviderSearchCoordinator';
+import { isNativeAndroidPlaybackAvailable } from '../../../platform/nativePlaybackBridge';
 
 export interface ResolvedSourceOutcome {
   candidate: AudioSourceCandidate | null;
@@ -54,6 +55,54 @@ export class AudioSourceResolver {
 
     const checked: string[] = [];
     let resolutionError: MusicInfrastructureError | undefined;
+
+    if (
+      isNativeAndroidPlaybackAvailable() &&
+      track.providerId === 'local-device' &&
+      track.sourceKind === 'local-file' &&
+      track.audioUrl?.startsWith('content://')
+    ) {
+      const accessStatus = track.externalIdentifiers?.accessStatus;
+      if (accessStatus !== undefined && accessStatus !== 'available') {
+        return {
+          candidate: null,
+          checkedProviders: ['android-local-library'],
+          error: createMusicError(
+            'AUDIO_SOURCE_UNAVAILABLE',
+            accessStatus === 'permission-revoked'
+              ? 'Android file access was revoked. Re-import the folder or file to restore access.'
+              : accessStatus === 'missing'
+                ? 'This file is no longer available at its indexed location.'
+                : 'Android could not identify a supported audio stream in this file.',
+            { provider: 'android-local-library', retryable: false }
+          ),
+        };
+      }
+      return {
+        checkedProviders: ['android-local-library'],
+        candidate: {
+          id: `android-local:${track.id}`,
+          trackId: track.id,
+          providerId: 'local-device',
+          providerLabel: 'Android Local Library',
+          sourceType: 'local-file',
+          streamUrl: track.audioUrl,
+          requiresCors: false,
+          title: track.title,
+          artistName: track.artistName,
+          albumTitle: track.albumTitle,
+          durationSec: track.durationSec,
+          artworkUrl: track.artworkUrl,
+          quality: track.audioProperties,
+          license: {
+            ownershipClass: 'user-owned',
+            licenseName: 'User-owned local Android file',
+            downloadEligible: false,
+          },
+          available: true,
+        },
+      };
+    }
 
     // 1. Offline IndexedDB cached binary asset (when eligible & verified)
     checked.push('offline-store');

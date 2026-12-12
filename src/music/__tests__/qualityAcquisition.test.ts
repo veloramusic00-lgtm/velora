@@ -134,6 +134,46 @@ describe('honest acquisition quality handling', () => {
     expect(result.candidate?.license.downloadEligible).toBe(false);
   });
 
+  it('resolves persisted Android SAF content URIs only inside the native Android shell', async () => {
+    const track = new AcquisitionManager({ providers: [] }).candidateToPlayableTrack(
+      candidate('android-local-file', undefined)
+    );
+    track.sourceKind = 'local-file';
+    track.providerId = 'local-device';
+    track.audioUrl = 'content://documents/document/music%3Atrack.flac';
+    const resolver = new AudioSourceResolver([], []);
+
+    (window as unknown as {
+      Capacitor?: { isNativePlatform: () => boolean; getPlatform: () => string };
+    }).Capacitor = {
+      isNativePlatform: () => true,
+      getPlatform: () => 'android',
+    };
+    await expect(resolver.resolveTrack(track)).resolves.toMatchObject({
+      candidate: {
+        providerId: 'local-device',
+        sourceType: 'local-file',
+        streamUrl: track.audioUrl,
+      },
+    });
+
+    await expect(
+      resolver.resolveTrack({
+        ...track,
+        externalIdentifiers: { accessStatus: 'permission-revoked' },
+      })
+    ).resolves.toMatchObject({
+      candidate: null,
+      error: { code: 'AUDIO_SOURCE_UNAVAILABLE' },
+    });
+
+    delete (window as unknown as { Capacitor?: unknown }).Capacitor;
+    await expect(resolver.resolveTrack(track)).resolves.toMatchObject({
+      candidate: null,
+      error: { code: 'AUDIO_SOURCE_UNAUTHORIZED' },
+    });
+  });
+
   it('surfaces provider resolution failures instead of returning a generic no-source result', async () => {
     const failingProvider: AudioProvider = {
       ...provider([]),

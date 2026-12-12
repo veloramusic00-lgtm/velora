@@ -4,6 +4,7 @@ import {
   CloudUpload,
   FileAudio,
   FolderOpen,
+  RefreshCw,
   Sparkles,
   Trash2,
   Upload,
@@ -15,6 +16,7 @@ import { useAppState } from '../../context/AppStateContext';
 import { useAuthContext } from '../../context/AuthContext';
 import { usePlayer } from '../../context/PlayerContext';
 import { trackIdentifier, type IdentificationOutcome } from '../../music/identification/TrackIdentifier';
+import { isNativeAndroidPlaybackAvailable } from '../../platform/nativePlaybackBridge';
 
 export function LocalMusicSection({ searchQuery = '' }: { searchQuery?: string }) {
   const { notify } = useAppState();
@@ -23,6 +25,10 @@ export function LocalMusicSection({ searchQuery = '' }: { searchQuery?: string }
     localTracks,
     localImportDetails,
     importLocalFiles,
+    importAndroidLocalFiles,
+    importAndroidLocalFolder,
+    rescanAndroidLocalLibrary,
+    androidLibraryError,
     removeLocalTrack,
     applyVerifiedMetadataToLocalTrack,
     uploadLocalTrackToCloud,
@@ -32,6 +38,24 @@ export function LocalMusicSection({ searchQuery = '' }: { searchQuery?: string }
   const [identifyingId, setIdentifyingId] = useState<string | null>(null);
   const [uploadingId, setUploadingId] = useState<string | null>(null);
   const [reviewMap, setReviewMap] = useState<Record<string, IdentificationOutcome>>({});
+  const [androidLibraryBusy, setAndroidLibraryBusy] = useState(false);
+  const [androidLibraryActionError, setAndroidLibraryActionError] = useState<string | null>(null);
+  const [groupBy, setGroupBy] = useState<'tracks' | 'albums' | 'artists' | 'genres'>('tracks');
+  const isAndroid = isNativeAndroidPlaybackAvailable();
+
+  const runAndroidLibraryAction = async (action: () => Promise<number>) => {
+    setAndroidLibraryBusy(true);
+    setAndroidLibraryActionError(null);
+    try {
+      await action();
+    } catch (error) {
+      setAndroidLibraryActionError(
+        error instanceof Error ? error.message : 'Android local library operation failed.'
+      );
+    } finally {
+      setAndroidLibraryBusy(false);
+    }
+  };
 
   const handleIdentify = async (trackId: string, file?: File, artistHint?: string, titleHint?: string) => {
     if (!file) return;
@@ -59,57 +83,135 @@ export function LocalMusicSection({ searchQuery = '' }: { searchQuery?: string }
           t.albumTitle.toLowerCase().includes(cleanQuery)
       )
     : localTracks;
+  const localTrackGroups = (() => {
+    if (groupBy === 'tracks') {
+      return [{ key: 'all', title: '', tracks: visibleLocalTracks }];
+    }
+
+    const groups = new Map<string, { title: string; tracks: typeof visibleLocalTracks }>();
+    for (const track of visibleLocalTracks) {
+      const key =
+        groupBy === 'albums'
+          ? `${track.artistId}:${track.albumId}`
+          : groupBy === 'artists'
+            ? track.artistId
+            : track.genreIds[0] ?? 'unknown-genre';
+      const title =
+        groupBy === 'albums'
+          ? `${track.albumTitle} — ${track.artistName}`
+          : groupBy === 'artists'
+            ? track.artistName
+            : track.genreIds[0] ?? 'Unknown Genre';
+      const group = groups.get(key) ?? { title, tracks: [] };
+      group.tracks.push(track);
+      groups.set(key, group);
+    }
+    return Array.from(groups, ([key, group]) => ({ key, ...group }));
+  })();
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div className="v-card" style={{ padding: 18, display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 14 }}>
         <div style={{ flex: 1, minWidth: 240 }}>
-          <h2 style={{ fontSize: 16, fontWeight: 600 }}>Browser Local Audio &amp; Folder Importer</h2>
+          <h2 style={{ fontSize: 16, fontWeight: 600 }}>
+            {isAndroid ? 'Android Local Music Library' : 'Browser Local Audio &amp; Folder Importer'}
+          </h2>
           <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', marginTop: 4, lineHeight: 1.5 }}>
-            Select individual files or folders in supported browsers (FLAC, WAV, AIFF, ALAC, MP3, AAC, M4A, OGG, Opus).
-            Tags and artwork are extracted where supported; technical properties are shown only when inspected from file headers.
-            Files stay on this device unless you explicitly save a copy to your private cloud vault.
+            {isAndroid
+              ? 'Choose audio files or a folder with Android’s system picker. VELORA stores persistent read access and rebuilds the index after restart; original files stay where they are.'
+              : 'Select individual files or folders in supported browsers (FLAC, WAV, AIFF, ALAC, MP3, AAC, M4A, OGG, Opus). Tags and artwork are extracted where supported; technical properties are shown only when inspected from file headers. Files stay on this device unless you explicitly save a copy to your private cloud vault.'}
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <input
-            ref={inputRef}
-            type="file"
-            accept="audio/*,.mp3,.wav,.flac,.aiff,.aif,.m4a,.aac,.ogg,.opus,.alac"
-            multiple
-            className="visually-hidden"
-            id="velora-local-audio-input"
-            aria-label="Choose audio files from device"
-            onChange={(e) => {
-              if (e.target.files) {
-                void importLocalFiles(e.target.files);
-                e.target.value = '';
-              }
-            }}
-          />
-          <input
-            ref={folderInputRef}
-            type="file"
-            multiple
-            className="visually-hidden"
-            id="velora-local-folder-input"
-            aria-label="Choose audio folder from device"
-            {...({ webkitdirectory: '' } as Record<string, string>)}
-            onChange={(e) => {
-              if (e.target.files) {
-                void importLocalFiles(e.target.files);
-                e.target.value = '';
-              }
-            }}
-          />
-          <button type="button" className="v-btn v-btn--primary" onClick={() => inputRef.current?.click()}>
-            <Upload size={16} /> Choose Audio Files
-          </button>
-          <button type="button" className="v-btn v-btn--secondary" onClick={() => folderInputRef.current?.click()}>
-            <FolderOpen size={16} /> Import Folder
-          </button>
+          {!isAndroid && (
+            <>
+              <input
+                ref={inputRef}
+                type="file"
+                accept="audio/*,.mp3,.wav,.flac,.aiff,.aif,.m4a,.aac,.ogg,.opus,.alac"
+                multiple
+                className="visually-hidden"
+                id="velora-local-audio-input"
+                aria-label="Choose audio files from device"
+                onChange={(e) => {
+                  if (e.target.files) {
+                    void importLocalFiles(e.target.files);
+                    e.target.value = '';
+                  }
+                }}
+              />
+              <input
+                ref={folderInputRef}
+                type="file"
+                multiple
+                className="visually-hidden"
+                id="velora-local-folder-input"
+                aria-label="Choose audio folder from device"
+                {...({ webkitdirectory: '' } as Record<string, string>)}
+                onChange={(e) => {
+                  if (e.target.files) {
+                    void importLocalFiles(e.target.files);
+                    e.target.value = '';
+                  }
+                }}
+              />
+              <button type="button" className="v-btn v-btn--primary" onClick={() => inputRef.current?.click()}>
+                <Upload size={16} /> Choose Audio Files
+              </button>
+              <button type="button" className="v-btn v-btn--secondary" onClick={() => folderInputRef.current?.click()}>
+                <FolderOpen size={16} /> Import Folder
+              </button>
+            </>
+          )}
+          {isAndroid && (
+            <>
+              <button
+                type="button"
+                className="v-btn v-btn--primary"
+                disabled={androidLibraryBusy}
+                onClick={() => void runAndroidLibraryAction(importAndroidLocalFiles)}
+              >
+                <Upload size={16} /> Choose Audio Files
+              </button>
+              <button
+                type="button"
+                className="v-btn v-btn--secondary"
+                disabled={androidLibraryBusy}
+                onClick={() => void runAndroidLibraryAction(importAndroidLocalFolder)}
+              >
+                <FolderOpen size={16} /> Import Folder
+              </button>
+              <button
+                type="button"
+                className="v-btn v-btn--secondary"
+                disabled={androidLibraryBusy}
+                onClick={() => void runAndroidLibraryAction(rescanAndroidLocalLibrary)}
+              >
+                <RefreshCw size={16} /> Rescan
+              </button>
+            </>
+          )}
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+            Organize
+            <select
+              aria-label="Organize local music"
+              value={groupBy}
+              onChange={(event) => setGroupBy(event.target.value as typeof groupBy)}
+            >
+              <option value="tracks">Tracks</option>
+              <option value="albums">Albums</option>
+              <option value="artists">Artists</option>
+              <option value="genres">Genres</option>
+            </select>
+          </label>
         </div>
       </div>
+
+      {(androidLibraryError || androidLibraryActionError) && (
+        <div className="v-card" role="alert" style={{ padding: 12, color: 'var(--v-warning)' }}>
+          {androidLibraryActionError ?? androidLibraryError}
+        </div>
+      )}
 
       {visibleLocalTracks.length === 0 ? (
         <div className="v-card" style={{ padding: 32, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
@@ -118,13 +220,18 @@ export function LocalMusicSection({ searchQuery = '' }: { searchQuery?: string }
             {cleanQuery ? `No local audio files match "${searchQuery}"` : 'No local audio files loaded'}
           </div>
           <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', maxWidth: 400 }}>
-            Files you pick here play directly through VELORA's Web Audio 10-band equalizer in this session. You can
-            optionally identify tags via MusicBrainz or save personal copies to your private cloud vault.
+            {isAndroid
+              ? 'Import a file or folder to build your persistent Android library. Files remain on their original storage provider.'
+              : "Files you pick here play directly through VELORA's Web Audio 10-band equalizer in this session. You can optionally identify tags via MusicBrainz or save personal copies to your private cloud vault."}
           </p>
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {visibleLocalTracks.map((track, idx) => {
+          {localTrackGroups.map((group) => (
+            <section key={group.key} aria-label={group.title || 'Local tracks'}>
+              {group.title && <h3 style={{ margin: '4px 4px 10px', fontSize: 15 }}>{group.title}</h3>}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {group.tracks.map((track, idx) => {
             const pendingReview = reviewMap[track.id];
             const isIdentifying = identifyingId === track.id;
             const isUploading = uploadingId === track.id;
@@ -135,6 +242,16 @@ export function LocalMusicSection({ searchQuery = '' }: { searchQuery?: string }
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <div style={{ flex: 1, minWidth: 220 }}>
                     <TrackRow track={track} index={idx} queueIds={visibleLocalTracks.map((t) => t.id)} />
+                    {track.externalIdentifiers?.accessStatus &&
+                      track.externalIdentifiers.accessStatus !== 'available' && (
+                        <div role="status" style={{ padding: '4px 12px', fontSize: 11, color: 'var(--v-warning)' }}>
+                          {track.externalIdentifiers.accessStatus === 'permission-revoked'
+                            ? 'Android file permission was revoked. Re-import the file or folder to restore access.'
+                            : track.externalIdentifiers.accessStatus === 'missing'
+                              ? 'File is missing from its indexed location.'
+                              : 'Android could not identify a supported audio stream in this file.'}
+                        </div>
+                      )}
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                     {track.localFile && (
@@ -304,8 +421,11 @@ export function LocalMusicSection({ searchQuery = '' }: { searchQuery?: string }
                   </div>
                 )}
               </div>
-            );
-          })}
+                );
+              })}
+              </div>
+            </section>
+          ))}
         </div>
       )}
     </div>
