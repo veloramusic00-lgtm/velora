@@ -7,7 +7,15 @@ import { DialogModal } from '../ui/DialogModal';
 
 export function HomeHeader() {
   const navigate = useNavigate();
-  const { profile, settings, updateSettings } = useAppState();
+  const {
+    profile,
+    settings,
+    updateSettings,
+    activityNotices,
+    unreadActivityCount,
+    markAllActivitiesRead,
+    clearActivities,
+  } = useAppState();
   const [notifOpen, setNotifOpen] = useState(false);
 
   return (
@@ -86,22 +94,27 @@ export function HomeHeader() {
           type="button"
           className="v-icon-btn v-icon-btn--plain"
           aria-label="Activity and notifications"
-          onClick={() => setNotifOpen(true)}
+          onClick={() => {
+            setNotifOpen(true);
+            markAllActivitiesRead();
+          }}
           style={{ width: 40, height: 40, minWidth: 40, minHeight: 40, position: 'relative' }}
         >
           <Bell size={19} />
-          <span
-            aria-hidden="true"
-            style={{
-              position: 'absolute',
-              top: 9,
-              right: 10,
-              width: 6,
-              height: 6,
-              borderRadius: '50%',
-              background: 'var(--v-accent)',
-            }}
-          />
+          {unreadActivityCount > 0 && (
+            <span
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                top: 9,
+                right: 10,
+                width: 6,
+                height: 6,
+                borderRadius: '50%',
+                background: 'var(--v-accent)',
+              }}
+            />
+          )}
         </button>
         <button
           type="button"
@@ -114,14 +127,34 @@ export function HomeHeader() {
         </button>
       </div>
 
-      <DialogModal open={notifOpen} onClose={() => setNotifOpen(false)} title="What's New">
+      <DialogModal open={notifOpen} onClose={() => setNotifOpen(false)} title="Activity & Notifications">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div className="v-card" style={{ padding: 14 }}>
-            <div style={{ fontSize: 13.5, fontWeight: 700 }}>Catalogue &amp; Audio Engine Ready</div>
-            <p style={{ fontSize: 12.5, color: 'var(--v-text-secondary)', marginTop: 4 }}>
-              Import lossless local FLAC/WAV files, acquire open-license recordings, or inspect real-time 10-band EQ &amp; DSP output.
-            </p>
-          </div>
+          {activityNotices.length === 0 ? (
+            <div className="v-card" style={{ padding: 16, fontSize: 13, color: 'var(--v-text-secondary)' }}>
+              No recent activity yet. Import local files, download open-licensed music, or create playlists to see updates here.
+            </div>
+          ) : (
+            <>
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  className="v-btn v-btn--ghost"
+                  style={{ minHeight: 30, fontSize: 12, padding: '0 8px' }}
+                  onClick={clearActivities}
+                >
+                  Clear All
+                </button>
+              </div>
+              {activityNotices.map((item) => (
+                <div key={item.id} className="v-card" style={{ padding: 12 }}>
+                  <div style={{ fontSize: 13.5, fontWeight: 700 }}>{item.title}</div>
+                  <p style={{ fontSize: 12.5, color: 'var(--v-text-secondary)', marginTop: 4 }}>
+                    {item.body}
+                  </p>
+                </div>
+              ))}
+            </>
+          )}
           {settings.general.demoOfflineMode && (
             <button
               type="button"
@@ -131,7 +164,7 @@ export function HomeHeader() {
                 setNotifOpen(false);
               }}
             >
-              Disable Offline Mode
+              Reconnect Online Providers
             </button>
           )}
         </div>

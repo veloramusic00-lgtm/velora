@@ -8,9 +8,9 @@ import { ArtworkImage } from '../../components/ui/ArtworkImage';
 import { DialogModal } from '../../components/ui/DialogModal';
 import { TrackListSkeleton } from '../../components/ui/Skeletons';
 import { useAppState } from '../../context/AppStateContext';
+import { useAuthContext } from '../../context/AuthContext';
 import { usePlayer } from '../../context/PlayerContext';
 import { ALBUMS, ARTISTS } from '../../data/catalog';
-import { readStorage, writeStorage } from '../../utils/format';
 import { DownloadsSection } from './DownloadsPage';
 import { LocalMusicSection } from './LocalMusicPage';
 
@@ -26,12 +26,11 @@ type FilterMode =
   | 'missing-metadata'
   | 'unavailable';
 
-const PINNED_STORAGE_KEY = 'velora_pinned_playlists_v1';
-
 export function LibraryPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { profile, savedAlbumIds, followedArtistIds, settings } = useAppState();
+  const { catalogBundle } = useAuthContext();
+  const { profile, savedAlbumIds, followedArtistIds, pinnedPlaylistIds, togglePinPlaylist, settings } = useAppState();
   const { allTracks, playlists, likedTrackIds, offlineAssets, isLoadingLibrary, createPlaylist } = usePlayer();
 
   const tab = (searchParams.get('tab') as LibraryTab) || 'all';
@@ -44,17 +43,6 @@ export function LibraryPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newDesc, setNewDesc] = useState('');
-  const [pinnedIds, setPinnedIds] = useState<string[]>(() =>
-    readStorage<string[]>(PINNED_STORAGE_KEY, ['pl-fock-fest-2025'])
-  );
-
-  const togglePin = (id: string) => {
-    setPinnedIds((prev) => {
-      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [id, ...prev];
-      writeStorage(PINNED_STORAGE_KEY, next);
-      return next;
-    });
-  };
 
   const changeTab = (next: LibraryTab) => {
     setSearchParams(next === 'all' ? {} : { tab: next });
@@ -107,27 +95,30 @@ export function LibraryPage() {
           ? [...base].sort((a, b) => a.creatorName.localeCompare(b.creatorName))
           : base;
     return [...sorted].sort((a, b) => {
-      const aPin = pinnedIds.includes(a.id) ? 0 : 1;
-      const bPin = pinnedIds.includes(b.id) ? 0 : 1;
+      const aPin = pinnedPlaylistIds.includes(a.id) ? 0 : 1;
+      const bPin = pinnedPlaylistIds.includes(b.id) ? 0 : 1;
       return aPin - bPin;
     });
-  }, [playlists, q, sortBy, pinnedIds]);
+  }, [playlists, q, sortBy, pinnedPlaylistIds]);
 
-  const savedAlbums = useMemo(
-    () =>
-      ALBUMS.filter((a) => savedAlbumIds.includes(a.id) || filterBy !== 'all' || q.length > 0).filter((a) =>
-        q ? a.title.toLowerCase().includes(q) || a.artistName.toLowerCase().includes(q) : true
-      ),
-    [savedAlbumIds, filterBy, q]
-  );
+  const albumPool = catalogBundle?.albums && catalogBundle.albums.length > 0 ? catalogBundle.albums : ALBUMS;
+  const artistPool = catalogBundle?.artists && catalogBundle.artists.length > 0 ? catalogBundle.artists : ARTISTS;
 
-  const libraryArtists = useMemo(
-    () =>
-      ARTISTS.filter((a) =>
-        q ? a.name.toLowerCase().includes(q) : followedArtistIds.includes(a.id) || tab === 'artists'
-      ),
-    [followedArtistIds, q, tab]
-  );
+  const savedAlbums = albumPool.filter((a) => {
+    if (!savedAlbumIds.includes(a.id) && !q) return false;
+    if (filterBy === 'Hindi' && a.language !== 'Hindi') return false;
+    if (filterBy === 'English' && a.language !== 'English') return false;
+    if (q) {
+      return a.title.toLowerCase().includes(q) || a.artistName.toLowerCase().includes(q);
+    }
+    return true;
+  });
+
+  const libraryArtists = artistPool.filter((a) => {
+    if (!followedArtistIds.includes(a.id) && !q) return false;
+    if (q) return a.name.toLowerCase().includes(q);
+    return true;
+  });
 
   const handleCreatePlaylist = () => {
     const created = createPlaylist(newTitle, newDesc || 'Personal VELORA playlist');
@@ -356,7 +347,7 @@ export function LibraryPage() {
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
               {filteredPlaylists.map((pl) => {
-                const pinned = pinnedIds.includes(pl.id);
+                const pinned = pinnedPlaylistIds.includes(pl.id);
                 return (
                   <div key={pl.id} className="sp-track-row" style={{ padding: '6px 4px' }}>
                     <Link
@@ -380,7 +371,7 @@ export function LibraryPage() {
                       type="button"
                       className="v-icon-btn v-icon-btn--plain"
                       aria-label={pinned ? `Unpin ${pl.title}` : `Pin ${pl.title}`}
-                      onClick={() => togglePin(pl.id)}
+                      onClick={() => togglePinPlaylist(pl.id)}
                       style={{ width: 36, height: 36, color: pinned ? 'var(--v-accent)' : 'var(--v-text-muted)' }}
                     >
                       <Pin size={16} />
@@ -396,7 +387,11 @@ export function LibraryPage() {
       {(tab === 'all' || tab === 'albums') && (
         <section>
           <h2 className="sp-section-head__title" style={{ fontSize: 17, marginBottom: 12 }}>Albums ({savedAlbums.length})</h2>
-          {viewMode === 'list' ? (
+          {savedAlbums.length === 0 ? (
+            <div className="v-card" style={{ padding: 20, fontSize: 13, color: 'var(--v-text-secondary)' }}>
+              No saved albums yet. Explore releases to bookmark albums to your library.
+            </div>
+          ) : viewMode === 'list' ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
               {savedAlbums.map((a) => (
                 <Link key={a.id} to={`/album/${a.id}`} className="sp-track-row" style={{ padding: '6px 4px' }}>
@@ -429,7 +424,11 @@ export function LibraryPage() {
       {(tab === 'all' || tab === 'artists') && (
         <section>
           <h2 className="sp-section-head__title" style={{ fontSize: 17, marginBottom: 12 }}>Artists ({libraryArtists.length})</h2>
-          {viewMode === 'list' ? (
+          {libraryArtists.length === 0 ? (
+            <div className="v-card" style={{ padding: 20, fontSize: 13, color: 'var(--v-text-secondary)' }}>
+              No followed artists yet.
+            </div>
+          ) : viewMode === 'list' ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
               {libraryArtists.map((art) => (
                 <Link key={art.id} to={`/artist/${art.id}`} className="sp-track-row" style={{ padding: '6px 4px' }}>
@@ -458,16 +457,22 @@ export function LibraryPage() {
       {(tab === 'all' || tab === 'songs') && (
         <section>
           <h2 className="sp-section-head__title" style={{ fontSize: 17, marginBottom: 10 }}>Songs ({filteredTracks.length})</h2>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            {filteredTracks.map((t, idx) => (
-              <TrackRow key={t.id} track={t} index={idx} queueIds={filteredTracks.map((x) => x.id)} />
-            ))}
-          </div>
+          {filteredTracks.length === 0 ? (
+            <div className="v-card" style={{ padding: 20, fontSize: 13, color: 'var(--v-text-secondary)' }}>
+              No matching tracks loaded in this session. Import local files or acquire open-licensed tracks to listen.
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              {filteredTracks.map((t, idx) => (
+                <TrackRow key={t.id} track={t} index={idx} queueIds={filteredTracks.map((x) => x.id)} />
+              ))}
+            </div>
+          )}
         </section>
       )}
 
-      {tab === 'downloads' && <DownloadsSection />}
-      {tab === 'local' && <LocalMusicSection />}
+      {tab === 'downloads' && <DownloadsSection searchQuery={query} />}
+      {tab === 'local' && <LocalMusicSection searchQuery={query} />}
 
       {/* Sort Bottom Sheet */}
       <BottomSheet open={sortSheetOpen} onClose={() => setSortSheetOpen(false)} title="Sort by">

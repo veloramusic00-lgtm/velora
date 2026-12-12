@@ -1497,6 +1497,22 @@ export type Database = {
           visibility: string
         }[]
       }
+      upsert_open_track_record: {
+        Args: {
+          p_artist_display_name: string
+          p_artwork_url?: string
+          p_audio_metadata?: Json
+          p_audio_url?: string
+          p_duration_seconds: number
+          p_genre_slugs?: string[]
+          p_isrc?: string
+          p_language?: string
+          p_provider?: string
+          p_slug: string
+          p_title: string
+        }
+        Returns: string
+      }
     }
     Enums: {
       [_ in never]: never

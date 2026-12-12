@@ -19,8 +19,16 @@ import { ArtworkImage } from './ArtworkImage';
 
 export function ContextMenu() {
   const { contextMenu, closeContextMenu, openAddToPlaylistModal, notify } = useAppState();
-  const { playTrack, playNext, addToQueue, isLiked, toggleLike, setAudioInfoOpen, startDemoDownload } =
-    usePlayer();
+  const {
+    playTrack,
+    playNext,
+    addToQueue,
+    isLiked,
+    toggleLike,
+    openAudioInfoForTrack,
+    openLyricsForTrack,
+    downloadTrackOffline,
+  } = usePlayer();
   const navigate = useNavigate();
   const menuRef = useRef<HTMLDivElement | null>(null);
 
@@ -50,9 +58,9 @@ export function ContextMenu() {
   const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 768;
 
   const clampedLeft =
-    typeof window !== 'undefined' ? Math.min(Math.max(12, x), window.innerWidth - 246) : x;
+    typeof window !== 'undefined' ? Math.min(Math.max(12, x), window.innerWidth - 252) : x;
   const clampedTop =
-    typeof window !== 'undefined' ? Math.min(Math.max(12, y), window.innerHeight - 380) : y;
+    typeof window !== 'undefined' ? Math.min(Math.max(12, y), Math.max(12, window.innerHeight - 490)) : y;
 
   const runAction = (fn: () => void) => {
     fn();
@@ -69,8 +77,12 @@ export function ContextMenu() {
       onClick: () => toggleLike(track.id),
     },
     { label: 'Add to Playlist', icon: ListMusic, onClick: () => openAddToPlaylistModal(track) },
-    { label: 'View Album', icon: Disc3, onClick: () => navigate(`/album/${track.albumId}`) },
-    { label: 'View Artist', icon: User, onClick: () => navigate(`/artist/${track.artistId}`) },
+    ...(track.artistId && !track.artistId.startsWith('local') && !track.artistId.startsWith('ext')
+      ? [{ label: 'View Artist', icon: User, onClick: () => navigate(`/artist/${track.artistId}`) }]
+      : []),
+    ...(track.albumId && !track.albumId.startsWith('local') && !track.albumId.startsWith('ext')
+      ? [{ label: 'View Album', icon: Disc3, onClick: () => navigate(`/album/${track.albumId}`) }]
+      : []),
     {
       label: 'Share Track',
       icon: Share2,
@@ -93,14 +105,18 @@ export function ContextMenu() {
       },
     },
     {
+      label: 'Lyrics',
+      icon: ListMusic,
+      onClick: () => openLyricsForTrack(track.id),
+    },
+    {
       label: 'Audio Information',
       icon: Info,
-      onClick: () => {
-        playTrack(track.id);
-        setAudioInfoOpen(true);
-      },
+      onClick: () => openAudioInfoForTrack(track.id),
     },
-    { label: 'Save Offline Demo', icon: Download, onClick: () => startDemoDownload(track.id) },
+    ...(track.downloadEligible !== false && (track.sourceKind === 'remote-url' || track.sourceKind === 'supabase-storage')
+      ? [{ label: 'Save Offline', icon: Download, onClick: () => void downloadTrackOffline(track) }]
+      : []),
   ];
 
   if (isMobileViewport) {

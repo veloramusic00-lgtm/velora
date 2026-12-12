@@ -1,8 +1,9 @@
 import { Check, Sparkles } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { usePlayer } from '../../context/PlayerContext';
 import { PREFERENCE_TEST_QUESTIONS } from '../../data/devices';
 import type { PreferenceTestAnswers } from '../../types/velora';
+import { readStorage, writeStorage } from '../../utils/format';
 
 const DEFAULT_ANSWERS: PreferenceTestAnswers = {
   bassQuantity: 3,
@@ -28,14 +29,14 @@ function computeRecommendedPreset(ans: PreferenceTestAnswers): {
   if (ans.vocalPresentation >= 4 && ans.overallStyle === 'Vocal Intimate') {
     return {
       profileName: 'Intimate Vocal Clarity',
-      presetId: 'vocal-focus',
+      presetId: 'vocal',
       summary: 'Lifts midrange vocal presence (500 Hz – 2 kHz) while keeping treble smooth.',
     };
   }
   if (ans.treble >= 4 && ans.instrumentSeparation >= 4) {
     return {
       profileName: 'Airy Studio Reference',
-      presetId: 'bright',
+      presetId: 'treble-boost',
       summary: 'Highlights micro-detail, cymbals, and spatial hall harmonics.',
     };
   }
@@ -55,9 +56,19 @@ function computeRecommendedPreset(ans: PreferenceTestAnswers): {
 
 export function ListeningTestPanel() {
   const { applyEqPreset } = usePlayer();
-  const [step, setStep] = useState(0);
-  const [answers, setAnswers] = useState<PreferenceTestAnswers>(DEFAULT_ANSWERS);
-  const [completed, setCompleted] = useState(false);
+  const [savedState] = useState(() =>
+    readStorage<{ step?: number; answers?: PreferenceTestAnswers; completed?: boolean }>(
+      'velora_pref_test_v1',
+      {}
+    )
+  );
+  const [step, setStep] = useState(savedState.step ?? 0);
+  const [answers, setAnswers] = useState<PreferenceTestAnswers>(savedState.answers ?? DEFAULT_ANSWERS);
+  const [completed, setCompleted] = useState(Boolean(savedState.completed));
+
+  useEffect(() => {
+    writeStorage('velora_pref_test_v1', { step, answers, completed });
+  }, [step, answers, completed]);
 
   const totalSteps = PREFERENCE_TEST_QUESTIONS.length + 1;
   const pct = Math.round(((completed ? totalSteps : step + 1) / totalSteps) * 100);
@@ -70,10 +81,10 @@ export function ListeningTestPanel() {
         <div>
           <h2 style={{ fontSize: 18, fontWeight: 600 }}>Listening Preference Test</h2>
           <p style={{ fontSize: 12, color: 'var(--v-text-secondary)', marginTop: 2 }}>
-            Preference demonstration only — not a medically calibrated hearing or audiometry test.
+            Listening preference guide — not a medically calibrated hearing or audiometry test.
           </p>
         </div>
-        <span className="v-badge v-badge--demo tabular-nums">{pct}%</span>
+        <span className="v-badge v-badge--accent tabular-nums">{pct}%</span>
       </div>
 
       {/* Progress Bar */}

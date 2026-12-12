@@ -337,8 +337,8 @@
 /* Toast Notifications */
 .v-toast-region {
   position: fixed;
-  top: calc(16px + env(safe-area-inset-top, 0px));
-  right: 16px;
+  bottom: calc(var(--v-desktop-player-height) + 18px);
+  right: 20px;
   z-index: 1000;
   display: flex;
   flex-direction: column;
@@ -351,6 +351,7 @@
   .v-toast-region {
     left: 16px;
     right: 16px;
+    bottom: calc(var(--v-mobile-nav-height) + var(--v-mobile-mini-height) + 16px + env(safe-area-inset-bottom, 0px));
     max-width: none;
   }
 }

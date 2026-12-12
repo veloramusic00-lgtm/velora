@@ -37,7 +37,7 @@ describe('VELORA Phase 07 Spotify Android UI & Interaction Regression Suite', ()
     expect(onChange).toHaveBeenCalledWith(95);
   });
 
-  it('renders Spotify Android 3-tab mobile navigation and Home Quick Picks grid', () => {
+  it('renders Spotify Android 3-tab mobile navigation and Home Quick Picks grid', async () => {
     window.localStorage.setItem('velora_onboarding_done_v1', 'true');
     window.history.pushState({}, '', '/home');
     render(<App />);
@@ -49,7 +49,7 @@ describe('VELORA Phase 07 Spotify Android UI & Interaction Regression Suite', ()
     expect(mobileNav).toHaveTextContent('Search');
     expect(mobileNav).toHaveTextContent('Your Library');
 
-    expect(screen.getByRole('region', { name: 'Quick picks' })).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: 'Quick picks' })).toBeInTheDocument();
     expect(screen.getByText(/Liked Songs \(/i)).toBeInTheDocument();
   });
 
@@ -70,12 +70,52 @@ describe('VELORA Phase 07 Spotify Android UI & Interaction Regression Suite', ()
     });
   });
 
-  it('opens Spotify Android full-screen Now Playing overlay cleanly', async () => {
+  it('opens Spotify Android full-screen Now Playing overlay cleanly after importing a playable local track', async () => {
+    if (!URL.createObjectURL) {
+      Object.defineProperty(URL, 'createObjectURL', {
+        configurable: true,
+        writable: true,
+        value: vi.fn(() => 'blob:velora-ui-test/nowplaying'),
+      });
+    } else {
+      vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:velora-ui-test/nowplaying');
+    }
+    if (!URL.revokeObjectURL) {
+      Object.defineProperty(URL, 'revokeObjectURL', {
+        configurable: true,
+        writable: true,
+        value: vi.fn(),
+      });
+    }
+
+    const wavBuf = new ArrayBuffer(44);
+    const view = new DataView(wavBuf);
+    'RIFF'.split('').forEach((c, i) => view.setUint8(i, c.charCodeAt(0)));
+    view.setUint32(4, 36 + 48000 * 4, true);
+    'WAVEfmt '.split('').forEach((c, i) => view.setUint8(8 + i, c.charCodeAt(0)));
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 2, true);
+    view.setUint32(24, 48000, true);
+    view.setUint32(28, 48000 * 4, true);
+    view.setUint16(32, 4, true);
+    view.setUint16(34, 16, true);
+    'data'.split('').forEach((c, i) => view.setUint8(36 + i, c.charCodeAt(0)));
+    view.setUint32(40, 48000 * 4, true);
+
     window.localStorage.setItem('velora_onboarding_done_v1', 'true');
-    window.history.pushState({}, '', '/home');
+    window.history.pushState({}, '', '/local-music');
     render(<App />);
 
-    const openBtn = screen.getByRole('button', { name: /Open full screen Now Playing/i });
+    const input = document.getElementById('velora-local-audio-input') as HTMLInputElement;
+    fireEvent.change(input, {
+      target: { files: [new File([wavBuf], 'velora-session.wav', { type: 'audio/wav' })] },
+    });
+
+    const playRowBtn = await screen.findByRole('button', { name: /Play velora-session/i });
+    fireEvent.click(playRowBtn);
+
+    const openBtn = await screen.findByRole('button', { name: /Open full screen Now Playing/i });
     fireEvent.click(openBtn);
 
     expect(await screen.findByText('PLAYING FROM ALBUM')).toBeInTheDocument();

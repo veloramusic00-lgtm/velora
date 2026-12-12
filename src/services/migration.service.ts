@@ -32,6 +32,7 @@ const SEED_PLAYLIST_SLUGS = new Set([
   'pl-starlit-reverie',
   'pl-hindi-night-room',
   'pl-audiophile-reference',
+  'pl-private-vinyl',
 ]);
 
 const SEED_LIKES = new Set([
@@ -114,11 +115,10 @@ export async function runLocalToSupabaseMigration(params: {
       playlistsImported += 1;
     }
 
-    // 3. Migrate liked tracks (if customized beyond initial demo seed, or if custom tracks present)
     const localLikes = readStorage<string[]>('velora_liked_v1', []);
-    const hasCustomLikes = localLikes.some((id) => !SEED_LIKES.has(id));
-    if (localLikes.length > 0 && (hasCustomLikes || existing === null)) {
-      for (const slug of localLikes) {
+    const genuineLikes = localLikes.filter((id) => !SEED_LIKES.has(id));
+    if (genuineLikes.length > 0) {
+      for (const slug of genuineLikes) {
         const trackUuid = trackUuidBySlug.get(slug);
         if (!trackUuid) continue;
         await likeTrackInDb(userId, trackUuid);
@@ -143,7 +143,7 @@ export async function runLocalToSupabaseMigration(params: {
     }
 
     // 5. Migrate theme + settings + EQ preferences
-    const localTheme = readStorage<ThemeId>('velora_theme_v1', 'velora-crimson');
+    const localTheme = readStorage<ThemeId>('velora_theme_v1', 'spotify-android');
     const localSettings = readStorage<AppSettings | null>('velora_settings_v1', null);
     const localEq = readStorage<EqualizerState | null>('velora_eq_v1', null);
     if (localSettings && localEq) {

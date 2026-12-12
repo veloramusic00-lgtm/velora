@@ -1,5 +1,5 @@
-import { Check, Play, UserPlus } from 'lucide-react';
-import { useParams } from 'react-router-dom';
+import { Check, Music, Play, UserPlus } from 'lucide-react';
+import { Link, useParams } from 'react-router-dom';
 import { AlbumCard, ArtistCard } from '../../components/music/MediaCard';
 import { TrackRow } from '../../components/music/TrackRow';
 import { ArtworkImage } from '../../components/ui/ArtworkImage';
@@ -17,7 +17,24 @@ export function ArtistDetailPage() {
   const artistPool = catalogBundle?.artists && catalogBundle.artists.length > 0 ? catalogBundle.artists : ARTISTS;
   const albumPool = catalogBundle?.albums && catalogBundle.albums.length > 0 ? catalogBundle.albums : ALBUMS;
 
-  const artist = artistPool.find((a) => a.id === id) ?? artistPool[0];
+  const artist = id ? artistPool.find((a) => a.id === id) ?? null : null;
+  if (!artist) {
+    return (
+      <div style={{ paddingTop: 'calc(24px + env(safe-area-inset-top, 0px))' }}>
+        <div className="v-card" style={{ padding: 32, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+          <Music size={30} color="var(--v-text-muted)" />
+          <h1 style={{ fontSize: 22, fontWeight: 600 }}>Artist Profile Not Found</h1>
+          <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', maxWidth: 420 }}>
+            No catalogue artist profile exists for this identifier. Search Audius, Internet Archive, or your imported library for tracks by this artist.
+          </p>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+            <Link to="/search" className="v-btn v-btn--primary">Search Music</Link>
+            <Link to="/home" className="v-btn v-btn--secondary">Back to Home</Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
   const isFollowing = followedArtistIds.includes(artist.id);
 
   const popularTracks = artist.popularTrackIds

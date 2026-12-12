@@ -183,9 +183,17 @@ export interface UserProfile {
   handle: string;
   email: string;
   avatarUrl: string;
-  accountMode: 'Supabase Account' | 'Local Demo Profile' | 'Local Guest';
+  accountMode: 'Supabase Account' | 'Local Profile' | 'Local Guest';
   favouriteGenres: string[];
   memberSince: string;
+}
+
+export interface ActivityNotice {
+  id: string;
+  title: string;
+  body: string;
+  createdAtIso: string;
+  read: boolean;
 }
 
 export interface ListeningHistoryEntry {
@@ -225,7 +233,7 @@ export interface EqualizerState {
 export interface DownloadItem {
   id: string;
   trackId: string;
-  status: 'queued' | 'downloading' | 'paused' | 'failed' | 'demo-cached';
+  status: 'queued' | 'downloading' | 'paused' | 'failed' | 'completed' | 'demo-cached';
   progressPct: number;
   sizeLabel: string;
   errorMessage?: string;
@@ -248,7 +256,12 @@ export interface AppSettings {
     crossfadeSec: number;
     gaplessPlayback: boolean;
     volumeNormalisation: boolean;
-    defaultQualityPreference: 'High Resolution (Demo)' | 'Lossless (Demo)' | 'Balanced (AAC/Opus)';
+    defaultQualityPreference:
+      | 'High Quality'
+      | 'Lossless Preferred'
+      | 'Balanced (AAC/Opus)'
+      | 'High Resolution (Demo)'
+      | 'Lossless (Demo)';
     demoAudioSynthEnabled: boolean;
   };
   audioQuality: {
@@ -264,7 +277,7 @@ export interface AppSettings {
   };
   downloads: {
     wifiOnlyPreference: boolean;
-    preferredFormat: 'FLAC (Demo)' | 'AAC 320 (Demo)';
+    preferredFormat: 'FLAC (Lossless)' | 'AAC 320 kbps' | 'FLAC (Demo)' | 'AAC 320 (Demo)';
   };
   notifications: {
     showActionToasts: boolean;

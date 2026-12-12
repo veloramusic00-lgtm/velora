@@ -1,4 +1,4 @@
-import { Bookmark, Check, Image, Play, Share2, Shuffle } from 'lucide-react';
+import { Bookmark, Check, Disc3, Image, Play, Share2, Shuffle } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { AlbumCard } from '../../components/music/MediaCard';
@@ -23,7 +23,24 @@ export function AlbumDetailPage() {
   const [lookingUpArt, setLookingUpArt] = useState(false);
 
   const albumPool = catalogBundle?.albums && catalogBundle.albums.length > 0 ? catalogBundle.albums : ALBUMS;
-  const album = albumPool.find((a) => a.id === id) ?? albumPool[0];
+  const album = id ? albumPool.find((a) => a.id === id) ?? null : null;
+  if (!album) {
+    return (
+      <div style={{ paddingTop: 'calc(24px + env(safe-area-inset-top, 0px))' }}>
+        <div className="v-card" style={{ padding: 32, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+          <Disc3 size={30} color="var(--v-text-muted)" />
+          <h1 style={{ fontSize: 22, fontWeight: 600 }}>Album Not Found</h1>
+          <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', maxWidth: 420 }}>
+            This album is not present in your library or verified catalogue. Search open music sources or import your local release files.
+          </p>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+            <Link to="/search" className="v-btn v-btn--primary">Search Albums</Link>
+            <Link to="/local-music" className="v-btn v-btn--secondary">Local Music</Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
   const isSaved = savedAlbumIds.includes(album.id);
   const tracks = album.trackIds
     .map((tid) => getTrackById(tid))

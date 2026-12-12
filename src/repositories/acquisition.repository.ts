@@ -58,6 +58,34 @@ export async function syncDownloadHistoryToCloud(
   }
 }
 
+export async function fetchDownloadHistoryFromCloud(userId: string): Promise<DownloadHistoryEntry[]> {
+  const supabase = getOptionalSupabaseClient();
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('download_history')
+    .select('*')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false })
+    .limit(50);
+  if (error) {
+    logBackendError('acquisition.fetchHistory', error);
+    return [];
+  }
+  return (data ?? []).map((row) => ({
+    id: row.id,
+    taskId: row.download_task_id ?? row.id,
+    trackId: row.download_task_id ?? row.id,
+    title: row.track_title,
+    artistName: row.artist_name,
+    providerLabel: row.provider_key,
+    formatLabel: row.format_label,
+    finalStatus: row.final_status === 'completed' || row.final_status === 'cancelled' ? row.final_status : 'failed',
+    fileSizeBytes: row.file_size_bytes ?? null,
+    recordedAtIso: row.recorded_at,
+    errorMessage: row.error_detail ?? undefined,
+  }));
+}
+
 export async function syncQualityReportToCloud(params: {
   userId: string;
   trackExternalId: string;
@@ -74,6 +102,17 @@ export async function syncQualityReportToCloud(params: {
     params.report.encoder ? `encoder=${params.report.encoder}` : null,
     ...params.report.suspiciousReasons,
   ].filter(Boolean);
+  const notes = diagnosticParts.join(' | ');
+
+  if (params.sha256) {
+    const { data: existing } = await supabase
+      .from('quality_reports')
+      .select('id')
+      .eq('user_id', params.userId)
+      .ilike('diagnostic_notes', `%sha256=${params.sha256}%`)
+      .limit(1);
+    if (existing && existing.length > 0) return;
+  }
 
   const { error } = await supabase.from('quality_reports').insert({
     user_id: params.userId,
@@ -87,7 +126,7 @@ export async function syncQualityReportToCloud(params: {
     quality_tier: params.report.qualityTier,
     verified_by_signature: params.report.verifiedBySignature,
     suspicious_upsample: params.report.suspiciousUpsample,
-    diagnostic_notes: diagnosticParts.join(' | '),
+    diagnostic_notes: notes,
   });
 
   if (error) {

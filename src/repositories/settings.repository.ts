@@ -13,6 +13,9 @@ export interface HydratedUserSettings {
   eqState: Partial<EqualizerState>;
   playbackSnapshot?: Partial<CloudPlaybackSnapshot>;
   recentSearches?: string[];
+  followedArtistIds?: string[];
+  savedAlbumIds?: string[];
+  pinnedPlaylistIds?: string[];
 }
 
 export async function fetchUserSettingsFromDb(userId: string): Promise<HydratedUserSettings | null> {
@@ -33,7 +36,12 @@ export async function fetchUserSettingsFromDb(userId: string): Promise<HydratedU
   const iface = (data.interface_preferences ?? {}) as Record<string, unknown>;
   const notif = (data.notification_preferences ?? {}) as Record<string, unknown>;
 
-  const theme: ThemeId = data.theme === 'ember-glass' ? 'ember-glass' : 'velora-crimson';
+  const theme: ThemeId =
+    data.theme === 'ember-glass'
+      ? 'ember-glass'
+      : data.theme === 'velora-crimson'
+        ? 'velora-crimson'
+        : 'spotify-android';
 
   return {
     theme,
@@ -52,15 +60,17 @@ export async function fetchUserSettingsFromDb(userId: string): Promise<HydratedU
       },
       playback: {
         autoplay: playback.autoplay !== false,
-        crossfadeSec: typeof playback.crossfadeSec === 'number' ? playback.crossfadeSec : 3,
+        crossfadeSec: typeof playback.crossfadeSec === 'number' ? playback.crossfadeSec : 0,
         gaplessPlayback: playback.gaplessPlayback !== false,
         volumeNormalisation: Boolean(playback.volumeNormalisation),
         defaultQualityPreference:
           playback.defaultQualityPreference === 'Lossless (Demo)' ||
-          playback.defaultQualityPreference === 'Balanced (AAC/Opus)'
-            ? playback.defaultQualityPreference
-            : 'High Resolution (Demo)',
-        demoAudioSynthEnabled: playback.demoAudioSynthEnabled !== false,
+          playback.defaultQualityPreference === 'Lossless Preferred'
+            ? 'Lossless (Demo)'
+            : playback.defaultQualityPreference === 'Balanced (AAC/Opus)'
+              ? 'Balanced (AAC/Opus)'
+              : 'High Resolution (Demo)',
+        demoAudioSynthEnabled: false,
       },
       audioQuality: {
         preferLosslessBadges: audio.preferLosslessBadges !== false,
@@ -68,7 +78,18 @@ export async function fetchUserSettingsFromDb(userId: string): Promise<HydratedU
       },
       library: {
         defaultViewMode: iface.defaultViewMode === 'list' ? 'list' : 'grid',
-        showDemoItemsInLibrary: iface.showDemoItemsInLibrary !== false,
+        showDemoItemsInLibrary: false,
+      },
+      storage: {
+        maxDemoCacheMb:
+          typeof iface.maxDemoCacheMb === 'number' && iface.maxDemoCacheMb >= 128
+            ? iface.maxDemoCacheMb
+            : 512,
+      },
+      downloads: {
+        wifiOnlyPreference: iface.wifiOnlyPreference !== false,
+        preferredFormat:
+          iface.preferredFormat === 'AAC 320 (Demo)' ? 'AAC 320 (Demo)' : 'FLAC (Demo)',
       },
       notifications: {
         showActionToasts: notif.showActionToasts !== false,
@@ -107,6 +128,15 @@ export async function fetchUserSettingsFromDb(userId: string): Promise<HydratedU
     recentSearches: Array.isArray(iface.recentSearches)
       ? iface.recentSearches.filter((x): x is string => typeof x === 'string')
       : undefined,
+    followedArtistIds: Array.isArray(iface.followedArtistIds)
+      ? iface.followedArtistIds.filter((x): x is string => typeof x === 'string')
+      : undefined,
+    savedAlbumIds: Array.isArray(iface.savedAlbumIds)
+      ? iface.savedAlbumIds.filter((x): x is string => typeof x === 'string')
+      : undefined,
+    pinnedPlaylistIds: Array.isArray(iface.pinnedPlaylistIds)
+      ? iface.pinnedPlaylistIds.filter((x): x is string => typeof x === 'string')
+      : undefined,
   };
 }
 
@@ -117,9 +147,22 @@ export async function saveUserSettingsToDb(params: {
   eqState: EqualizerState;
   playbackSnapshot?: Partial<CloudPlaybackSnapshot>;
   recentSearches?: string[];
+  followedArtistIds?: string[];
+  savedAlbumIds?: string[];
+  pinnedPlaylistIds?: string[];
 }): Promise<void> {
   const supabase = getSupabaseClient();
-  const { userId, theme, settings, eqState, playbackSnapshot, recentSearches } = params;
+  const {
+    userId,
+    theme,
+    settings,
+    eqState,
+    playbackSnapshot,
+    recentSearches,
+    followedArtistIds,
+    savedAlbumIds,
+    pinnedPlaylistIds,
+  } = params;
 
   const { error } = await supabase.from('user_settings').upsert(
     {
@@ -165,9 +208,15 @@ export async function saveUserSettingsToDb(params: {
         compactDensity: settings.appearance.compactDensity,
         defaultViewMode: settings.library.defaultViewMode,
         showDemoItemsInLibrary: settings.library.showDemoItemsInLibrary,
+        maxDemoCacheMb: settings.storage.maxDemoCacheMb,
+        wifiOnlyPreference: settings.downloads.wifiOnlyPreference,
+        preferredFormat: settings.downloads.preferredFormat,
         saveListeningHistory: settings.privacy.saveListeningHistory,
         saveRecentSearches: settings.privacy.saveRecentSearches,
         ...(recentSearches ? { recentSearches: recentSearches.slice(0, 8) } : {}),
+        ...(followedArtistIds ? { followedArtistIds } : {}),
+        ...(savedAlbumIds ? { savedAlbumIds } : {}),
+        ...(pinnedPlaylistIds ? { pinnedPlaylistIds } : {}),
       } as unknown as NonNullable<Json>,
       notification_preferences: {
         showActionToasts: settings.notifications.showActionToasts,

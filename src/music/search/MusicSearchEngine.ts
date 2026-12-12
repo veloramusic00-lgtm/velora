@@ -69,7 +69,9 @@ function tokenMatchesWithTypo(token: string, targetWords: string[]): { matched: 
 
   for (const w of targetWords) {
     if (w === token) return { matched: true, exact: true };
-    if (w.includes(token) || token.includes(w)) return { matched: true, exact: false };
+    if (w.includes(token) || (w.length >= 3 && token.includes(w))) {
+      return { matched: true, exact: false };
+    }
     if (maxDist > 0 && Math.abs(w.length - token.length) <= maxDist) {
       if (damerauLevenshtein(token, w) <= maxDist) {
         return { matched: true, exact: false };

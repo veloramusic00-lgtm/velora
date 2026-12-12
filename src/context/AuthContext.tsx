@@ -56,12 +56,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let active = true;
-
-    void fetchCatalogBundle().then((bundle) => {
+    void fetchCatalogBundle(user?.id ?? null).then((bundle) => {
       if (active && bundle) {
         setCatalogBundle(bundle);
       }
     });
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
+
+  useEffect(() => {
+    let active = true;
 
     const supabase = getOptionalSupabaseClient();
     if (!supabase) {

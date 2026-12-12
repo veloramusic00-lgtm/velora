@@ -1,27 +1,40 @@
+import { Music } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { AlbumCard, ArtistCard, GenreCard, PlaylistCard } from '../../components/music/MediaCard';
 import { TrackRow } from '../../components/music/TrackRow';
+import { TrackListSkeleton } from '../../components/ui/Skeletons';
+import { useAppState } from '../../context/AppStateContext';
+import { useAuthContext } from '../../context/AuthContext';
 import { usePlayer } from '../../context/PlayerContext';
-import { ALBUMS, ARTISTS, GENRES } from '../../data/catalog';
+import { ALBUMS, ARTISTS, GENRES, GENRE_DISCOVERY_QUERIES } from '../../data/catalog';
+import { openMusicDiscoveryService } from '../../music/discovery/OpenMusicDiscoveryService';
+import type { Track } from '../../types/velora';
 
 export function ExplorePage() {
-  const { playlists } = usePlayer();
+  const { catalogBundle } = useAuthContext();
+  const { playlists, discoveredTracks, isLoadingDiscovery } = usePlayer();
+
+  const genres = catalogBundle?.genres && catalogBundle.genres.length > 0 ? catalogBundle.genres : GENRES;
+  const albums = catalogBundle?.albums && catalogBundle.albums.length > 0 ? catalogBundle.albums : ALBUMS;
+  const artists = catalogBundle?.artists && catalogBundle.artists.length > 0 ? catalogBundle.artists : ARTISTS;
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 26, paddingTop: 'calc(12px + env(safe-area-inset-top, 0px))' }}>
       <header>
         <h1 style={{ fontSize: 28, fontWeight: 600, letterSpacing: '-0.02em' }}>Explore</h1>
         <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', marginTop: 4 }}>
-          Curated genres, Hindi & English releases, and audiophile demonstration rooms.
+          Browse genres, live open-license audio streams, verified releases, and personal playlists.
         </p>
       </header>
 
       <section>
         <div className="v-section-head">
-          <h2 className="v-section-head__title">Genres & Moods</h2>
+          <h2 className="v-section-head__title">Genres &amp; Moods</h2>
           <Link to="/genres" className="v-section-head__link">All Genres</Link>
         </div>
         <div className="v-media-grid">
-          {GENRES.map((g) => (
+          {genres.map((g) => (
             <GenreCard key={g.id} genre={g} />
           ))}
         </div>
@@ -29,47 +42,76 @@ export function ExplorePage() {
 
       <section>
         <div className="v-section-head">
-          <h2 className="v-section-head__title">New Releases</h2>
-          <Link to="/new-releases" className="v-section-head__link">See All</Link>
+          <h2 className="v-section-head__title">Open-License Releases (Live Discovery)</h2>
+          <Link to="/trending" className="v-section-head__link">See All</Link>
         </div>
-        <div className="v-media-grid">
-          {ALBUMS.filter((a) => a.isNewRelease).map((alb) => (
-            <AlbumCard key={alb.id} album={alb} />
-          ))}
-        </div>
+        {isLoadingDiscovery && discoveredTracks.length === 0 ? (
+          <TrackListSkeleton rows={4} />
+        ) : discoveredTracks.length === 0 ? (
+          <div className="v-card" style={{ padding: 20, fontSize: 13, color: 'var(--v-text-secondary)' }}>
+            No open discovery tracks loaded yet. Search Audius or Internet Archive via <Link to="/acquire" style={{ color: 'var(--v-accent-soft)' }}>Acquire Music</Link>.
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {discoveredTracks.slice(0, 6).map((trk, i) => (
+              <TrackRow key={trk.id} track={trk} index={i} queueIds={discoveredTracks.map((x) => x.id)} />
+            ))}
+          </div>
+        )}
       </section>
 
-      <section>
-        <div className="v-section-head">
-          <h2 className="v-section-head__title">Curated Playlists</h2>
-        </div>
-        <div className="v-media-grid">
-          {playlists.map((pl) => (
-            <PlaylistCard key={pl.id} playlist={pl} />
-          ))}
-        </div>
-      </section>
+      {albums.length > 0 && (
+        <section>
+          <div className="v-section-head">
+            <h2 className="v-section-head__title">Catalogue Releases</h2>
+            <Link to="/new-releases" className="v-section-head__link">See All</Link>
+          </div>
+          <div className="v-media-grid">
+            {albums.map((alb) => (
+              <AlbumCard key={alb.id} album={alb} />
+            ))}
+          </div>
+        </section>
+      )}
 
-      <section>
-        <div className="v-section-head">
-          <h2 className="v-section-head__title">Featured Artists</h2>
-        </div>
-        <div className="v-media-grid">
-          {ARTISTS.map((art) => (
-            <ArtistCard key={art.id} artist={art} />
-          ))}
-        </div>
-      </section>
+      {playlists.length > 0 && (
+        <section>
+          <div className="v-section-head">
+            <h2 className="v-section-head__title">Playlists</h2>
+          </div>
+          <div className="v-media-grid">
+            {playlists.map((pl) => (
+              <PlaylistCard key={pl.id} playlist={pl} />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {artists.length > 0 && (
+        <section>
+          <div className="v-section-head">
+            <h2 className="v-section-head__title">Artists</h2>
+          </div>
+          <div className="v-media-grid">
+            {artists.map((art) => (
+              <ArtistCard key={art.id} artist={art} />
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }
 
 export function GenresPage() {
+  const { catalogBundle } = useAuthContext();
+  const genres = catalogBundle?.genres && catalogBundle.genres.length > 0 ? catalogBundle.genres : GENRES;
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20, paddingTop: 'calc(12px + env(safe-area-inset-top, 0px))' }}>
       <h1 style={{ fontSize: 28, fontWeight: 600 }}>Genres</h1>
       <div className="v-media-grid">
-        {GENRES.map((g) => (
+        {genres.map((g) => (
           <GenreCard key={g.id} genre={g} />
         ))}
       </div>
@@ -79,10 +121,57 @@ export function GenresPage() {
 
 export function GenreDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const { allTracks } = usePlayer();
-  const genre = GENRES.find((g) => g.id === id) ?? GENRES[0];
-  const tracks = allTracks.filter((t) => t.genreIds.includes(genre.id));
-  const albums = ALBUMS.filter((a) => a.genreIds.includes(genre.id));
+  const { catalogBundle } = useAuthContext();
+  const { settings } = useAppState();
+  const { allTracks, registerExternalTrack } = usePlayer();
+
+  const genres = catalogBundle?.genres && catalogBundle.genres.length > 0 ? catalogBundle.genres : GENRES;
+  const albums = catalogBundle?.albums ?? ALBUMS;
+  const genre = id ? genres.find((g) => g.id === id) ?? null : null;
+
+  const [liveTracks, setLiveTracks] = useState<Track[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!genre) return;
+    const querySpec = GENRE_DISCOVERY_QUERIES[genre.id] ?? { searchQuery: genre.name };
+    let cancelled = false;
+    setLoading(true);
+    void openMusicDiscoveryService
+      .fetchGenreTracks({
+        audiusGenre: querySpec.audiusGenre,
+        searchQuery: querySpec.searchQuery,
+        limit: 12,
+        offlineMode: settings.general.demoOfflineMode,
+      })
+      .then((res) => {
+        if (cancelled) return;
+        res.candidates.forEach((cand) => registerExternalTrack(cand));
+        setLiveTracks(res.tracks);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [genre, settings.general.demoOfflineMode, registerExternalTrack]);
+
+  if (!genre) {
+    return (
+      <div style={{ paddingTop: 'calc(24px + env(safe-area-inset-top, 0px))' }}>
+        <div className="v-card" style={{ padding: 32, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+          <Music size={30} color="var(--v-text-muted)" />
+          <h1 style={{ fontSize: 22, fontWeight: 600 }}>Genre Not Found</h1>
+          <Link to="/genres" className="v-btn v-btn--primary">View All Genres</Link>
+        </div>
+      </div>
+    );
+  }
+
+  const localMatching = allTracks.filter((t) => t.genreIds.includes(genre.id));
+  const combinedTracks = [...localMatching, ...liveTracks.filter((lt) => !localMatching.some((m) => m.id === lt.id))];
+  const genreAlbums = albums.filter((a) => a.genreIds.includes(genre.id));
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24, paddingTop: 'calc(12px + env(safe-area-inset-top, 0px))' }}>
@@ -101,19 +190,27 @@ export function GenreDetailPage() {
       </header>
 
       <section>
-        <h2 className="v-section-head__title" style={{ marginBottom: 12 }}>Tracks</h2>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {tracks.map((t, i) => (
-            <TrackRow key={t.id} track={t} index={i} queueIds={tracks.map((x) => x.id)} />
-          ))}
-        </div>
+        <h2 className="v-section-head__title" style={{ marginBottom: 12 }}>Tracks ({combinedTracks.length})</h2>
+        {loading && combinedTracks.length === 0 ? (
+          <TrackListSkeleton rows={5} />
+        ) : combinedTracks.length === 0 ? (
+          <div className="v-card" style={{ padding: 24, fontSize: 13, color: 'var(--v-text-secondary)' }}>
+            No tracks loaded for {genre.name} right now. Try searching in <Link to="/search" style={{ color: 'var(--v-accent-soft)' }}>Search</Link> or <Link to="/acquire" style={{ color: 'var(--v-accent-soft)' }}>Acquire Music</Link>.
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {combinedTracks.map((t, i) => (
+              <TrackRow key={t.id} track={t} index={i} queueIds={combinedTracks.map((x) => x.id)} />
+            ))}
+          </div>
+        )}
       </section>
 
-      {albums.length > 0 && (
+      {genreAlbums.length > 0 && (
         <section>
           <h2 className="v-section-head__title" style={{ marginBottom: 12 }}>Albums</h2>
           <div className="v-media-grid">
-            {albums.map((a) => (
+            {genreAlbums.map((a) => (
               <AlbumCard key={a.id} album={a} />
             ))}
           </div>
@@ -124,30 +221,41 @@ export function GenreDetailPage() {
 }
 
 export function CollectionListPage({ kind }: { kind: 'trending' | 'new-releases' }) {
-  const { allTracks } = usePlayer();
-  const albums =
-    kind === 'trending' ? ALBUMS.filter((a) => a.isTrending) : ALBUMS.filter((a) => a.isNewRelease);
+  const { catalogBundle } = useAuthContext();
+  const { allTracks, discoveredTracks, isLoadingDiscovery } = usePlayer();
+  const albums = (catalogBundle?.albums ?? ALBUMS).filter((a) =>
+    kind === 'trending' ? a.isTrending : a.isNewRelease
+  );
   const tracks =
-    kind === 'trending' ? allTracks.filter((t) => t.isTrending) : allTracks.filter((t) => t.isNewRelease);
+    discoveredTracks.length > 0
+      ? discoveredTracks
+      : allTracks.filter((t) => (kind === 'trending' ? t.isTrending : t.isNewRelease));
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24, paddingTop: 'calc(12px + env(safe-area-inset-top, 0px))' }}>
       <h1 style={{ fontSize: 28, fontWeight: 600 }}>
-        {kind === 'trending' ? 'Trending Now' : 'New Releases'}
+        {kind === 'trending' ? 'Trending Open Music' : 'New Releases & Discovery'}
       </h1>
-      <div className="v-media-grid">
-        {albums.map((a) => (
-          <AlbumCard key={a.id} album={a} />
-        ))}
-      </div>
-      <section>
-        <h2 className="v-section-head__title" style={{ marginBottom: 12 }}>Featured Tracks</h2>
+      {albums.length > 0 && (
+        <div className="v-media-grid">
+          {albums.map((a) => (
+            <AlbumCard key={a.id} album={a} />
+          ))}
+        </div>
+      )}
+      {isLoadingDiscovery && tracks.length === 0 ? (
+        <TrackListSkeleton rows={6} />
+      ) : tracks.length === 0 ? (
+        <div className="v-card" style={{ padding: 24, fontSize: 13, color: 'var(--v-text-secondary)' }}>
+          No tracks loaded right now. Search open providers in <Link to="/acquire" style={{ color: 'var(--v-accent-soft)' }}>Acquire Music</Link>.
+        </div>
+      ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {tracks.map((t, i) => (
             <TrackRow key={t.id} track={t} index={i} queueIds={tracks.map((x) => x.id)} />
           ))}
         </div>
-      </section>
+      )}
     </div>
   );
 }

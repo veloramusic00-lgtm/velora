@@ -5,6 +5,7 @@ interface ProgressSliderProps {
   ariaLabel: string;
   onChange: (next: number) => void;
   accentColor?: string;
+  disabled?: boolean;
 }
 
 export function ProgressSlider({
@@ -14,12 +15,13 @@ export function ProgressSlider({
   ariaLabel,
   onChange,
   accentColor = '#ffffff',
+  disabled = false,
 }: ProgressSliderProps) {
   const safeMax = Math.max(1, max);
   const clampedPct = Math.min(100, Math.max(0, (value / safeMax) * 100));
 
   return (
-    <div className="sp-slider">
+    <div className="sp-slider" style={{ opacity: disabled ? 0.55 : 1 }}>
       <div className="sp-slider__track">
         {typeof bufferedPct === 'number' && bufferedPct > 0 && (
           <div
@@ -47,9 +49,12 @@ export function ProgressSlider({
         min={0}
         max={safeMax}
         step={0.5}
+        disabled={disabled}
         value={Math.min(safeMax, Math.max(0, value))}
         aria-label={ariaLabel}
-        onChange={(e) => onChange(Number(e.target.value))}
+        onChange={(e) => {
+          if (!disabled) onChange(Number(e.target.value));
+        }}
       />
     </div>
   );

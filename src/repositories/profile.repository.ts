@@ -12,7 +12,7 @@ export function mapDbProfileToUserProfile(row: ProfileRow, email: string): UserP
     username: row.username ?? undefined,
     handle: row.username ? `@${row.username}` : `@${email.split('@')[0] || 'velora'}`,
     email,
-    avatarUrl: row.avatar_url || '/artwork/user-avatar.jpg',
+    avatarUrl: row.avatar_url || '',
     bio: row.bio ?? '',
     countryCode: row.country_code ?? undefined,
     accountMode: 'Supabase Account',

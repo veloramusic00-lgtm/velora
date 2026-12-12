@@ -128,7 +128,7 @@ export class LocalImporterService {
       );
 
       let suggestedMatch: MetadataMatchCandidate | null = null;
-      let resolvedArtworkUrl = rawTags.embeddedArtworkDataUrl ?? '/artwork/obsidian_resonance.jpg';
+      let resolvedArtworkUrl = rawTags.embeddedArtworkDataUrl ?? '';
 
       if (params.enrichOnlineMetadata) {
         try {
@@ -176,7 +176,7 @@ export class LocalImporterService {
         language: 'Instrumental',
         releaseYear: rawTags.year ? Number(rawTags.year.slice(0, 4)) || 2025 : 2025,
         trackNumber: rawTags.trackNumber,
-        waveformPeaks: Array.from({ length: 48 }, (_, idx) => 0.22 + ((idx * 17) % 72) / 100),
+        waveformPeaks: [],
         audioMetadata: {
           codec: qualityReport.reportedProperties.codec,
           bitDepth: bdNum ? `${bdNum} bit` : 'Native / Variable',

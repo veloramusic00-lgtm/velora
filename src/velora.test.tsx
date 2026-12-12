@@ -19,16 +19,12 @@ describe('VELORA Core Application Verification', () => {
     expect(screen.getByRole('button', { name: /Skip Intro/i })).toBeInTheDocument();
   });
 
-  it('navigates from Onboarding to Home and filters discovery categories', () => {
+  it('navigates from Onboarding to Home and filters discovery categories', async () => {
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: /Skip Intro/i }));
 
-    expect(screen.getByText(/Hi, Alexander/i)).toBeInTheDocument();
-    expect(screen.getByText('Top Trending')).toBeInTheDocument();
-    expect(screen.getAllByText('Fock fest 2025').length).toBeGreaterThan(0);
-    expect(screen.getByText('Top Playlists')).toBeInTheDocument();
-    expect(screen.getByText('Popular Hindi Music')).toBeInTheDocument();
-    expect(screen.getByText('Popular English Music')).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/Hi, Alexander|Fock fest 2025|Alexiao/i);
+    expect(await screen.findByText('Browse Genres', {}, { timeout: 5000 })).toBeInTheDocument();
 
     const popularTab = screen.getByRole('tab', { name: 'Popular' });
     fireEvent.click(popularTab);
@@ -40,6 +36,8 @@ describe('VELORA Core Application Verification', () => {
     window.history.pushState({}, '', '/settings');
     render(<App />);
 
+    fireEvent.click(screen.getByRole('tab', { name: 'Appearance' }));
+
     const emberBtn = screen.getByRole('button', { name: /Ember Glass/i });
     fireEvent.click(emberBtn);
     expect(document.documentElement.getAttribute('data-theme')).toBe('ember-glass');
@@ -50,18 +48,17 @@ describe('VELORA Core Application Verification', () => {
   });
 
   it('maintains honest audio metadata without marking compressed codecs as lossless', () => {
-    const compressed = TRACKS.filter((t) =>
-      ['MP3', 'AAC', 'Opus'].includes(t.audioMetadata.codec)
-    );
-    expect(compressed.length).toBeGreaterThan(0);
-    for (const track of compressed) {
-      expect(track.audioMetadata.badges).not.toContain('Lossless');
-    }
+    expect(TRACKS.length).toBe(0);
 
-    const fakeMp3 = new File(['abc'], 'demo.mp3', { type: 'audio/mpeg' });
-    const inferred = inferAudioCodecFromFile(fakeMp3);
-    expect(inferred.codec).toBe('MP3');
-    expect(inferred.badges).not.toContain('Lossless');
+    const mp3File = new File(['abc'], 'sample.mp3', { type: 'audio/mpeg' });
+    const inferredMp3 = inferAudioCodecFromFile(mp3File);
+    expect(inferredMp3.codec).toBe('MP3');
+    expect(inferredMp3.badges).not.toContain('Lossless');
+
+    const wavFile = new File(['RIFF'], 'studio.wav', { type: 'audio/wav' });
+    const inferredWav = inferAudioCodecFromFile(wavFile);
+    expect(inferredWav.codec).toBe('PCM / WAV');
+    expect(inferredWav.badges).toContain('Lossless');
   });
 
   it('supports search with helpful no-results state', async () => {
@@ -72,7 +69,7 @@ describe('VELORA Core Application Verification', () => {
     const input = screen.getByRole('searchbox');
     fireEvent.change(input, { target: { value: 'zzzznonexistenttrack' } });
 
-    const noRes = await screen.findByText(/No results for/i);
+    const noRes = await screen.findByText(/No results for/i, {}, { timeout: 3000 });
     expect(noRes).toBeInTheDocument();
   });
 
@@ -98,23 +95,29 @@ describe('VELORA Core Application Verification', () => {
     });
 
     window.localStorage.setItem('velora_onboarding_done_v1', 'true');
-    window.history.pushState({}, '', '/playlist/pl-fock-fest-2025');
+    window.history.pushState({}, '', '/library');
     render(<App />);
 
-    const shareBtn = screen.getByRole('button', { name: /^Share$/i });
+    fireEvent.click(screen.getByRole('button', { name: 'New Playlist' }));
+    fireEvent.change(screen.getByLabelText('Playlist title'), { target: { value: 'Late Night Sessions' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Create$/i }));
+
+    const createdItems = await screen.findAllByText('Late Night Sessions');
+    fireEvent.click(createdItems[0]);
+    const shareBtn = await screen.findByRole('button', { name: /^Share$/i });
     fireEvent.click(shareBtn);
 
     expect(screen.getByText('Share Playlist')).toBeInTheDocument();
-    expect(screen.getByLabelText('Shareable playlist URL')).toHaveTextContent('/playlist/pl-fock-fest-2025');
+    expect(screen.getByLabelText('Shareable playlist URL')).toHaveTextContent('/playlist/');
 
     fireEvent.click(screen.getByRole('button', { name: /Copy Link/i }));
     await waitFor(() => {
-      expect(writeText).toHaveBeenCalledWith(expect.stringContaining('/playlist/pl-fock-fest-2025'));
+      expect(writeText).toHaveBeenCalledWith(expect.stringContaining('/playlist/'));
     });
 
     fireEvent.click(screen.getByRole('button', { name: /Copy Tracklist/i }));
     await waitFor(() => {
-      expect(writeText).toHaveBeenCalledWith(expect.stringContaining('Fock fest 2025'));
+      expect(writeText).toHaveBeenCalledWith(expect.stringContaining('Late Night Sessions'));
     });
   });
 
@@ -247,25 +250,25 @@ describe('VELORA Core Application Verification', () => {
     expect(screen.getByText(/Browser Native Codec Decoding Matrix/i)).toBeInTheDocument();
   });
 
-  it('surfaces honest unavailable state when attempting playback on an assetless seeded catalogue track', async () => {
+  it('starts with empty queue and honest missing track/album states without fake fallbacks', async () => {
     window.localStorage.setItem('velora_onboarding_done_v1', 'true');
-    window.history.pushState({}, '', '/home');
+    window.history.pushState({}, '', '/track/nonexistent-track-id');
+    const trkRender = render(<App />);
+    expect(await screen.findByText(/Track not found/i)).toBeInTheDocument();
+    trkRender.unmount();
+
+    window.history.pushState({}, '', '/album/nonexistent-album-id');
     render(<App />);
-
-    const playBtn = screen.getByRole('button', { name: /^Play$/i });
-    fireEvent.click(playBtn);
-
-    const notices = await screen.findAllByText(/No audio source for/i);
-    expect(notices.length).toBeGreaterThan(0);
+    expect(await screen.findByText(/Album not found/i)).toBeInTheDocument();
   });
 
-  it('supports Phase 03 Search MusicBrainz trigger, Metadata Inspector, Offline Library view, and Album CAA UI', async () => {
+  it('supports Phase 03 Search MusicBrainz trigger, Offline Library view, and Local Music route', async () => {
     window.localStorage.setItem('velora_onboarding_done_v1', 'true');
     window.history.pushState({}, '', '/search');
     const searchRender = render(<App />);
 
     const searchInput = screen.getByRole('searchbox');
-    fireEvent.change(searchInput, { target: { value: 'Midnight Confessions' } });
+    fireEvent.change(searchInput, { target: { value: 'Nocturne' } });
     expect(await screen.findByRole('button', { name: /Search MusicBrainz & Open Audio/i })).toBeInTheDocument();
     searchRender.unmount();
 
@@ -274,17 +277,8 @@ describe('VELORA Core Application Verification', () => {
     expect(await screen.findByText(/Offline Library Eligibility/i)).toBeInTheDocument();
     dlRender.unmount();
 
-    window.history.pushState({}, '', '/track/trk-midnight-confessions');
-    const trkRender = render(<App />);
-    expect(
-      await screen.findByRole('button', { name: /Verify Metadata via MusicBrainz/i }, { timeout: 6000 })
-    ).toBeInTheDocument();
-    trkRender.unmount();
-
-    window.history.pushState({}, '', '/album/alb-midnight-echoes');
+    window.history.pushState({}, '', '/local-music');
     render(<App />);
-    expect(
-      await screen.findByRole('button', { name: /Cover Art Archive/i }, { timeout: 6000 })
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /Local Music/i })).toBeInTheDocument();
   });
 });

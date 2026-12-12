@@ -46,7 +46,8 @@ export function AudioCentrePage() {
     activeBackendInfo,
     selectAudioBackend,
   } = usePlayer();
-  const tab = (searchParams.get('tab') as AudioTab) || 'eq';
+  const rawTab = (searchParams.get('tab') as AudioTab) || 'eq';
+  const tab = rawTab === 'presets' ? 'eq' : rawTab;
 
   const selectTab = (next: AudioTab) => {
     setSearchParams({ tab: next });
@@ -64,13 +65,12 @@ export function AudioCentrePage() {
       <div className="v-hscroll" role="tablist" aria-label="Audio Control Centre tabs" style={{ gap: 8 }}>
         {(
           [
-            ['eq', 'Equalizer'],
+            ['eq', 'Equalizer & Presets'],
             ['parametric', 'Parametric EQ'],
             ['visualizer', 'Visualizer'],
             ['settings', 'Playback & DSP'],
             ['devices', 'Output Devices'],
             ['dac', 'DAC Information'],
-            ['presets', 'EQ Presets'],
             ['test', 'Preference Test'],
           ] as const
         ).map(([id, label]) => (
@@ -88,7 +88,6 @@ export function AudioCentrePage() {
       </div>
 
       {tab === 'eq' && <EqualizerPanel showPresetsSection={true} />}
-      {tab === 'presets' && <EqualizerPanel showPresetsSection={true} />}
       {tab === 'parametric' && <ParametricEqPanel />}
 
       {tab === 'visualizer' && (
@@ -306,8 +305,11 @@ export function AudioCentrePage() {
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
                       <strong style={{ fontSize: 13 }}>{b.label}</strong>
-                      <span className="v-badge">
-                        {b.bitPerfectVerified ? 'Bit-Perfect' : b.available ? 'Active Runtime' : 'Unavailable'}
+                      <span
+                        className="v-badge"
+                        style={{ color: selected ? 'var(--v-accent-soft)' : undefined }}
+                      >
+                        {selected ? 'Active' : b.bitPerfectVerified ? 'Bit-Perfect' : b.available ? 'Available' : 'Unavailable'}
                       </span>
                     </div>
                     <p style={{ fontSize: 11, color: 'var(--v-text-secondary)', marginTop: 4, lineHeight: 1.4 }}>

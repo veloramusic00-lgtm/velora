@@ -1,3 +1,4 @@
+import { getOptionalSupabaseClient } from '../../../lib/supabase';
 import { createMusicError } from '../../errors/musicErrors';
 import { MetadataCache } from '../cache/MetadataCache';
 import type {
@@ -109,6 +110,7 @@ function mapReleaseType(
 export class MusicBrainzProvider {
   private readonly baseUrl: string;
   private readonly fetchFn: typeof fetch;
+  private readonly usesCustomFetch: boolean;
   private readonly scheduler: RateLimitedScheduler;
   private readonly recordingCache: MetadataCache<NormalizedRecordingMetadata[]>;
   private readonly releaseCache: MetadataCache<NormalizedReleaseInfo & { tracks?: NormalizedRecordingMetadata[] }>;
@@ -116,6 +118,7 @@ export class MusicBrainzProvider {
 
   constructor(config: MusicBrainzProviderConfig = {}) {
     this.baseUrl = (config.baseUrl ?? 'https://musicbrainz.org/ws/2').replace(/\/$/, '');
+    this.usesCustomFetch = Boolean(config.fetchFn);
     this.fetchFn = config.fetchFn ?? fetch.bind(globalThis);
     this.scheduler = new RateLimitedScheduler({
       providerName: 'MusicBrainz',
@@ -350,6 +353,23 @@ export class MusicBrainzProvider {
 
   private async requestJson<T>(path: string, signal?: AbortSignal): Promise<T> {
     return this.scheduler.schedule(async (attemptSignal) => {
+      // Route browser calls through deployed Supabase `metadata-proxy` Edge Function so server User-Agent is sent reliably
+      if (!this.usesCustomFetch) {
+        const supabase = getOptionalSupabaseClient();
+        if (supabase) {
+          try {
+            const { data, error } = await supabase.functions.invoke<T>('metadata-proxy', {
+              body: { provider: 'musicbrainz', path },
+            });
+            if (!error && data && typeof data === 'object' && !('error' in (data as Record<string, unknown>))) {
+              return data;
+            }
+          } catch {
+            // Fall through to direct fetch when Edge Function unreachable
+          }
+        }
+      }
+
       let response: Response;
       try {
         response = await this.fetchFn(`${this.baseUrl}${path}`, {

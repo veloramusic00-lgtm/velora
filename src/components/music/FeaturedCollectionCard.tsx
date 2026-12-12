@@ -10,10 +10,11 @@ interface FeaturedCollectionCardProps {
 
 export function FeaturedCollectionCard({ playlist }: FeaturedCollectionCardProps) {
   const navigate = useNavigate();
-  const { currentTrack, isPlaying, playTrack, togglePlayPause, isLiked, toggleLike } =
+  const { currentTrack, isPlaying, playTrack, togglePlayPause, isLiked, toggleLike, getTrackById } =
     usePlayer();
 
   const leadTrackId = playlist.trackIds[0];
+  const leadTrack = leadTrackId ? getTrackById(leadTrackId) : undefined;
   const isCollectionPlaying = Boolean(currentTrack && playlist.trackIds.includes(currentTrack.id) && isPlaying);
   const liked = leadTrackId ? isLiked(leadTrackId) : false;
 
@@ -149,22 +150,22 @@ export function FeaturedCollectionCard({ playlist }: FeaturedCollectionCardProps
             </div>
           </button>
 
-          <button
-            type="button"
-            className="v-icon-btn"
-            style={{ width: 42, height: 42, minWidth: 42, minHeight: 42 }}
-            aria-label={liked ? `Remove ${playlist.title} from favourites` : `Favourite ${playlist.title}`}
-            aria-pressed={liked}
-            onClick={() => {
-              if (leadTrackId) toggleLike(leadTrackId);
-            }}
-          >
-            <Heart
-              size={17}
-              fill={liked ? 'var(--v-accent)' : 'none'}
-              color={liked ? 'var(--v-accent)' : 'currentColor'}
-            />
-          </button>
+          {leadTrackId && (
+            <button
+              type="button"
+              className="v-icon-btn"
+              style={{ width: 42, height: 42, minWidth: 42, minHeight: 42 }}
+              aria-label={liked ? `Remove ${leadTrack?.title ?? playlist.title} from favourites` : `Favourite ${leadTrack?.title ?? playlist.title}`}
+              aria-pressed={liked}
+              onClick={() => toggleLike(leadTrackId)}
+            >
+              <Heart
+                size={17}
+                fill={liked ? 'var(--v-accent)' : 'none'}
+                color={liked ? 'var(--v-accent)' : 'currentColor'}
+              />
+            </button>
+          )}
         </div>
       </article>
     </div>

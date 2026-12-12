@@ -176,6 +176,12 @@ export function SharePlaylistModal({
           </div>
         )}
 
+        {!isOwnedUserPlaylist && !playlist.dbId && (
+          <div className="v-card" style={{ padding: 10, fontSize: 12, color: 'var(--v-warning)' }}>
+            This playlist is stored only in your local browser session. Sign in to generate cloud-accessible public or unlisted links across devices.
+          </div>
+        )}
+
         <div
           className="v-input"
           aria-label="Shareable playlist URL"

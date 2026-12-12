@@ -34,6 +34,7 @@ export function DesktopBottomPlayer() {
     isLoadingAudio,
     isBuffering,
     playbackError,
+    isSeekable,
     positionSec,
     durationSec,
     volume,
@@ -125,7 +126,14 @@ export function DesktopBottomPlayer() {
           </button>
           <button
             type="button"
-            onClick={() => navigate(`/artist/${currentTrack.artistId}`)}
+            onClick={() => {
+              const hasArtistPage =
+                Boolean(currentTrack.artistId) &&
+                !currentTrack.artistId.startsWith('local') &&
+                !currentTrack.artistId.startsWith('ext') &&
+                currentTrack.artistId !== 'artist-unknown';
+              navigate(hasArtistPage ? `/artist/${currentTrack.artistId}` : `/track/${currentTrack.id}`);
+            }}
             style={{
               display: 'block',
               maxWidth: '100%',
@@ -219,9 +227,12 @@ export function DesktopBottomPlayer() {
             aria-label="Playback position"
             min={0}
             max={safeDur}
-            value={positionSec}
-            onChange={(e) => seekTo(Number(e.target.value))}
-            style={{ flex: 1, accentColor: 'var(--v-accent)', height: 4, cursor: 'pointer' }}
+            disabled={!isSeekable || durationSec <= 0}
+            value={Math.min(safeDur, positionSec)}
+            onChange={(e) => {
+              if (isSeekable) seekTo(Number(e.target.value));
+            }}
+            style={{ flex: 1, accentColor: 'var(--v-accent)', height: 4, cursor: isSeekable ? 'pointer' : 'not-allowed', opacity: isSeekable ? 1 : 0.55 }}
           />
           <span className="tabular-nums" style={{ fontSize: 11, color: 'var(--v-text-muted)', minWidth: 38 }}>
             -{formatDuration(remaining)}

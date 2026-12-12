@@ -1,7 +1,15 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
 import { App } from '../../App';
+import { TrackRow } from '../../components/music/TrackRow';
+import { AppStateProvider } from '../../context/AppStateContext';
+import { AuthProvider } from '../../context/AuthContext';
+import { PlayerProvider } from '../../context/PlayerContext';
+import { ThemeProvider } from '../../context/ThemeContext';
 import { TRACKS } from '../../data/catalog';
+import { executeCatalogueSearch } from '../../music/search/MusicSearchEngine';
+import type { Track } from '../../types/velora';
 import { normalizeBackendError } from '../../lib/supabase/errors';
 import { DownloadManager } from '../../music/downloads/DownloadManager';
 import { DownloadPersistence } from '../../music/downloads/DownloadPersistence';
@@ -222,8 +230,48 @@ describe('VELORA Phase 06 Master Integration, Security, Recovery & Accessibility
     const romanSim = computeStringSimilarity('Raat Ki Galiyan', 'raat ki galiyan');
     expect(romanSim).toBe(1);
 
-    const hindiCatalogTracks = TRACKS.filter((t) => t.language === 'Hindi');
-    expect(hindiCatalogTracks.length).toBeGreaterThan(0);
+    expect(TRACKS.length).toBe(0);
+
+    const sampleHindi: Track = {
+      id: 'trk-hindi-sample',
+      title: 'Tum Hi Ho (तुम ही हो)',
+      artistId: 'art-hindi',
+      artistName: 'Arijit Singh',
+      albumId: 'alb-hindi',
+      albumTitle: 'Aashiqui 2',
+      durationSec: 262,
+      trackNumber: 1,
+      genreIds: ['indian-classical'],
+      language: 'Hindi',
+      releaseYear: 2013,
+      waveformPeaks: [],
+      artworkUrl: '/artwork/indian-classical-sitar.jpg',
+      sourceKind: 'local-file',
+      lyrics: [],
+      audioMetadata: {
+        codec: 'FLAC',
+        bitDepth: '16-bit',
+        sampleRate: '44.1 kHz',
+        bitrate: '920 kbps',
+        fileSize: '28 MB',
+        audioSource: 'Local File',
+        playbackFormat: 'FLAC',
+        sampleRateHz: 44100,
+        bitDepthNum: 16,
+        channels: 2,
+        isDemonstration: false,
+        badges: ['FLAC', 'Lossless'],
+      },
+    };
+
+    const res = executeCatalogueSearch('तुम ही हो', {
+      tracks: [sampleHindi],
+      artists: [],
+      albums: [],
+      genres: [],
+      playlists: [],
+    });
+    expect(res.songs[0]?.track.id).toBe('trk-hindi-sample');
   });
 
   it('handles AudioEngine destroy lifecycle cleanly and preserves skip-link + main landmarks in UI', () => {
@@ -247,9 +295,51 @@ describe('VELORA Phase 06 Master Integration, Security, Recovery & Accessibility
     homeView.unmount();
 
     // Verify TrackRow play button artwork wrapper has pointer-events: none
-    window.history.pushState({}, '', '/library?tab=songs');
-    render(<App />);
-    const playBtns = screen.getAllByRole('button', { name: /Play Midnight Confessions/i });
+    const rowTrack: Track = {
+      id: 'trk-row-test',
+      title: 'Nocturnal Resonance',
+      artistId: 'art-row',
+      artistName: 'Test Ensemble',
+      albumId: 'alb-row',
+      albumTitle: 'Studio Tests',
+      durationSec: 180,
+      trackNumber: 1,
+      genreIds: ['acoustic'],
+      language: 'English',
+      releaseYear: 2025,
+      waveformPeaks: [],
+      artworkUrl: '/artwork/acoustic-guitar.jpg',
+      sourceKind: 'local-file',
+      lyrics: [],
+      audioMetadata: {
+        codec: 'WAV',
+        bitDepth: '24-bit',
+        sampleRate: '48 kHz',
+        bitrate: '2304 kbps',
+        fileSize: '48 MB',
+        audioSource: 'Local File',
+        playbackFormat: 'WAV',
+        sampleRateHz: 48000,
+        bitDepthNum: 24,
+        channels: 2,
+        isDemonstration: false,
+        badges: ['WAV', 'Lossless', 'High Resolution'],
+      },
+    };
+    render(
+      <MemoryRouter>
+        <ThemeProvider>
+          <AuthProvider>
+            <AppStateProvider>
+              <PlayerProvider>
+                <TrackRow track={rowTrack} index={0} queueIds={[rowTrack.id]} />
+              </PlayerProvider>
+            </AppStateProvider>
+          </AuthProvider>
+        </ThemeProvider>
+      </MemoryRouter>
+    );
+    const playBtns = screen.getAllByRole('button', { name: /Play Nocturnal Resonance/i });
     expect(
       playBtns.some((btn) => btn.querySelector('span[style*="pointer-events: none"]') !== null)
     ).toBe(true);

@@ -1,10 +1,11 @@
-import { CheckCircle2, Download, Heart, Info, ListPlus, Mic2, Play, Sparkles } from 'lucide-react';
+import { CheckCircle2, Disc3, Download, Heart, Info, ListPlus, Mic2, Play, Sparkles } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArtworkImage } from '../../components/ui/ArtworkImage';
 import { QualityBadge } from '../../components/ui/QualityBadge';
 import { usePlayer } from '../../context/PlayerContext';
 import { metadataResolver } from '../../music/metadata/services/MetadataResolver';
+import type { IdentificationOutcome } from '../../music/identification/TrackIdentifier';
 import type { MetadataMatchCandidate } from '../../music/metadata/types/metadata.types';
 import { evaluateOfflineEligibility } from '../../music/offline/OfflineEligibility';
 import { formatDuration } from '../../utils/format';
@@ -18,8 +19,9 @@ export function TrackDetailPage() {
     addToQueue,
     isLiked,
     toggleLike,
-    setLyricsOpen,
-    setAudioInfoOpen,
+    openLyricsForTrack,
+    openAudioInfoForTrack,
+    applyVerifiedMetadataToLocalTrack,
     downloadTrackOffline,
     offlineAssets,
   } = usePlayer();
@@ -27,12 +29,39 @@ export function TrackDetailPage() {
 
   const [checkingMb, setCheckingMb] = useState(false);
   const [mbCandidate, setMbCandidate] = useState<MetadataMatchCandidate | null>(null);
+  const [mbOutcome, setMbOutcome] = useState<IdentificationOutcome | null>(null);
   const [mbStatusText, setMbStatusText] = useState<string | null>(null);
 
-  const track = allTracks.find((t) => t.id === id) ?? allTracks[0];
-  if (!track) return null;
+  const track = id ? allTracks.find((t) => t.id === id) ?? null : null;
+  if (!track) {
+    return (
+      <div style={{ paddingTop: 'calc(24px + env(safe-area-inset-top, 0px))' }}>
+        <div className="v-card" style={{ padding: 32, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+          <Disc3 size={30} color="var(--v-text-muted)" />
+          <h1 style={{ fontSize: 22, fontWeight: 600 }}>Track Not Found</h1>
+          <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', maxWidth: 420 }}>
+            This track is not loaded in your active library session. Open Music Search or Local Music Importer to load playable audio.
+          </p>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+            <Link to="/search" className="v-btn v-btn--primary">Search Music</Link>
+            <Link to="/local-music" className="v-btn v-btn--secondary">Local Music</Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
   const liked = isLiked(track.id);
   const isOfflineSaved = offlineAssets.some((a) => a.trackId === track.id);
+  const hasArtistEntity =
+    Boolean(track.artistId) &&
+    !track.artistId.startsWith('local') &&
+    !track.artistId.startsWith('ext') &&
+    track.artistId !== 'artist-unknown';
+  const hasAlbumEntity =
+    Boolean(track.albumId) &&
+    !track.albumId.startsWith('local') &&
+    !track.albumId.startsWith('ext') &&
+    track.albumId !== 'standalone';
 
   const eligibility = evaluateOfflineEligibility({
     trackId: track.id,
@@ -60,6 +89,32 @@ export function TrackDetailPage() {
         durationSec: track.durationSec,
       });
       setMbCandidate(outcome.bestMatch);
+      if (outcome.bestMatch) {
+        setMbOutcome({
+          fileMetadata: {
+            format: track.audioMetadata.playbackFormat || 'Unknown',
+            codec: track.audioMetadata.codec || 'Unknown',
+            container: track.audioMetadata.playbackFormat || 'Unknown',
+            sampleRateHz: track.audioMetadata.sampleRateHz ?? null,
+            bitDepth: track.audioMetadata.bitDepthNum ?? null,
+            channels: track.audioMetadata.channels ?? null,
+            bitrateKbps: null,
+            durationSec: track.durationSec,
+            isLossless: track.audioMetadata.badges.includes('Lossless'),
+            verifiedBySignature: Boolean(track.audioMetadata.verifiedBySignature),
+            badges: track.audioMetadata.badges,
+            notes: track.audioMetadata.notes ?? '',
+          },
+          hints: { title: track.title, artist: track.artistName },
+          bestMatch: outcome.bestMatch,
+          candidates: outcome.candidates,
+          artwork: null,
+          verificationStatus: outcome.bestMatch.status,
+          requiresManualReview: outcome.bestMatch.confidence < 0.72,
+        });
+      } else {
+        setMbOutcome(null);
+      }
       if (!outcome.bestMatch) {
         setMbStatusText('No MusicBrainz match found for this track.');
       }
@@ -83,11 +138,19 @@ export function TrackDetailPage() {
           </span>
           <h1 style={{ fontSize: 30, fontWeight: 700 }}>{track.title}</h1>
           <div style={{ fontSize: 14, color: 'var(--v-text-secondary)' }}>
-            <Link to={`/artist/${track.artistId}`} style={{ color: 'var(--v-text-primary)', fontWeight: 600 }}>
-              {track.artistName}
-            </Link>
+            {hasArtistEntity ? (
+              <Link to={`/artist/${track.artistId}`} style={{ color: 'var(--v-text-primary)', fontWeight: 600 }}>
+                {track.artistName}
+              </Link>
+            ) : (
+              <span style={{ color: 'var(--v-text-primary)', fontWeight: 600 }}>{track.artistName}</span>
+            )}
             <span> • </span>
-            <Link to={`/album/${track.albumId}`}>{track.albumTitle}</Link>
+            {hasAlbumEntity ? (
+              <Link to={`/album/${track.albumId}`}>{track.albumTitle}</Link>
+            ) : (
+              <span>{track.albumTitle}</span>
+            )}
             <span> • </span>
             <span className="tabular-nums">{formatDuration(track.durationSec)}</span>
           </div>
@@ -95,7 +158,6 @@ export function TrackDetailPage() {
             {track.audioMetadata.badges.map((b) => (
               <QualityBadge key={b} badge={b} />
             ))}
-            {track.audioMetadata.isDemonstration && <QualityBadge badge="Demo" />}
             {isOfflineSaved && (
               <span className="v-badge" style={{ color: 'var(--v-accent-soft)' }}>
                 <CheckCircle2 size={12} style={{ marginRight: 4 }} /> Saved Offline
@@ -116,20 +178,14 @@ export function TrackDetailPage() {
             <button
               type="button"
               className="v-btn v-btn--secondary"
-              onClick={() => {
-                playTrack(track.id);
-                setLyricsOpen(true);
-              }}
+              onClick={() => openLyricsForTrack(track.id)}
             >
               <Mic2 size={16} /> Lyrics
             </button>
             <button
               type="button"
               className="v-btn v-btn--secondary"
-              onClick={() => {
-                playTrack(track.id);
-                setAudioInfoOpen(true);
-              }}
+              onClick={() => openAudioInfoForTrack(track.id)}
             >
               <Info size={16} /> Technical Audio
             </button>
@@ -188,12 +244,24 @@ export function TrackDetailPage() {
         </dl>
 
         {mbCandidate && (
-          <div className="v-glass" style={{ padding: 12, borderRadius: 12, fontSize: 12, color: 'var(--v-text-secondary)' }}>
-            <strong style={{ color: 'var(--v-text-primary)' }}>
-              MusicBrainz Match ({Math.round(mbCandidate.confidence * 100)}%):
-            </strong>{' '}
-            {mbCandidate.recording.title} by {mbCandidate.recording.artistName}
-            {mbCandidate.matchReasons.length > 0 ? ` — ${mbCandidate.matchReasons.join(', ')}` : ''}
+          <div className="v-glass" style={{ padding: 12, borderRadius: 12, fontSize: 12, color: 'var(--v-text-secondary)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+            <div>
+              <strong style={{ color: 'var(--v-text-primary)' }}>
+                MusicBrainz Match ({Math.round(mbCandidate.confidence * 100)}%):
+              </strong>{' '}
+              {mbCandidate.recording.title} by {mbCandidate.recording.artistName}
+              {mbCandidate.matchReasons.length > 0 ? ` — ${mbCandidate.matchReasons.join(', ')}` : ''}
+            </div>
+            {track.sourceKind === 'local-file' && mbOutcome && (
+              <button
+                type="button"
+                className="v-btn v-btn--secondary"
+                style={{ minHeight: 32, padding: '0 12px', fontSize: 12 }}
+                onClick={() => applyVerifiedMetadataToLocalTrack(track.id, mbOutcome)}
+              >
+                Apply to Local Track
+              </button>
+            )}
           </div>
         )}
         {mbStatusText && (

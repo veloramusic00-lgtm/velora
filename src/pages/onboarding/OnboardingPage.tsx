@@ -56,11 +56,7 @@ export function OnboardingPage() {
   };
 
   const handleStartClick = () => {
-    if (slideIndex < SLIDES.length - 1 && stage === 'welcome') {
-      setStage('auth');
-    } else {
-      setStage('auth');
-    }
+    setStage('auth');
   };
 
   const toggleGenre = (genreName: string) => {
@@ -77,7 +73,7 @@ export function OnboardingPage() {
     setAuthError('');
     updateProfile({
       displayName: asGuest ? 'Listener' : nameInput.trim(),
-      accountMode: asGuest ? 'Local Guest' : 'Local Demo Profile',
+      accountMode: asGuest ? 'Local Guest' : 'Local Profile',
     });
     setStage('preferences');
   };
@@ -299,26 +295,30 @@ export function OnboardingPage() {
                   Sign in with your VELORA account or Google to sync your library across devices, or continue locally as a guest.
                 </p>
 
-                {supabaseReady && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                    <button
-                      type="button"
-                      className="v-btn v-btn--primary"
-                      style={{ flex: '1 1 160px' }}
-                      onClick={() => navigate('/auth', { state: { mode: 'signin', from: '/home' } })}
-                    >
-                      Sign In / Create Account
-                    </button>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="v-btn v-btn--primary"
+                    style={{ flex: '1 1 160px' }}
+                    onClick={() => navigate('/auth', { state: { mode: 'signin', from: '/home' } })}
+                  >
+                    Sign In / Create Account
+                  </button>
+                  {supabaseReady && (
                     <button
                       type="button"
                       className="v-btn v-btn--secondary"
                       style={{ flex: '1 1 160px' }}
-                      onClick={() => void signInWithGoogle('/home')}
+                      onClick={() => {
+                        void signInWithGoogle('/home').then((err) => {
+                          if (err) setAuthError(err);
+                        });
+                      }}
                     >
                       Continue with Google
                     </button>
-                  </div>
-                )}
+                  )}
+                </div>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <label htmlFor="velora-listener-name" style={{ fontSize: 13, fontWeight: 500 }}>
@@ -328,12 +328,12 @@ export function OnboardingPage() {
                     id="velora-listener-name"
                     type="text"
                     className={`v-input ${authError ? 'v-input--invalid' : ''}`}
-                    value={nameInput}
+                    value={nameInput === 'Listener' ? '' : nameInput}
                     onChange={(e) => {
                       setNameInput(e.target.value);
                       if (authError) setAuthError('');
                     }}
-                    placeholder="e.g. Alexander"
+                    placeholder="Your listener name"
                   />
                   {authError && (
                     <span role="alert" style={{ fontSize: 12, color: 'var(--v-error)' }}>

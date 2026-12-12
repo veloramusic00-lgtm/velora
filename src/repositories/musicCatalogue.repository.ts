@@ -64,6 +64,55 @@ export async function attachAccessibleAudioAssetsToTracks(
   );
 }
 
+export async function ensureOpenTrackInSupabase(track: Track): Promise<string | null> {
+  const supabase = getOptionalSupabaseClient();
+  if (!supabase || !track.id || track.audioMetadata?.isDemonstration) {
+    return null;
+  }
+
+  const sourceLabel = (track.audioMetadata?.audioSource ?? '').toLowerCase();
+  const providerKey =
+    track.id.startsWith('audius-') || sourceLabel.includes('audius')
+      ? 'audius'
+      : track.id.startsWith('ia-') || sourceLabel.includes('internet archive')
+        ? 'internet-archive'
+        : track.id.startsWith('jamendo-') || sourceLabel.includes('jamendo')
+          ? 'jamendo'
+          : track.audioUrl
+            ? 'authorized-https'
+            : null;
+
+  const { data, error } = await supabase.rpc('upsert_open_track_record', {
+    p_slug: track.id,
+    p_title: track.title,
+    p_artist_display_name: track.artistName,
+    p_duration_seconds: Math.max(1, Math.round(track.durationSec || 1)),
+    p_artwork_url: track.artworkUrl || undefined,
+    p_language: track.language || 'English',
+    p_genre_slugs: track.genreIds ?? [],
+    p_audio_metadata: {
+      codec: track.audioMetadata.codec,
+      playbackFormat: track.audioMetadata.playbackFormat,
+      container: track.audioMetadata.playbackFormat,
+      bitrate: track.audioMetadata.bitrate,
+      sampleRate: track.audioMetadata.sampleRate,
+      bitDepth: track.audioMetadata.bitDepth,
+      audioSource: track.audioMetadata.audioSource,
+      badges: track.audioMetadata.badges,
+      isDemonstration: false,
+    },
+    p_isrc: track.isrc ?? undefined,
+    p_provider: providerKey ?? undefined,
+    p_audio_url: track.audioUrl ?? undefined,
+  });
+
+  if (error) {
+    logBackendError('userLibrary.ensureOpenTrack', error);
+    return null;
+  }
+  return typeof data === 'string' ? data : null;
+}
+
 export async function recordUserLibraryAssociation(params: {
   userId: string;
   trackUuid?: string | null;

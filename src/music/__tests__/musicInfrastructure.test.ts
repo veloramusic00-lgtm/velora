@@ -240,14 +240,47 @@ describe('Phase 03 Cover Art Archive & Artwork Caching', () => {
 });
 
 describe('Phase 03 Multi-Script Ranked Search & Identification', () => {
+  const baseTrack: Track = {
+    id: 'trk-raat-ke-sur',
+    title: 'Raat Ke Sur',
+    artistId: 'art-studio',
+    artistName: 'Studio Acoustic Ensemble',
+    albumId: 'alb-night-sessions',
+    albumTitle: 'Night Sessions',
+    durationSec: 215,
+    trackNumber: 1,
+    genreIds: ['acoustic'],
+    language: 'Hindi',
+    releaseYear: 2024,
+    waveformPeaks: [],
+    artworkUrl: '/artwork/acoustic-guitar.jpg',
+    sourceKind: 'local-file',
+    lyrics: [],
+    audioMetadata: {
+      codec: 'FLAC',
+      bitDepth: '24-bit',
+      sampleRate: '48 kHz',
+      bitrate: '1620 kbps',
+      fileSize: '40 MB',
+      audioSource: 'Local File',
+      playbackFormat: 'FLAC',
+      sampleRateHz: 48000,
+      bitDepthNum: 24,
+      channels: 2,
+      isDemonstration: false,
+      badges: ['FLAC', 'Lossless', 'High Resolution'],
+    },
+  };
+
   const customTracks: Track[] = [
-    ...TRACKS,
+    baseTrack,
     {
-      ...TRACKS[0],
+      ...baseTrack,
       id: 'trk-tum-hi-ho',
       title: 'Tum Hi Ho (तुम ही हो)',
       artistId: 'art-arijit',
       artistName: 'Arijit Singh',
+      albumId: 'alb-aashiqui-2',
       albumTitle: 'Aashiqui 2',
       language: 'Hindi',
       sourceKind: 'local-file',
@@ -273,14 +306,14 @@ describe('Phase 03 Multi-Script Ranked Search & Identification', () => {
     });
     expect(combined.songs[0]?.track.id).toBe('trk-tum-hi-ho');
 
-    const typo = executeCatalogueSearch('midnght confssions', {
+    const typo = executeCatalogueSearch('raat ke sru', {
       tracks: customTracks,
       artists: ARTISTS,
       albums: ALBUMS,
       genres: GENRES,
       playlists: INITIAL_PLAYLISTS,
     });
-    expect(typo.songs.some((r) => r.track.id === 'trk-midnight-confessions')).toBe(true);
+    expect(typo.songs.some((r) => r.track.id === 'trk-raat-ke-sur')).toBe(true);
 
     const empty = executeCatalogueSearch('   ', {
       tracks: customTracks,
@@ -297,18 +330,18 @@ describe('Phase 03 Multi-Script Ranked Search & Identification', () => {
     controller.abort();
     expect(() =>
       executeCatalogueSearch(
-        'midnight',
-        { tracks: TRACKS, artists: ARTISTS, albums: ALBUMS, genres: GENRES, playlists: INITIAL_PLAYLISTS },
+        'raat',
+        { tracks: customTracks, artists: ARTISTS, albums: ALBUMS, genres: GENRES, playlists: INITIAL_PLAYLISTS },
         { signal: controller.signal }
       )
     ).toThrow();
 
     const paged = executeCatalogueSearch(
       'a',
-      { tracks: TRACKS, artists: ARTISTS, albums: ALBUMS, genres: GENRES, playlists: INITIAL_PLAYLISTS },
-      { page: 1, pageSize: 2 }
+      { tracks: customTracks, artists: ARTISTS, albums: ALBUMS, genres: GENRES, playlists: INITIAL_PLAYLISTS },
+      { page: 1, pageSize: 1 }
     );
-    expect(paged.songs.length).toBeLessThanOrEqual(2);
+    expect(paged.songs.length).toBeLessThanOrEqual(1);
   });
 
   it('runs local track header + filename hint identification workflow cleanly', async () => {
@@ -419,16 +452,51 @@ describe('Phase 03 Audio Providers & Offline Library Eligibility / Integrity', (
   });
 
   it('detects expired signed URLs and unavailable tracks cleanly in AudioSourceResolver', async () => {
+    expect(TRACKS.length).toBe(0);
+    const assetlessTrack: Track = {
+      id: 'trk-source-check',
+      title: 'Signed Source Check',
+      artistId: 'art-check',
+      artistName: 'Test Ensemble',
+      albumId: 'alb-check',
+      albumTitle: 'Studio Reference',
+      durationSec: 180,
+      trackNumber: 1,
+      genreIds: ['acoustic'],
+      language: 'English',
+      releaseYear: 2025,
+      waveformPeaks: [],
+      artworkUrl: '/artwork/studio-vocal-warm.jpg',
+      sourceKind: 'supabase-storage',
+      lyrics: [],
+      audioMetadata: {
+        codec: 'FLAC',
+        bitDepth: '24-bit',
+        sampleRate: '48 kHz',
+        bitrate: '1620 kbps',
+        fileSize: '42 MB',
+        audioSource: 'Supabase Private Storage',
+        playbackFormat: 'FLAC',
+        sampleRateHz: 48000,
+        bitDepthNum: 24,
+        channels: 2,
+        isDemonstration: false,
+        badges: ['FLAC', 'Lossless', 'High Resolution'],
+      },
+    };
     const resolver = new AudioSourceResolver([]);
     const expiredRes = await resolver.resolveTrack({
-      ...TRACKS[0],
+      ...assetlessTrack,
       audioUrl: 'https://zbeegacjlvuqgrttutol.supabase.co/storage/v1/object/sign/user-audio/test.flac',
       signedUrlExpiresAt: Date.now() - 5000,
     });
     expect(expiredRes.candidate).toBeNull();
     expect(expiredRes.error?.code).toBe('AUDIO_SOURCE_EXPIRED');
 
-    const missingRes = await resolver.resolveTrack(TRACKS[0]);
+    const missingRes = await resolver.resolveTrack({
+      ...assetlessTrack,
+      sourceKind: 'unavailable',
+    });
     expect(missingRes.error?.code).toBe('AUDIO_SOURCE_UNAVAILABLE');
   });
 

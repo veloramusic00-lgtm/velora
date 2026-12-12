@@ -124,7 +124,8 @@ export function PlaylistDetailPage() {
 
   const canEdit =
     !playlist.isSystem &&
-    (!isAuthenticated || playlist.userId === user?.id || !playlist.dbId);
+    playlist.category === 'User' &&
+    (!isAuthenticated || playlist.userId === user?.id);
 
   const tracks = playlist.trackIds
     .map((tid) => getTrackById(tid))
@@ -248,21 +249,23 @@ export function PlaylistDetailPage() {
         </div>
       </header>
 
-      {/* Sort Bar */}
+      {/* Sort Bar (only when editable) */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
         <h2 className="v-section-head__title">Tracks</h2>
-        <div style={{ display: 'flex', gap: 6 }}>
-          {(['title', 'artist', 'duration'] as const).map((field) => (
-            <button
-              key={field}
-              type="button"
-              className="v-pill"
-              onClick={() => sortPlaylistTracks(playlist.id, field)}
-            >
-              Sort by {field}
-            </button>
-          ))}
-        </div>
+        {canEdit && tracks.length > 1 && (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {(['title', 'artist', 'duration'] as const).map((field) => (
+              <button
+                key={field}
+                type="button"
+                className="v-pill"
+                onClick={() => sortPlaylistTracks(playlist.id, field)}
+              >
+                Sort by {field}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {tracks.length === 0 ? (
@@ -275,44 +278,42 @@ export function PlaylistDetailPage() {
           )}
         </div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {tracks.map((track, idx) => (
-            <div key={`${track.id}-${idx}`} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <TrackRow track={track} index={idx} queueIds={tracks.map((x) => x.id)} />
-              </div>
+            <div key={`${track.id}-${idx}`} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <TrackRow track={track} index={idx} queueIds={tracks.map((x) => x.id)} />
               {canEdit && (
-                <>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, paddingRight: 4 }}>
                   <button
                     type="button"
-                    className="v-icon-btn v-icon-btn--plain"
-                    style={{ width: 32, height: 32, minWidth: 32, minHeight: 32 }}
+                    className="v-btn v-btn--ghost"
+                    style={{ minHeight: 30, padding: '0 8px', fontSize: 11.5 }}
                     aria-label={`Move ${track.title} up`}
                     disabled={idx === 0}
                     onClick={() => reorderPlaylistTracks(playlist.id, idx, idx - 1)}
                   >
-                    <ArrowUp size={14} />
+                    <ArrowUp size={13} /> Up
                   </button>
                   <button
                     type="button"
-                    className="v-icon-btn v-icon-btn--plain"
-                    style={{ width: 32, height: 32, minWidth: 32, minHeight: 32 }}
+                    className="v-btn v-btn--ghost"
+                    style={{ minHeight: 30, padding: '0 8px', fontSize: 11.5 }}
                     aria-label={`Move ${track.title} down`}
                     disabled={idx === tracks.length - 1}
                     onClick={() => reorderPlaylistTracks(playlist.id, idx, idx + 1)}
                   >
-                    <ArrowDown size={14} />
+                    <ArrowDown size={13} /> Down
                   </button>
                   <button
                     type="button"
-                    className="v-icon-btn v-icon-btn--plain"
-                    style={{ width: 32, height: 32, minWidth: 32, minHeight: 32, color: 'var(--v-error)' }}
+                    className="v-btn v-btn--ghost"
+                    style={{ minHeight: 30, padding: '0 8px', fontSize: 11.5, color: 'var(--v-error)' }}
                     aria-label={`Remove ${track.title} from playlist`}
                     onClick={() => removeTrackFromPlaylist(playlist.id, track.id)}
                   >
-                    <Trash2 size={14} />
+                    <Trash2 size={13} /> Remove
                   </button>
-                </>
+                </div>
               )}
             </div>
           ))}

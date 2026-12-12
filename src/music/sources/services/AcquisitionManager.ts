@@ -123,11 +123,11 @@ export class AcquisitionManager {
       albumId: `ext-album-${candidate.trackId}`,
       albumTitle: candidate.albumTitle ?? `${candidate.providerLabel} Discovery`,
       durationSec: candidate.durationSec ?? 0,
-      artworkUrl: candidate.artworkUrl ?? '/artwork/midnight_velvet_session.jpg',
+      artworkUrl: candidate.artworkUrl ?? '',
       genreIds: ['open-audio'],
       language: 'Instrumental',
       releaseYear: candidate.releaseYear ? Number(candidate.releaseYear) || 2025 : 2025,
-      waveformPeaks: Array.from({ length: 48 }, (_, i) => 0.25 + ((i * 19) % 70) / 100),
+      waveformPeaks: [],
       audioMetadata: {
         codec: bestQuality?.codec ?? fmt,
         bitDepth: bestQuality?.bitDepth ? `${bestQuality.bitDepth} bit` : 'Variable',
@@ -183,7 +183,10 @@ export class AcquisitionManager {
       sampleRateHz: version?.sampleRateHz ?? candidate.quality?.sampleRateHz ?? null,
       bitDepth: version?.bitDepth ?? candidate.quality?.bitDepth ?? null,
       durationSec: candidate.durationSec ?? null,
-      expectedSizeBytes: version?.fileSizeBytes ?? candidate.quality?.fileSizeBytes ?? null,
+      expectedSizeBytes:
+        candidate.providerId === 'supabase-storage'
+          ? (version?.fileSizeBytes ?? candidate.quality?.fileSizeBytes ?? null)
+          : null,
       ownershipClass: candidate.license.ownershipClass,
       licenseName: candidate.license.licenseName,
       licenseUrl: candidate.license.licenseUrl ?? null,

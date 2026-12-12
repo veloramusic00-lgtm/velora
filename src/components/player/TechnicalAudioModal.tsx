@@ -7,6 +7,7 @@ export function TechnicalAudioModal() {
   const {
     isAudioInfoOpen,
     setAudioInfoOpen,
+    inspectedTrack,
     currentTrack,
     activeOutputDevice,
     verifiedAudioProperties,
@@ -15,10 +16,14 @@ export function TechnicalAudioModal() {
     getDiagnosticSnapshot,
   } = usePlayer();
 
-  if (!currentTrack) return null;
+  const targetTrack = inspectedTrack ?? currentTrack;
+  if (!targetTrack) return null;
 
-  const meta = currentTrack.audioMetadata;
-  const verified = verifiedAudioProperties ?? currentTrack.audioProperties ?? null;
+  const meta = targetTrack.audioMetadata;
+  const verified =
+    (targetTrack.id === currentTrack?.id ? verifiedAudioProperties : null) ??
+    targetTrack.audioProperties ??
+    null;
   const diag = getDiagnosticSnapshot();
 
   const sourceRows: { label: string; value: string }[] = [
@@ -62,7 +67,7 @@ export function TechnicalAudioModal() {
         verified?.verifiedBySignature || meta.verifiedBySignature
           ? 'Verified by binary magic header'
           : meta.isDemonstration
-            ? 'Seeded catalogue metadata (no asset)'
+            ? 'Metadata only (no audio stream attached)'
             : 'Extension / MIME metadata',
     },
   ];
@@ -106,14 +111,13 @@ export function TechnicalAudioModal() {
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
           <div>
-            <div style={{ fontSize: 15, fontWeight: 600 }}>{currentTrack.title}</div>
-            <div style={{ fontSize: 12, color: 'var(--v-text-secondary)' }}>{currentTrack.artistName}</div>
+            <div style={{ fontSize: 15, fontWeight: 600 }}>{targetTrack.title}</div>
+            <div style={{ fontSize: 12, color: 'var(--v-text-secondary)' }}>{targetTrack.artistName}</div>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
             {meta.badges.map((badge) => (
               <QualityBadge key={badge} badge={badge} />
             ))}
-            {meta.isDemonstration && <QualityBadge badge="Demo" />}
           </div>
         </div>
 

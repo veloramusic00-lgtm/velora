@@ -70,31 +70,6 @@ const ProfilePage = lazy(() =>
 
 function AppShell({ children }: { children: ReactNode }) {
   const { togglePlayPause, toggleMute, skipBy, isNowPlayingOpen } = usePlayer();
-  const location = useLocation();
-
-  // Dynamic SPA document titles (Modern Web Guidance Accessibility)
-  useEffect(() => {
-    const path = location.pathname;
-    let page = 'Home';
-    if (path.startsWith('/search')) page = 'Search';
-    else if (path.startsWith('/explore')) page = 'Explore';
-    else if (path.startsWith('/genre')) page = 'Genres';
-    else if (path.startsWith('/library/liked')) page = 'Liked Songs';
-    else if (path.startsWith('/library')) page = 'My Library';
-    else if (path.startsWith('/playlist')) page = 'Playlist';
-    else if (path.startsWith('/album')) page = 'Album';
-    else if (path.startsWith('/artist')) page = 'Artist';
-    else if (path.startsWith('/track')) page = 'Track Details';
-    else if (path.startsWith('/audio')) page = 'Audio Centre';
-    else if (path.startsWith('/acquire')) page = 'Acquire Music';
-    else if (path.startsWith('/downloads')) page = 'Downloads';
-    else if (path.startsWith('/local-music')) page = 'Local Music';
-    else if (path.startsWith('/history')) page = 'Listening History';
-    else if (path.startsWith('/profile')) page = 'Profile';
-    else if (path.startsWith('/settings')) page = 'Settings';
-    else if (path.startsWith('/onboarding')) page = 'Welcome';
-    document.title = `${page} | VELORA — The Art of Listening`;
-  }, [location.pathname]);
 
   // Global keyboard shortcuts when not typing inside inputs
   useEffect(() => {
@@ -207,8 +182,15 @@ function NowPlayingRouteTrigger() {
 }
 
 function AppRoutes() {
-  const { onboardingCompleted, contextMenu, closeContextMenu, addToPlaylistTrack, closeAddToPlaylistModal } =
-    useAppState();
+  const location = useLocation();
+  const {
+    onboardingCompleted,
+    settings,
+    contextMenu,
+    closeContextMenu,
+    addToPlaylistTrack,
+    closeAddToPlaylistModal,
+  } = useAppState();
   const {
     isNowPlayingOpen,
     closeNowPlaying,
@@ -219,6 +201,45 @@ function AppRoutes() {
     isAudioInfoOpen,
     setAudioInfoOpen,
   } = usePlayer();
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [location.pathname, location.search]);
+
+  useEffect(() => {
+    const path = location.pathname;
+    let page = 'Home';
+    if (path.startsWith('/auth/callback')) page = 'Completing Sign In';
+    else if (path.startsWith('/auth')) page = 'Sign In';
+    else if (path.startsWith('/reset-password')) page = 'Reset Password';
+    else if (path.startsWith('/search')) page = 'Search';
+    else if (path.startsWith('/explore')) page = 'Explore';
+    else if (path.startsWith('/genre')) page = 'Genres';
+    else if (path.startsWith('/trending')) page = 'Trending Open Music';
+    else if (path.startsWith('/new-releases')) page = 'New Releases';
+    else if (path.startsWith('/library/liked')) page = 'Liked Songs';
+    else if (path.startsWith('/library')) page = 'My Library';
+    else if (path.startsWith('/playlist')) page = 'Playlist';
+    else if (path.startsWith('/album')) page = 'Album';
+    else if (path.startsWith('/artist')) page = 'Artist';
+    else if (path.startsWith('/track')) page = 'Track Details';
+    else if (path.startsWith('/audio')) page = 'Audio Centre';
+    else if (path.startsWith('/acquire')) page = 'Acquire Music';
+    else if (path.startsWith('/downloads')) page = 'Downloads';
+    else if (path.startsWith('/local-music')) page = 'Local Music';
+    else if (path.startsWith('/history')) page = 'Listening History';
+    else if (path.startsWith('/profile')) page = 'Profile';
+    else if (path.startsWith('/settings')) page = 'Settings';
+    else if (path.startsWith('/onboarding') || (path === '/' && !onboardingCompleted)) page = 'Welcome';
+    document.title = `${page} | VELORA — The Art of Listening`;
+  }, [location.pathname, onboardingCompleted]);
+
+  const startDestination =
+    settings.general.startScreen === 'Explore'
+      ? '/explore'
+      : settings.general.startScreen === 'Library'
+        ? '/library'
+        : '/home';
 
   useCapacitorHardwareBackListener();
   useOverlayBackInterceptor('context-menu', 50, Boolean(contextMenu), closeContextMenu);
@@ -242,7 +263,7 @@ function AppRoutes() {
         <Route path="/onboarding" element={<OnboardingPage />} />
         <Route
           path="/"
-          element={onboardingCompleted ? <Navigate to="/home" replace /> : <OnboardingPage />}
+          element={onboardingCompleted ? <Navigate to={startDestination} replace /> : <OnboardingPage />}
         />
 
         <Route

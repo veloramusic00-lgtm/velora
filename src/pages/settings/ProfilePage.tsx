@@ -1,4 +1,4 @@
-import { Camera, Check, KeyRound, LogIn, LogOut, Settings, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Camera, Check, KeyRound, LogIn, LogOut, Settings, Share2, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { PlaylistCard } from '../../components/music/MediaCard';
@@ -8,6 +8,7 @@ import { DialogModal } from '../../components/ui/DialogModal';
 import { useAppState } from '../../context/AppStateContext';
 import { useAuthContext } from '../../context/AuthContext';
 import { usePlayer } from '../../context/PlayerContext';
+import { shareContent } from '../../platform';
 
 export function ProfilePage() {
   const navigate = useNavigate();
@@ -159,15 +160,12 @@ export function ProfilePage() {
         </div>
 
         <div style={{ flex: 1, minWidth: 220, display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <span
-            className={`v-badge ${isAuthenticated ? '' : 'v-badge--demo'}`}
-            style={{ alignSelf: 'flex-start' }}
-          >
+          <span className="v-badge" style={{ alignSelf: 'flex-start' }}>
             {isProfileLoading ? 'Syncing account...' : profile.accountMode}
           </span>
           <h1 style={{ fontSize: 28, fontWeight: 700 }}>{profile.displayName}</h1>
           <div style={{ fontSize: 13, color: 'var(--v-text-secondary)' }}>
-            {profile.handle} • {profile.email} • Member since {profile.memberSince}
+            {profile.handle} • {profile.email ? `${profile.email} • ` : ''}Member since {profile.memberSince}
             {profile.countryCode ? ` • ${profile.countryCode}` : ''}
           </div>
           {profile.bio && (
@@ -180,6 +178,23 @@ export function ProfilePage() {
             <Link to="/audio" className="v-btn v-btn--secondary">
               <SlidersHorizontal size={15} /> Audio Centre
             </Link>
+            <button
+              type="button"
+              className="v-btn v-btn--secondary"
+              onClick={() => {
+                void shareContent({
+                  title: `${profile.displayName} (${profile.handle}) • VELORA`,
+                  text: `Listening profile on VELORA (${likedTrackIds.length} liked tracks, ${playlists.length} playlists).`,
+                  url: window.location.href,
+                }).then((outcome) => {
+                  if (outcome.ok && outcome.method === 'clipboard') {
+                    notify('Profile link copied to clipboard', 'success');
+                  }
+                });
+              }}
+            >
+              <Share2 size={15} /> Share Profile
+            </button>
             {isAuthenticated && (
               <>
                 <Link to="/reset-password" className="v-btn v-btn--secondary">
@@ -239,7 +254,7 @@ export function ProfilePage() {
                   className="v-input"
                   value={usernameInput}
                   onChange={(e) => setUsernameInput(e.target.value)}
-                  placeholder="e.g. alexiao_audio"
+                  placeholder="e.g. audiophile_listener"
                 />
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>

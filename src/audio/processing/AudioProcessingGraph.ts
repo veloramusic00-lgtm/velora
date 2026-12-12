@@ -71,6 +71,23 @@ export class AudioProcessingGraph {
   public setBackendId(backendId: AudioBackendId): AudioBackendInfo {
     const resolved = resolveBackendSelection(backendId);
     this.activeBackendId = resolved.id;
+    const standardBypass = resolved.id === 'browser-standard';
+    if (standardBypass) {
+      this.eqProcessor?.apply(false, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+      this.parametricProcessor?.apply(false, this.parametricBands);
+      this.preampProcessor?.applyPreamp(0);
+      this.preampProcessor?.setLimiterEnabled(false);
+      if (this.replayGainNode && this.ctx) {
+        this.replayGainNode.gain.setTargetAtTime(1, this.ctx.currentTime, 0.02);
+      }
+    } else {
+      this.parametricProcessor?.apply(this.parametricEnabled, this.parametricBands);
+      this.preampProcessor?.applyPreamp(this.preampDb);
+      this.preampProcessor?.setLimiterEnabled(this.limiterEnabled);
+      if (this.replayGainNode && this.ctx) {
+        this.replayGainNode.gain.setTargetAtTime(dbToLinear(this.replayGainDb), this.ctx.currentTime, 0.02);
+      }
+    }
     return resolved;
   }
 
@@ -132,6 +149,9 @@ export class AudioProcessingGraph {
   }
 
   public connectDeckToGraph(deckId: DeckId): boolean {
+    if (this.activeBackendId === 'browser-standard') {
+      return false;
+    }
     const deck = this.decks[deckId];
     if (!deck) return false;
     if (!this.ensureContext() || !this.ctx || !this.eqProcessor) return false;

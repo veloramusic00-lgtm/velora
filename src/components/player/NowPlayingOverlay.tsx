@@ -38,6 +38,7 @@ export function NowPlayingOverlay() {
     isLoadingAudio,
     isBuffering,
     playbackError,
+    isSeekable,
     positionSec,
     durationSec,
     playbackRate,
@@ -150,18 +151,20 @@ export function NowPlayingOverlay() {
           overflow: 'hidden',
         }}
       >
-        <img
-          src={currentTrack.artworkUrl}
-          alt=""
-          style={{
-            width: '100%',
-            height: '100%',
-            objectFit: 'cover',
-            filter: 'blur(42px) saturate(140%)',
-            transform: 'scale(1.16)',
-            opacity: 0.45,
-          }}
-        />
+        {currentTrack.artworkUrl && (
+          <img
+            src={currentTrack.artworkUrl}
+            alt=""
+            style={{
+              width: '100%',
+              height: '100%',
+              objectFit: 'cover',
+              filter: 'blur(42px) saturate(140%)',
+              transform: 'scale(1.16)',
+              opacity: 0.45,
+            }}
+          />
+        )}
         <div
           style={{
             position: 'absolute',
@@ -227,7 +230,12 @@ export function NowPlayingOverlay() {
               type="button"
               onClick={() => {
                 closeNowPlaying();
-                navigate(`/album/${currentTrack.albumId}`);
+                const hasAlbumPage =
+                  Boolean(currentTrack.albumId) &&
+                  !currentTrack.albumId.startsWith('local') &&
+                  !currentTrack.albumId.startsWith('ext') &&
+                  currentTrack.albumId !== 'standalone';
+                navigate(hasAlbumPage ? `/album/${currentTrack.albumId}` : `/track/${currentTrack.id}`);
               }}
               style={{
                 fontSize: 13,
@@ -442,7 +450,12 @@ export function NowPlayingOverlay() {
                   type="button"
                   onClick={() => {
                     closeNowPlaying();
-                    navigate(`/artist/${currentTrack.artistId}`);
+                    const hasArtistPage =
+                      Boolean(currentTrack.artistId) &&
+                      !currentTrack.artistId.startsWith('local') &&
+                      !currentTrack.artistId.startsWith('ext') &&
+                      currentTrack.artistId !== 'artist-unknown';
+                    navigate(hasArtistPage ? `/artist/${currentTrack.artistId}` : `/track/${currentTrack.id}`);
                   }}
                   style={{
                     fontSize: 15,
@@ -523,6 +536,7 @@ export function NowPlayingOverlay() {
               value={positionSec}
               max={safeDur}
               ariaLabel="Playback position"
+              disabled={!isSeekable || durationSec <= 0}
               onChange={seekTo}
             />
             <div

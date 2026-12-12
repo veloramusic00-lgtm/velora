@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlbumCard, ArtistCard, GenreCard, PlaylistCard } from '../../components/music/MediaCard';
 import { TrackRow } from '../../components/music/TrackRow';
-import { QualityBadge } from '../../components/ui/QualityBadge';
+import { ArtworkImage } from '../../components/ui/ArtworkImage';
 import { TrackListSkeleton } from '../../components/ui/Skeletons';
 import { useAppState } from '../../context/AppStateContext';
 import { useAuthContext } from '../../context/AuthContext';
@@ -20,19 +20,19 @@ import { formatDuration } from '../../utils/format';
 type SearchTab = 'all' | 'songs' | 'local' | 'artists' | 'albums' | 'playlists';
 
 const SUGGESTED_QUERIES = [
-  'Midnight Confessions',
-  'Tum Hi Ho',
-  'Meera Sen',
-  'Raga Yaman',
+  'Ambient',
+  'Piano',
+  'Acoustic',
+  'Classical',
+  'Electronic',
+  'Jazz',
   'FLAC',
-  'Hindi',
-  'Starlit Reverie',
 ];
 
 export function SearchPage() {
   const navigate = useNavigate();
   const { catalogBundle } = useAuthContext();
-  const { profile, recentSearches, addRecentSearch, clearRecentSearches, notify } = useAppState();
+  const { profile, settings, recentSearches, addRecentSearch, clearRecentSearches, notify } = useAppState();
   const { allTracks, playlists, history, playTrack, registerExternalTrack } = usePlayer();
 
   const [rawQuery, setRawQuery] = useState('');
@@ -111,6 +111,10 @@ export function SearchPage() {
 
   const handleExternalDiscovery = async () => {
     if (!q) return;
+    if (settings.general.demoOfflineMode) {
+      setExternalError('Offline mode is enabled in Settings — reconnect to search MusicBrainz and open providers.');
+      return;
+    }
     externalAbortRef.current?.abort();
     const controller = new AbortController();
     externalAbortRef.current = controller;
@@ -194,10 +198,11 @@ export function SearchPage() {
                 backgroundColor: '#282828',
               }}
             >
-              <img
+              <ArtworkImage
                 src={profile.avatarUrl}
                 alt={profile.displayName}
-                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                circular
+                style={{ width: '100%', height: '100%' }}
               />
             </button>
             <h1 style={{ fontSize: 24, fontWeight: 700, letterSpacing: '-0.025em' }}>Search</h1>
@@ -443,20 +448,26 @@ export function SearchPage() {
                 </section>
               )}
 
-              {tab === 'local' && results.localFiles.length > 0 && (
+              {tab === 'local' && (
                 <section aria-label="Matching local files">
                   <h2 className="v-section-head__title" style={{ marginBottom: 12 }}>
                     Local Files ({results.localFiles.length})
                   </h2>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {results.localFiles.map(({ track }) => (
-                      <TrackRow
-                        key={track.id}
-                        track={track}
-                        queueIds={results.localFiles.map((s) => s.track.id)}
-                      />
-                    ))}
-                  </div>
+                  {results.localFiles.length === 0 ? (
+                    <div className="v-card" style={{ padding: 20, fontSize: 13, color: 'var(--v-text-secondary)' }}>
+                      No imported local audio files match &quot;{q}&quot;.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      {results.localFiles.map(({ track }) => (
+                        <TrackRow
+                          key={track.id}
+                          track={track}
+                          queueIds={results.localFiles.map((s) => s.track.id)}
+                        />
+                      ))}
+                    </div>
+                  )}
                 </section>
               )}
 
@@ -518,11 +529,13 @@ export function SearchPage() {
                         style={{ padding: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}
                       >
                         <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 200, flex: 1 }}>
-                          <img
-                            src={cand.artworkUrl || '/artwork/vocal-crimson-blue.jpg'}
-                            alt={cand.title}
-                            style={{ width: 48, height: 48, borderRadius: 10, objectFit: 'cover' }}
-                          />
+                          <div style={{ width: 48, height: 48, borderRadius: 10, overflow: 'hidden', flexShrink: 0 }}>
+                            <ArtworkImage
+                              src={cand.artworkUrl || ''}
+                              alt={cand.title}
+                              style={{ width: '100%', height: '100%' }}
+                            />
+                          </div>
                           <div style={{ minWidth: 0 }}>
                             <div style={{ fontSize: 14, fontWeight: 600 }}>{cand.title}</div>
                             <div style={{ fontSize: 12, color: 'var(--v-text-secondary)' }}>
@@ -598,7 +611,15 @@ export function SearchPage() {
                         </div>
                         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                           {rec.primaryIsrc && <span className="v-badge">ISRC: {rec.primaryIsrc}</span>}
-                          <QualityBadge badge="Demo" />
+                          <span className="v-badge">MusicBrainz Verified</span>
+                          <button
+                            type="button"
+                            className="v-btn v-btn--secondary"
+                            style={{ minHeight: 30, padding: '0 10px', fontSize: 12 }}
+                            onClick={() => navigate(`/acquire?q=${encodeURIComponent(`${rec.title} ${rec.artistName}`)}`)}
+                          >
+                            Find Audio
+                          </button>
                         </div>
                       </div>
                     ))}

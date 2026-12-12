@@ -5,12 +5,12 @@ import { ArtworkImage } from '../ui/ArtworkImage';
 import { DialogModal } from '../ui/DialogModal';
 
 export function LyricsPanel() {
-  const { isLyricsOpen, setLyricsOpen, currentTrack } = usePlayer();
+  const { isLyricsOpen, setLyricsOpen, inspectedTrack } = usePlayer();
   const [fontSize, setFontSize] = useState(17);
 
-  if (!currentTrack) return null;
+  if (!inspectedTrack) return null;
 
-  const hasLyrics = Boolean(currentTrack.lyrics && currentTrack.lyrics.length > 0);
+  const hasLyrics = Boolean(inspectedTrack.lyrics && inspectedTrack.lyrics.length > 0);
 
   return (
     <DialogModal open={isLyricsOpen} onClose={() => setLyricsOpen(false)} title="Lyrics" maxWidth={560}>
@@ -35,14 +35,14 @@ export function LyricsPanel() {
             pointerEvents: 'none',
           }}
         >
-          <ArtworkImage src={currentTrack.artworkUrl} alt="" style={{ width: '100%', height: '100%' }} />
+          <ArtworkImage src={inspectedTrack.artworkUrl} alt="" style={{ width: '100%', height: '100%' }} />
         </div>
 
         <div style={{ position: 'relative', zIndex: 2, display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
             <div>
-              <h2 style={{ fontSize: 20, fontWeight: 600 }}>{currentTrack.title}</h2>
-              <p style={{ fontSize: 13, color: 'var(--v-text-secondary)' }}>{currentTrack.artistName}</p>
+              <h2 style={{ fontSize: 20, fontWeight: 600 }}>{inspectedTrack.title}</h2>
+              <p style={{ fontSize: 13, color: 'var(--v-text-secondary)' }}>{inspectedTrack.artistName}</p>
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -72,17 +72,17 @@ export function LyricsPanel() {
               <Mic2 size={28} color="var(--v-text-muted)" />
               <div style={{ fontSize: 15, fontWeight: 600 }}>Lyrics unavailable</div>
               <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', maxWidth: 340 }}>
-                No lyrics or verified timecodes exist for this instrumental or demonstration track. VELORA never fabricates synchronised lyrics.
+                No embedded lyrics or verified timecodes exist for this recording. VELORA never fabricates synchronised lyrics.
               </p>
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: '48dvh', overflowY: 'auto', paddingRight: 4 }}>
               <span style={{ fontSize: 11, color: 'var(--v-text-muted)' }}>
-                {currentTrack.hasVerifiedSync
+                {inspectedTrack.hasVerifiedSync
                   ? 'Time-synced lyrics'
-                  : 'Demonstration lyrics (unsynchronised — verified timestamps not attached)'}
+                  : 'Unsynchronised lyrics (verified timestamps not attached)'}
               </span>
-              {currentTrack.lyrics!.map((line, i) => (
+              {inspectedTrack.lyrics!.map((line, i) => (
                 <p
                   key={i}
                   style={{

@@ -1,16 +1,17 @@
-import { Heart, RefreshCw, WifiOff } from 'lucide-react';
+import { CloudDownload, FileAudio, Heart, Play, RefreshCw, WifiOff } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { DiscoveryFilters, type DiscoveryFilterId } from '../../components/music/DiscoveryFilters';
-import { FeaturedCollectionCard } from '../../components/music/FeaturedCollectionCard';
 import { HomeHeader } from '../../components/music/HomeHeader';
 import { AlbumCard, ArtistCard, GenreCard, PlaylistCard } from '../../components/music/MediaCard';
 import { PlaylistRow } from '../../components/music/PlaylistRow';
+import { TrackRow } from '../../components/music/TrackRow';
 import { ArtworkImage } from '../../components/ui/ArtworkImage';
 import { HomeSkeleton } from '../../components/ui/Skeletons';
 import { useAppState } from '../../context/AppStateContext';
+import { useAuthContext } from '../../context/AuthContext';
 import { usePlayer } from '../../context/PlayerContext';
-import { ALBUMS, ARTISTS, GENRES } from '../../data/catalog';
+import { GENRES } from '../../data/catalog';
 
 function SectionHeader({ title, to }: { title: string; to: string }) {
   return (
@@ -25,66 +26,66 @@ function SectionHeader({ title, to }: { title: string; to: string }) {
 
 export function HomePage() {
   const navigate = useNavigate();
+  const { catalogBundle } = useAuthContext();
   const { settings, updateSettings } = useAppState();
-  const { playlists, history, likedTrackIds, getTrackById, allTracks } = usePlayer();
+  const {
+    playlists,
+    history,
+    likedTrackIds,
+    getTrackById,
+    allTracks,
+    discoveredTracks,
+    isLoadingDiscovery,
+    discoveryError,
+    refreshDiscoveryFeed,
+    localTracks,
+    playTrack,
+  } = usePlayer();
   const [filter, setFilter] = useState<DiscoveryFilterId>('all');
-  const [simulatedError, setSimulatedError] = useState(false);
-  const [simulatedLoading, setSimulatedLoading] = useState(false);
 
-  const featuredPlaylist =
-    filter === 'popular'
-      ? playlists.find((p) => p.id === 'pl-midnight-confessions') ?? playlists[0]
-      : filter === 'new-releases'
-      ? playlists.find((p) => p.id === 'pl-hindi-night-room') ?? playlists[0]
-      : playlists.find((p) => p.isFeatured) ?? playlists[0];
+  const catalogAlbums = catalogBundle?.albums ?? [];
+  const catalogArtists = catalogBundle?.artists ?? [];
+  const catalogGenres = catalogBundle?.genres && catalogBundle.genres.length > 0 ? catalogBundle.genres : GENRES;
 
-  const topPlaylists = playlists.slice(1, 4);
+  const recentTracks = history
+    .map((h) => getTrackById(h.trackId))
+    .filter((t, idx, arr): t is NonNullable<typeof t> => Boolean(t) && arr.findIndex((x) => x?.id === t?.id) === idx)
+    .slice(0, 8);
 
-  const recentAlbums = history
-    .map((h) => {
-      const trk = getTrackById(h.trackId);
-      return trk ? ALBUMS.find((a) => a.id === trk.albumId) : undefined;
-    })
-    .filter((a, idx, arr): a is NonNullable<typeof a> => Boolean(a) && arr.findIndex((x) => x?.id === a?.id) === idx);
-
-  const hindiAlbums = ALBUMS.filter((a) => a.language === 'Hindi');
-  const englishAlbums = ALBUMS.filter(
-    (a) => a.language === 'English' && a.id !== 'alb-fock-fest-2025'
-  );
-  const newReleaseAlbums = ALBUMS.filter(
-    (a) => a.isNewRelease && !englishAlbums.slice(0, 3).some((e) => e.id === a.id)
-  );
-  const trendingAlbums = ALBUMS.filter(
-    (a) => a.isTrending && !newReleaseAlbums.some((n) => n.id === a.id)
-  );
-  const continueAlbums = ALBUMS.filter(
-    (a) => !trendingAlbums.some((t) => t.id === a.id) && a.id !== 'alb-fock-fest-2025'
-  ).slice(0, 5);
-  const madeForYouAlbums = [ALBUMS[2], ALBUMS[4], ALBUMS[5], ALBUMS[6], ALBUMS[8]].filter(Boolean);
-  const recentlyAddedAlbums = [ALBUMS[10], ALBUMS[9], ALBUMS[7], ALBUMS[4], ALBUMS[1]].filter(Boolean);
-  const basedOnListeningAlbums = [ALBUMS[3], ALBUMS[5], ALBUMS[6], ALBUMS[8], ALBUMS[2]].filter(Boolean);
-
-  const quickGridItems = [
-    ...playlists.slice(0, 3).map((p) => ({
-      id: p.id,
-      title: p.title,
-      artworkUrl: p.artworkUrl,
-      to: `/playlist/${p.id}`,
-    })),
-    ...ALBUMS.slice(0, 2).map((a) => ({
-      id: a.id,
-      title: a.title,
-      artworkUrl: a.artworkUrl,
-      to: `/album/${a.id}`,
-    })),
-  ];
-
-  const visibleTracksCount = allTracks.filter((t) => {
-    if (filter === 'popular') return t.isPopular;
-    if (filter === 'trending') return t.isTrending;
-    if (filter === 'new-releases') return t.isNewRelease;
+  const visibleTracks = allTracks.filter((t) => {
+    if (filter === 'popular') return t.isPopular || t.sourceKind === 'remote-url';
+    if (filter === 'trending') return t.isTrending || t.sourceKind === 'remote-url';
+    if (filter === 'new-releases') return t.isNewRelease || t.sourceKind === 'local-file';
     return true;
-  }).length;
+  });
+
+  // Build unique Quick Picks grid (playlists + real recent/open tracks)
+  const quickSeen = new Set<string>();
+  const quickGridItems: Array<{ id: string; title: string; artworkUrl: string; to?: string; trackId?: string }> = [];
+
+  for (const pl of playlists.slice(0, 3)) {
+    if (!quickSeen.has(pl.id)) {
+      quickSeen.add(pl.id);
+      quickGridItems.push({
+        id: pl.id,
+        title: pl.title,
+        artworkUrl: pl.artworkUrl,
+        to: `/playlist/${pl.id}`,
+      });
+    }
+  }
+  for (const trk of [...recentTracks, ...discoveredTracks, ...localTracks]) {
+    if (quickGridItems.length >= 5) break;
+    if (!quickSeen.has(trk.id)) {
+      quickSeen.add(trk.id);
+      quickGridItems.push({
+        id: trk.id,
+        title: trk.title,
+        artworkUrl: trk.artworkUrl,
+        trackId: trk.id,
+      });
+    }
+  }
 
   const showPlaylists = filter === 'all' || filter === 'playlists' || filter === 'popular' || filter === 'trending' || filter === 'new-releases';
   const showAlbums = filter === 'all' || filter === 'albums' || filter === 'popular' || filter === 'trending' || filter === 'new-releases';
@@ -109,7 +110,7 @@ export function HomePage() {
         >
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--v-warning)' }}>
             <WifiOff size={16} />
-            Offline mode active — streaming catalogue unavailable; local files remain playable.
+            Offline mode active — online discovery paused; local and offline saved files remain playable.
           </span>
           <button
             type="button"
@@ -124,31 +125,11 @@ export function HomePage() {
 
       <DiscoveryFilters selected={filter} onSelect={setFilter} />
 
-      {simulatedLoading ? (
+      {isLoadingDiscovery && discoveredTracks.length === 0 && allTracks.length === 0 ? (
         <HomeSkeleton />
-      ) : simulatedError ? (
-        <div className="v-card" style={{ padding: 28, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
-          <div style={{ fontSize: 16, fontWeight: 600 }}>Unable to refresh discovery feed</div>
-          <p style={{ fontSize: 13, color: 'var(--v-text-secondary)' }}>
-            Retry to restore the discovery catalogue.
-          </p>
-          <button
-            type="button"
-            className="v-btn v-btn--primary"
-            onClick={() => {
-              setSimulatedLoading(true);
-              window.setTimeout(() => {
-                setSimulatedLoading(false);
-                setSimulatedError(false);
-              }, 350);
-            }}
-          >
-            <RefreshCw size={15} /> Retry
-          </button>
-        </div>
       ) : (
         <>
-          {/* Spotify Android 2-Column Quick-Access Grid */}
+          {/* Quick Picks */}
           <section aria-label="Quick picks">
             <div className="sp-quick-grid">
               <button
@@ -176,7 +157,10 @@ export function HomePage() {
                   key={item.id}
                   type="button"
                   className="sp-quick-tile"
-                  onClick={() => navigate(item.to)}
+                  onClick={() => {
+                    if (item.to) navigate(item.to);
+                    else if (item.trackId) playTrack(item.trackId, discoveredTracks.map((t) => t.id));
+                  }}
                 >
                   <div className="sp-quick-tile__art">
                     <ArtworkImage src={item.artworkUrl} alt={item.title} style={{ width: '100%', height: '100%' }} />
@@ -187,121 +171,170 @@ export function HomePage() {
             </div>
           </section>
 
-          {showPlaylists && (
-            <section aria-label="Top Trending">
-              <SectionHeader title="Top Trending" to="/trending" />
-              {featuredPlaylist && <FeaturedCollectionCard playlist={featuredPlaylist} />}
+          {/* Live Open-License Trending Tracks (Audius Protocol) */}
+          <section aria-label="Trending Open Music">
+            <SectionHeader title="Trending Open Music" to="/trending" />
+            {discoveryError && discoveredTracks.length === 0 ? (
+              <div className="v-card" style={{ padding: 20, display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                <div>
+                  <div style={{ fontSize: 15, fontWeight: 600 }}>Open Discovery Unavailable</div>
+                  <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', marginTop: 4 }}>
+                    {discoveryError}
+                  </p>
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="v-btn v-btn--primary"
+                    onClick={() => void refreshDiscoveryFeed()}
+                  >
+                    <RefreshCw size={14} /> Retry Feed
+                  </button>
+                  <Link to="/local-music" className="v-btn v-btn--secondary">
+                    <FileAudio size={14} /> Local Music
+                  </Link>
+                </div>
+              </div>
+            ) : discoveredTracks.length === 0 ? (
+              <div className="v-card" style={{ padding: 24, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 10 }}>
+                <div style={{ fontSize: 16, fontWeight: 600 }}>Start Listening with Real Audio</div>
+                <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', maxWidth: 520 }}>
+                  Import lossless FLAC/WAV/MP3 tracks from your device or discover open-license streams via Audius and Internet Archive.
+                </p>
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                  <Link to="/acquire" className="v-btn v-btn--primary">
+                    <CloudDownload size={15} /> Acquire Open Audio
+                  </Link>
+                  <Link to="/local-music" className="v-btn v-btn--secondary">
+                    <FileAudio size={15} /> Import Local Files
+                  </Link>
+                </div>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {discoveredTracks.slice(0, 6).map((trk, i) => (
+                  <TrackRow
+                    key={trk.id}
+                    track={trk}
+                    index={i}
+                    queueIds={discoveredTracks.map((x) => x.id)}
+                  />
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Local Imported Files */}
+          {localTracks.length > 0 && (
+            <section aria-label="Your Imported Local Audio">
+              <SectionHeader title="Your Local Audio" to="/local-music" />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {localTracks.slice(0, 5).map((trk, i) => (
+                  <TrackRow key={trk.id} track={trk} index={i} queueIds={localTracks.map((x) => x.id)} />
+                ))}
+              </div>
             </section>
           )}
 
-          {showPlaylists && (
-            <section aria-label="Top Playlists">
-              <SectionHeader title="Top Playlists" to="/library?tab=playlists" />
+          {/* User Playlists */}
+          {showPlaylists && playlists.length > 0 && (
+            <section aria-label="Your Playlists">
+              <SectionHeader title="Your Playlists" to="/library?tab=playlists" />
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {topPlaylists.map((pl) => (
+                {playlists.slice(0, 4).map((pl) => (
                   <PlaylistRow key={pl.id} playlist={pl} />
                 ))}
               </div>
             </section>
           )}
 
+          {/* Recently Played */}
           {showAlbums && (
             <section aria-label="Recently Played">
               <SectionHeader title="Recently Played" to="/history" />
-              {recentAlbums.length === 0 ? (
+              {recentTracks.length === 0 ? (
                 <div className="v-card" style={{ padding: 16, fontSize: 13, color: 'var(--v-text-secondary)' }}>
-                  No listening history yet — play any track to populate your recent mixes.
+                  No listening history yet — play any track to populate your recent sessions.
                 </div>
               ) : (
                 <div className="sp-carousel">
-                  {recentAlbums.map((alb) => (
-                    <AlbumCard key={alb.id} album={alb} compact />
+                  {recentTracks.map((trk) => (
+                    <button
+                      key={trk.id}
+                      type="button"
+                      className="v-card v-card--interactive"
+                      onClick={() => playTrack(trk.id, recentTracks.map((x) => x.id))}
+                      style={{
+                        width: 152,
+                        flexShrink: 0,
+                        padding: 10,
+                        textAlign: 'left',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ position: 'relative', borderRadius: 8, overflow: 'hidden', aspectRatio: '1 / 1' }}>
+                        <ArtworkImage src={trk.artworkUrl} alt={trk.title} style={{ width: '100%', height: '100%' }} />
+                        <span
+                          aria-hidden="true"
+                          style={{
+                            position: 'absolute',
+                            right: 6,
+                            bottom: 6,
+                            width: 30,
+                            height: 30,
+                            borderRadius: '50%',
+                            background: 'var(--v-accent)',
+                            color: '#000',
+                            display: 'grid',
+                            placeItems: 'center',
+                          }}
+                        >
+                          <Play size={14} fill="currentColor" style={{ marginLeft: 1 }} />
+                        </span>
+                      </div>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {trk.title}
+                        </div>
+                        <div style={{ fontSize: 11.5, color: 'var(--v-text-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {trk.artistName}
+                        </div>
+                      </div>
+                    </button>
                   ))}
                 </div>
               )}
             </section>
           )}
 
-          {showAlbums && (
-            <section aria-label="Made for You">
-              <SectionHeader title="Made for You" to="/explore" />
+          {/* Cloud Catalogue Albums & Artists (only shown if populated by real backend releases) */}
+          {showAlbums && catalogAlbums.length > 0 && (
+            <section aria-label="Catalogue Albums">
+              <SectionHeader title="Catalogue Albums" to="/explore" />
               <div className="sp-carousel">
-                {madeForYouAlbums.map((alb) => (
+                {catalogAlbums.slice(0, 8).map((alb) => (
                   <AlbumCard key={alb.id} album={alb} compact />
                 ))}
               </div>
             </section>
           )}
 
-          {showAlbums && (
-            <section aria-label="Continue Listening">
-              <SectionHeader title="Continue Listening" to="/explore" />
+          {showArtists && catalogArtists.length > 0 && (
+            <section aria-label="Catalogue Artists">
+              <SectionHeader title="Artists" to="/library?tab=artists" />
               <div className="sp-carousel">
-                {continueAlbums.map((alb) => (
-                  <AlbumCard key={alb.id} album={alb} compact />
-                ))}
-              </div>
-            </section>
-          )}
-
-          {showAlbums && (
-            <section aria-label="Popular Hindi Music">
-              <SectionHeader title="Popular Hindi Music" to="/genre/genre-hindi-indie" />
-              <div className="sp-carousel">
-                {hindiAlbums.map((alb) => (
-                  <AlbumCard key={alb.id} album={alb} compact />
-                ))}
-              </div>
-            </section>
-          )}
-
-          {showAlbums && (
-            <section aria-label="Popular English Music">
-              <SectionHeader title="Popular English Music" to="/genre/genre-rock" />
-              <div className="sp-carousel">
-                {englishAlbums.map((alb) => (
-                  <AlbumCard key={alb.id} album={alb} compact />
-                ))}
-              </div>
-            </section>
-          )}
-
-          {showAlbums && (
-            <section aria-label="New Releases">
-              <SectionHeader title="New Releases" to="/new-releases" />
-              <div className="sp-carousel">
-                {newReleaseAlbums.map((alb) => (
-                  <AlbumCard key={alb.id} album={alb} compact />
-                ))}
-              </div>
-            </section>
-          )}
-
-          {showAlbums && (
-            <section aria-label="Trending Albums">
-              <SectionHeader title="Trending Albums" to="/trending" />
-              <div className="sp-carousel">
-                {trendingAlbums.map((alb) => (
-                  <AlbumCard key={alb.id} album={alb} compact />
-                ))}
-              </div>
-            </section>
-          )}
-
-          {showArtists && (
-            <section aria-label="Popular Artists">
-              <SectionHeader title="Popular Artists" to="/library?tab=artists" />
-              <div className="sp-carousel">
-                {ARTISTS.map((art) => (
+                {catalogArtists.slice(0, 8).map((art) => (
                   <ArtistCard key={art.id} artist={art} compact />
                 ))}
               </div>
             </section>
           )}
 
-          {showPlaylists && (
-            <section aria-label="Recommended Playlists">
-              <SectionHeader title="Recommended Playlists" to="/library?tab=playlists" />
+          {showPlaylists && playlists.length > 0 && (
+            <section aria-label="Saved Playlists">
+              <SectionHeader title="Saved Playlists" to="/library?tab=playlists" />
               <div className="sp-carousel">
                 {playlists.map((pl) => (
                   <PlaylistCard key={pl.id} playlist={pl} compact />
@@ -311,40 +344,18 @@ export function HomePage() {
           )}
 
           {filter === 'all' && (
-            <section aria-label="Favourite Genres">
+            <section aria-label="Browse Genres">
               <SectionHeader title="Browse Genres" to="/genres" />
               <div className="sp-genre-grid">
-                {GENRES.slice(0, 6).map((genre) => (
+                {catalogGenres.slice(0, 6).map((genre) => (
                   <GenreCard key={genre.id} genre={genre} />
                 ))}
               </div>
             </section>
           )}
 
-          {showAlbums && (
-            <section aria-label="Recently Added">
-              <SectionHeader title="Recently Added" to="/new-releases" />
-              <div className="sp-carousel">
-                {recentlyAddedAlbums.map((alb) => (
-                  <AlbumCard key={alb.id} album={alb} compact />
-                ))}
-              </div>
-            </section>
-          )}
-
-          {showAlbums && (
-            <section aria-label="Based on Your Listening">
-              <SectionHeader title="Based on Your Listening" to="/explore" />
-              <div className="sp-carousel">
-                {basedOnListeningAlbums.map((alb) => (
-                  <AlbumCard key={alb.id} album={alb} compact />
-                ))}
-              </div>
-            </section>
-          )}
-
           <footer style={{ fontSize: 12, color: 'var(--v-text-muted)', paddingTop: 4 }}>
-            Showing {visibleTracksCount} catalogue tracks across {ALBUMS.length} releases • Filter: {filter}
+            Showing {visibleTracks.length} available tracks across open discovery, local library &amp; cloud storage • Filter: {filter}
           </footer>
         </>
       )}

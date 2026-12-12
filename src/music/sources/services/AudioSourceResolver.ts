@@ -2,6 +2,7 @@ import type { Track } from '../../../types/velora';
 import { isSafeAudioUrl } from '../../../audio/sources/AudioSourceManager';
 import { createMusicError, type MusicInfrastructureError } from '../../errors/musicErrors';
 import { offlineManager } from '../../offline/OfflineManager';
+import { audiusAudioProvider } from '../providers/AudiusAudioProvider';
 import { internetArchiveAudioProvider } from '../providers/InternetArchiveAudioProvider';
 import { jamendoAudioProvider } from '../providers/JamendoAudioProvider';
 import { localAudioProvider } from '../providers/LocalAudioProvider';
@@ -21,6 +22,7 @@ export class AudioSourceResolver {
     this.providers = providers ?? [
       localAudioProvider,
       supabaseAudioProvider,
+      audiusAudioProvider,
       internetArchiveAudioProvider,
       jamendoAudioProvider,
     ];

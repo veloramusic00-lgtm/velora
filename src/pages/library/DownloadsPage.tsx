@@ -23,15 +23,14 @@ import { formatFileSize } from '../../utils/format';
 
 type DownloadsTab = 'queue' | 'history' | 'storage';
 
-export function DownloadsSection() {
+export function DownloadsSection({ searchQuery = '' }: { searchQuery?: string }) {
   const { notify } = useAppState();
   const {
     downloads,
     downloadSnapshot,
     supabaseStorageStats,
     getTrackById,
-    retryDemoDownload,
-    removeDemoDownload,
+    downloadTrackOffline,
     playTrack,
     offlineAssets,
     offlineStorageUsage,
@@ -45,6 +44,18 @@ export function DownloadsSection() {
     clearDownloadHistory,
     setDownloadConcurrency,
   } = usePlayer();
+
+  const q = searchQuery.trim().toLowerCase();
+  const filteredTasks = q
+    ? downloadSnapshot.tasks.filter(
+        (t) => t.title.toLowerCase().includes(q) || t.artistName.toLowerCase().includes(q)
+      )
+    : downloadSnapshot.tasks;
+  const filteredOffline = q
+    ? offlineAssets.filter(
+        (a) => a.title.toLowerCase().includes(q) || a.artistName.toLowerCase().includes(q)
+      )
+    : offlineAssets;
 
   const [tab, setTab] = useState<DownloadsTab>('queue');
   const [verifiedMap, setVerifiedMap] = useState<Record<string, boolean>>({});
@@ -131,11 +142,11 @@ export function DownloadsSection() {
 
       {tab === 'queue' && (
         <>
-          {downloadSnapshot.tasks.length > 0 && (
+          {filteredTasks.length > 0 && (
             <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
                 <h2 className="v-section-head__title">
-                  Acquisition Queue ({downloadSnapshot.tasks.length})
+                  Acquisition Queue ({filteredTasks.length})
                 </h2>
                 <button
                   type="button"
@@ -146,7 +157,7 @@ export function DownloadsSection() {
                   Clear Finished
                 </button>
               </div>
-              {downloadSnapshot.tasks.map((task) => {
+              {filteredTasks.map((task) => {
                 const isRunning =
                   task.state === 'downloading' ||
                   task.state === 'resolving' ||
@@ -286,10 +297,10 @@ export function DownloadsSection() {
             </section>
           )}
 
-          {offlineAssets.length > 0 && (
+          {filteredOffline.length > 0 && (
             <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <h2 className="v-section-head__title">Saved Offline Audio ({offlineAssets.length})</h2>
-              {offlineAssets.map((asset) => (
+              <h2 className="v-section-head__title">Saved Offline Audio ({filteredOffline.length})</h2>
+              {filteredOffline.map((asset) => (
                 <div
                   key={asset.trackId}
                   className="v-card"
@@ -375,7 +386,9 @@ export function DownloadsSection() {
                         >
                           {track.title}
                         </button>
-                        {track.audioMetadata.isDemonstration && <QualityBadge badge="Demo" />}
+                        {track.audioMetadata.badges[0] && (
+                          <QualityBadge badge={track.audioMetadata.badges[0]} />
+                        )}
                       </div>
                       <div style={{ fontSize: 12, color: 'var(--v-text-secondary)', marginTop: 2 }}>
                         {track.artistName} • {item.sizeLabel} • Status: {item.status} ({item.progressPct}%)
@@ -391,7 +404,7 @@ export function DownloadsSection() {
                         <button
                           type="button"
                           className="v-btn v-btn--secondary"
-                          onClick={() => retryDemoDownload(item.id)}
+                          onClick={() => void downloadTrackOffline(track)}
                         >
                           <RefreshCw size={14} /> Retry
                         </button>
@@ -399,8 +412,8 @@ export function DownloadsSection() {
                       <button
                         type="button"
                         className="v-icon-btn"
-                        aria-label={`Remove ${track.title} from downloads`}
-                        onClick={() => removeDemoDownload(item.id)}
+                        aria-label={`Remove ${track.title} from offline library`}
+                        onClick={() => void removeOfflineTrack(track.id)}
                       >
                         <Trash2 size={15} />
                       </button>
@@ -411,8 +424,8 @@ export function DownloadsSection() {
             </section>
           )}
 
-          {offlineAssets.length === 0 &&
-            downloadSnapshot.tasks.length === 0 &&
+          {filteredOffline.length === 0 &&
+            filteredTasks.length === 0 &&
             downloads.length === 0 && (
               <div
                 className="v-card"

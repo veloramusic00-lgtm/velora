@@ -1,7 +1,39 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { TRACKS } from '../../data/catalog';
 import type { Track } from '../../types/velora';
 import { AudioEngine } from '../core/AudioEngine';
+
+const ASSETLESS_CATALOG_TRACK: Track = {
+  id: 'trk-assetless-test',
+  title: 'Test Studio Master',
+  artistId: 'art-test-1',
+  artistName: 'Test Ensemble',
+  albumId: 'alb-test-1',
+  albumTitle: 'Studio Sessions',
+  durationSec: 210,
+  trackNumber: 1,
+  genreIds: ['acoustic'],
+  language: 'English',
+  releaseYear: 2025,
+  waveformPeaks: [],
+  artworkUrl: '/artwork/studio-vocal-warm.jpg',
+  isPopular: true,
+  sourceKind: 'unavailable',
+  lyrics: [],
+  audioMetadata: {
+    codec: 'FLAC',
+    bitDepth: '24-bit',
+    sampleRate: '48 kHz',
+    bitrate: '1620 kbps',
+    fileSize: '42 MB',
+    audioSource: 'Catalog Reference',
+    playbackFormat: 'FLAC',
+    sampleRateHz: 48000,
+    bitDepthNum: 24,
+    channels: 2,
+    isDemonstration: false,
+    badges: ['FLAC', 'Lossless', 'High Resolution'],
+  },
+};
 import { QueueManager } from '../queue/QueueManager';
 import { sanitizeQueueForPersistence } from '../queue/QueuePersistence';
 import { AudioSourceManager, isSafeAudioUrl } from '../sources/AudioSourceManager';
@@ -176,9 +208,9 @@ describe('Phase 02 AudioSourceManager & Security Validation', () => {
     expect(isSafeAudioUrl('blob:http://localhost:5173/1234')).toBe(true);
   });
 
-  it('returns UNAVAILABLE_SOURCE for assetless seeded catalogue tracks instead of faking playback', async () => {
+  it('returns UNAVAILABLE_SOURCE for assetless tracks instead of faking playback', async () => {
     const manager = new AudioSourceManager();
-    const res = await manager.resolveTrackSource(TRACKS[0]);
+    const res = await manager.resolveTrackSource(ASSETLESS_CATALOG_TRACK);
     expect(res.resolved.sourceType).toBe('unavailable');
     expect(res.resolved.url).toBeNull();
     expect(res.error?.code).toBe('UNAVAILABLE_SOURCE');
@@ -187,7 +219,7 @@ describe('Phase 02 AudioSourceManager & Security Validation', () => {
   it('rejects expired signed Supabase Storage URLs with EXPIRED_SIGNED_URL', async () => {
     const manager = new AudioSourceManager();
     const track: Track = {
-      ...TRACKS[0],
+      ...ASSETLESS_CATALOG_TRACK,
       id: 'trk-signed-expired',
       sourceKind: 'supabase-storage',
       audioUrl: 'https://zbeegacjlvuqgrttutol.supabase.co/storage/v1/object/sign/audio/test.flac?token=abc',
@@ -307,7 +339,7 @@ describe('Phase 02 AudioEngine State Machine & Error Recovery', () => {
     vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
 
     const engine = new AudioEngine();
-    const okUnavailable = await engine.loadTrack(TRACKS[0], { autoplay: true });
+    const okUnavailable = await engine.loadTrack(ASSETLESS_CATALOG_TRACK, { autoplay: true });
     expect(okUnavailable).toBe(false);
     expect(engine.getPlaybackState().status).toBe('unavailable');
     expect(engine.getPlaybackState().error?.code).toBe('UNAVAILABLE_SOURCE');
@@ -317,12 +349,12 @@ describe('Phase 02 AudioEngine State Machine & Error Recovery', () => {
       type: 'audio/wav',
     });
     const localTrack: Track = {
-      ...TRACKS[0],
+      ...ASSETLESS_CATALOG_TRACK,
       id: 'local-wav-1',
       sourceKind: 'local-file',
       localFile: wavFile,
       audioMetadata: {
-        ...TRACKS[0].audioMetadata,
+        ...ASSETLESS_CATALOG_TRACK.audioMetadata,
         isDemonstration: false,
       },
     };

@@ -32,7 +32,7 @@ export function SettingsPage() {
   const { theme, setTheme } = useTheme();
   const { settings, updateSettings, resetSettings, resetOnboarding, clearRecentSearches, notify } = useAppState();
   const { clearListeningHistory, localTracks } = usePlayer();
-  const [activeCat, setActiveCat] = useState<SettingsCategory>('Appearance');
+  const [activeCat, setActiveCat] = useState<SettingsCategory>('General');
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20, paddingTop: 'calc(12px + env(safe-area-inset-top, 0px))' }}>
@@ -69,29 +69,34 @@ export function SettingsPage() {
 
         {activeCat === 'General' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
               <span>Display Language</span>
+              <span className="v-badge">English</span>
+            </div>
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+              <span>Default Start Screen</span>
               <select
                 className="v-input"
                 style={{ width: 160 }}
-                value={settings.general.language}
+                value={settings.general.startScreen}
                 onChange={(e) => {
-                  updateSettings('general', { language: e.target.value as 'English' | 'Hindi' });
-                  notify('Settings saved', 'success');
+                  updateSettings('general', { startScreen: e.target.value as 'Home' | 'Explore' | 'Library' });
+                  notify('Start screen preference saved', 'success');
                 }}
               >
-                <option value="English">English</option>
-                <option value="Hindi">Hindi</option>
+                <option value="Home">Home</option>
+                <option value="Explore">Explore</option>
+                <option value="Library">Library</option>
               </select>
             </label>
             <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-              <span>Offline Demonstration Mode</span>
+              <span>Offline Mode (Pause Online Streams &amp; Searches)</span>
               <input
                 type="checkbox"
                 checked={settings.general.demoOfflineMode}
                 onChange={(e) => {
                   updateSettings('general', { demoOfflineMode: e.target.checked });
-                  notify(e.target.checked ? 'Offline demo mode enabled' : 'Online demo mode restored', 'info');
+                  notify(e.target.checked ? 'Offline mode enabled' : 'Online providers reconnected', 'info');
                 }}
               />
             </label>
@@ -193,7 +198,7 @@ export function SettingsPage() {
               />
             </label>
             <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>Gapless playback preference (Demo)</span>
+              <span>Gapless playback preloading</span>
               <input
                 type="checkbox"
                 checked={settings.playback.gaplessPlayback}
@@ -201,7 +206,7 @@ export function SettingsPage() {
               />
             </label>
             <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>Volume normalisation preference (Demo)</span>
+              <span>Volume normalisation (ReplayGain Track Mode)</span>
               <input
                 type="checkbox"
                 checked={settings.playback.volumeNormalisation}
@@ -233,7 +238,7 @@ export function SettingsPage() {
               />
             </label>
             <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>Default Quality Target (Demo)</span>
+              <span>Preferred Quality Tier</span>
               <select
                 className="v-input"
                 style={{ width: 220 }}
@@ -244,8 +249,8 @@ export function SettingsPage() {
                   })
                 }
               >
-                <option value="High Resolution (Demo)">High Resolution (Demo)</option>
-                <option value="Lossless (Demo)">Lossless (Demo)</option>
+                <option value="High Quality">High Quality</option>
+                <option value="Lossless Preferred">Lossless Preferred</option>
                 <option value="Balanced (AAC/Opus)">Balanced (AAC/Opus)</option>
               </select>
             </label>
@@ -280,7 +285,7 @@ export function SettingsPage() {
         {activeCat === 'Storage' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <p style={{ fontSize: 13, color: 'var(--v-text-secondary)' }}>
-              Loaded browser session local files: <strong>{localTracks.length}</strong>. Demonstration cache cap:{' '}
+              Loaded session local audio files: <strong>{localTracks.length}</strong>. Offline cache warning threshold:{' '}
               <strong className="tabular-nums">{settings.storage.maxDemoCacheMb} MB</strong>.
             </p>
             <input
@@ -288,7 +293,7 @@ export function SettingsPage() {
               min={128}
               max={2048}
               step={128}
-              aria-label="Maximum demo cache size in MB"
+              aria-label="Offline cache limit in MB"
               value={settings.storage.maxDemoCacheMb}
               onChange={(e) => updateSettings('storage', { maxDemoCacheMb: Number(e.target.value) })}
               style={{ width: 220, accentColor: 'var(--v-accent)' }}
@@ -317,14 +322,6 @@ export function SettingsPage() {
                 type="checkbox"
                 checked={settings.notifications.showActionToasts}
                 onChange={(e) => updateSettings('notifications', { showActionToasts: e.target.checked })}
-              />
-            </label>
-            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>New release alerts</span>
-              <input
-                type="checkbox"
-                checked={settings.notifications.newReleaseAlerts}
-                onChange={(e) => updateSettings('notifications', { newReleaseAlerts: e.target.checked })}
               />
             </label>
           </div>
@@ -357,11 +354,11 @@ export function SettingsPage() {
               <strong style={{ color: 'var(--v-text-primary)', fontSize: 15 }}>VELORA — The Art of Listening</strong>
             </div>
             <p>
-              Frontend implementation combining the crimson-burgundy visual reference system, Spotify-grade navigation
-              and discovery usability, and audiophile transparency (10-band Web Audio EQ, browser local file playback,
-              honest metadata & DAC capability notices).
+              High-fidelity music player and personal library ecosystem combining Web Audio 10-band &amp; parametric EQ,
+              ReplayGain normalisation, genuine local FLAC/WAV/MP3 playback, open-license discovery (Audius &amp; Internet Archive),
+              MusicBrainz metadata verification, and Supabase cloud sync deployed on Cloudflare Workers.
             </p>
-            <p>Phase: Frontend prototype (no external streaming backend connected).</p>
+            <p>Platform: Production Web &amp; PWA Shell (Cloudflare Workers + Supabase).</p>
           </div>
         )}
       </section>

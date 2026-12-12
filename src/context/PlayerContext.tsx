@@ -94,6 +94,8 @@ import {
 } from '../repositories/playlist.repository';
 import { uploadUserImageAsset } from '../repositories/storage.repository';
 import { getMigrationRecord, runLocalToSupabaseMigration } from '../services/migration.service';
+import { openMusicDiscoveryService } from '../music/discovery/OpenMusicDiscoveryService';
+import { ensureOpenTrackInSupabase } from '../repositories/musicCatalogue.repository';
 import {
   clearMediaSession,
   registerMediaSessionHandlers,
@@ -118,8 +120,13 @@ import { useAuthContext } from './AuthContext';
 
 interface PlayerContextValue {
   allTracks: Track[];
+  discoveredTracks: Track[];
+  isLoadingDiscovery: boolean;
+  discoveryError: string | null;
+  refreshDiscoveryFeed: () => Promise<void>;
   getTrackById: (id: string) => Track | undefined;
   currentTrack: Track | null;
+  inspectedTrack: Track | null;
   hasActiveSession: boolean;
   playbackStatus: PlaybackStatus;
   isPlaying: boolean;
@@ -162,8 +169,10 @@ interface PlayerContextValue {
   setQueueOpen: (open: boolean) => void;
   isLyricsOpen: boolean;
   setLyricsOpen: (open: boolean) => void;
+  openLyricsForTrack: (trackId?: string) => void;
   isAudioInfoOpen: boolean;
   setAudioInfoOpen: (open: boolean) => void;
+  openAudioInfoForTrack: (trackId?: string) => void;
 
   /* Transport actions */
   playTrack: (trackId: string, queueTrackIds?: string[]) => void;
@@ -261,12 +270,41 @@ interface PlayerContextValue {
   setDownloadConcurrency: (limit: number) => void;
   downloadTrackOffline: (track: Track) => Promise<boolean>;
   removeOfflineTrack: (trackId: string) => Promise<void>;
-  startDemoDownload: (trackId: string) => void;
-  retryDemoDownload: (downloadId: string) => void;
-  removeDemoDownload: (downloadId: string) => void;
   clearListeningHistory: () => void;
   loadMoreHistory: () => Promise<void>;
 }
+
+const LEGACY_DEMO_TRACK_IDS = new Set([
+  'trk-midnight-confessions',
+  'trk-neon-horizon',
+  'trk-fock-anthem',
+  'trk-starlit-reverie',
+  'trk-velvet-brass',
+  'trk-blue-bourbon',
+  'trk-raat-ki-galiyan',
+  'trk-khamosh-sitare',
+  'trk-saanjh-savera',
+  'trk-raga-yaman',
+  'trk-darbar-dawn',
+  'trk-nocturne-crimson',
+  'trk-modular-pulse',
+  'trk-subharmonic-drift',
+  'trk-crimson-oscillator',
+  'trk-cedar-strings',
+  'trk-amber-letters',
+  'trk-quiet-harbour',
+  'trk-glass-cathedral',
+  'trk-distant-monsoon',
+]);
+
+const LEGACY_DEMO_PLAYLIST_IDS = new Set([
+  'pl-fock-fest-2025',
+  'pl-midnight-confessions',
+  'pl-starlit-reverie',
+  'pl-hindi-night-room',
+  'pl-audiophile-reference',
+  'pl-private-vinyl',
+]);
 
 const DEFAULT_EQ: EqualizerState = {
   enabled: false,
@@ -304,12 +342,19 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     remotePlaybackSnapshot,
     persistCloudPreferences,
     persistCloudPlaybackState,
+    pushActivityNotice,
   } = useAppState();
 
   const [localTracks, setLocalTracks] = useState<Track[]>([]);
+  const [discoveredTracks, setDiscoveredTracks] = useState<Track[]>([]);
+  const [isLoadingDiscovery, setIsLoadingDiscovery] = useState(false);
+  const [discoveryError, setDiscoveryError] = useState<string | null>(null);
   const [currentTrackId, setCurrentTrackId] = useState<string | null>(() => {
-    const stored = readStorage<string | null>('velora_current_track_v1', 'trk-midnight-confessions');
-    return stored && stored.startsWith('local-') ? 'trk-midnight-confessions' : stored;
+    const stored = readStorage<string | null>('velora_current_track_v1', null);
+    if (!stored || stored.startsWith('local-') || LEGACY_DEMO_TRACK_IDS.has(stored)) {
+      return null;
+    }
+    return stored;
   });
   const [hasActiveSession, setHasActiveSession] = useState(false);
   const [playbackStatus, setPlaybackStatus] = useState<PlaybackStatus>('idle');
@@ -335,32 +380,24 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [verifiedAudioProperties, setVerifiedAudioProperties] =
     useState<VerifiedTrackAudioProperties | null>(null);
   const [upNextIds, setUpNextIds] = useState<string[]>(() =>
-    readStorage<string[]>('velora_queue_v1', [
-      'trk-starlit-reverie',
-      'trk-raat-ki-galiyan',
-      'trk-modular-pulse',
-      'trk-cedar-strings',
-    ]).filter((id) => !id.startsWith('local-'))
+    readStorage<string[]>('velora_queue_v1', []).filter(
+      (id) => !id.startsWith('local-') && !LEGACY_DEMO_TRACK_IDS.has(id)
+    )
   );
   const [history, setHistory] = useState<ListeningHistoryEntry[]>(() =>
-    readStorage<ListeningHistoryEntry[]>('velora_history_v1', [
-      { id: 'hist-1', trackId: 'trk-starlit-reverie', playedAtIso: '2026-12-11T12:15:00Z', durationListenedSec: 226 },
-      { id: 'hist-2', trackId: 'trk-raat-ki-galiyan', playedAtIso: '2026-12-11T11:40:00Z', durationListenedSec: 245 },
-      { id: 'hist-3', trackId: 'trk-raga-yaman', playedAtIso: '2026-12-10T22:10:00Z', durationListenedSec: 342 },
-    ])
+    readStorage<ListeningHistoryEntry[]>('velora_history_v1', []).filter(
+      (h) => !LEGACY_DEMO_TRACK_IDS.has(h.trackId) && !['hist-1', 'hist-2', 'hist-3'].includes(h.id)
+    )
   );
   const [historyHasMore, setHistoryHasMore] = useState(false);
   const [isLoadingLibrary, setIsLoadingLibrary] = useState(false);
   const [likedTrackIds, setLikedTrackIds] = useState<string[]>(() =>
-    readStorage<string[]>('velora_liked_v1', [
-      'trk-midnight-confessions',
-      'trk-raat-ki-galiyan',
-      'trk-starlit-reverie',
-      'trk-raga-yaman',
-    ])
+    readStorage<string[]>('velora_liked_v1', []).filter((id) => !LEGACY_DEMO_TRACK_IDS.has(id))
   );
   const [playlists, setPlaylists] = useState<Playlist[]>(() =>
-    readStorage<Playlist[]>('velora_playlists_v1', INITIAL_PLAYLISTS)
+    readStorage<Playlist[]>('velora_playlists_v1', INITIAL_PLAYLISTS).filter(
+      (p) => !LEGACY_DEMO_PLAYLIST_IDS.has(p.id)
+    )
   );
   const [eqState, setEqState] = useState<EqualizerState>(() =>
     readStorage<EqualizerState>('velora_eq_v1', DEFAULT_EQ)
@@ -395,6 +432,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [isQueueOpen, setQueueOpen] = useState(false);
   const [isLyricsOpen, setLyricsOpen] = useState(false);
   const [isAudioInfoOpen, setAudioInfoOpen] = useState(false);
+  const [inspectedTrackId, setInspectedTrackId] = useState<string | null>(null);
 
   const queueManagerRef = useRef<QueueManager | null>(null);
   if (!queueManagerRef.current) {
@@ -443,18 +481,47 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     [catalogBundle]
   );
 
-  const allTracks = useMemo(
-    () => [...catalogTracks, ...localTracks, ...externalOpenTracks],
-    [catalogTracks, localTracks, externalOpenTracks]
-  );
+  const allTracks = useMemo(() => {
+    const map = new Map<string, Track>();
+    for (const t of [...catalogTracks, ...localTracks, ...externalOpenTracks, ...discoveredTracks]) {
+      if (!map.has(t.id)) map.set(t.id, t);
+    }
+    return Array.from(map.values());
+  }, [catalogTracks, localTracks, externalOpenTracks, discoveredTracks]);
 
+  const extraTrackUuidRef = useRef<Map<string, string>>(new Map());
   const trackUuidBySlug = useMemo(() => {
     const map = new Map<string, string>();
     if (catalogBundle) {
       catalogBundle.trackUuidBySlug.forEach((uuid, slug) => map.set(slug, uuid));
     }
+    extraTrackUuidRef.current.forEach((uuid, slug) => {
+      if (!map.has(slug)) map.set(slug, uuid);
+    });
     return map;
   }, [catalogBundle]);
+
+  const resolveOrEnsureTrackUuid = useCallback(
+    async (trackId: string): Promise<string | null> => {
+      const cached =
+        trackUuidBySlug.get(trackId) ?? extraTrackUuidRef.current.get(trackId) ?? null;
+      if (cached) return cached;
+      if (!isAuthenticated || !user?.id) return null;
+      const trk = allTracks.find((t) => t.id === trackId || t.dbId === trackId);
+      if (!trk) return null;
+      if (trk.dbId) {
+        extraTrackUuidRef.current.set(trk.id, trk.dbId);
+        return trk.dbId;
+      }
+      if (trk.audioMetadata?.isDemonstration) return null;
+      const uuid = await ensureOpenTrackInSupabase(trk);
+      if (uuid) {
+        extraTrackUuidRef.current.set(trk.id, uuid);
+      }
+      return uuid;
+    },
+    [allTracks, isAuthenticated, trackUuidBySlug, user?.id]
+  );
 
   const getTrackById = useCallback(
     (id: string) => allTracks.find((t) => t.id === id || t.dbId === id),
@@ -462,11 +529,36 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   );
 
   const currentTrack = useMemo(
-    () => (currentTrackId ? getTrackById(currentTrackId) ?? catalogTracks[0] : null),
-    [currentTrackId, getTrackById, catalogTracks]
+    () => (currentTrackId ? getTrackById(currentTrackId) ?? null : null),
+    [currentTrackId, getTrackById]
   );
   const currentTrackRef = useRef(currentTrack);
   currentTrackRef.current = currentTrack;
+
+  const inspectedTrack = useMemo(
+    () => (inspectedTrackId ? getTrackById(inspectedTrackId) ?? currentTrack : currentTrack),
+    [inspectedTrackId, getTrackById, currentTrack]
+  );
+
+  const refreshDiscoveryFeed = useCallback(async () => {
+    setIsLoadingDiscovery(true);
+    try {
+      const outcome = await openMusicDiscoveryService.fetchTrendingOpenTracks({
+        limit: 12,
+        offlineMode: settings.general.demoOfflineMode,
+      });
+      setDiscoveredTracks(outcome.tracks);
+      setDiscoveryError(outcome.error);
+    } catch (err) {
+      setDiscoveryError(err instanceof Error ? err.message : 'Unable to load discovery tracks.');
+    } finally {
+      setIsLoadingDiscovery(false);
+    }
+  }, [settings.general.demoOfflineMode]);
+
+  useEffect(() => {
+    void refreshDiscoveryFeed();
+  }, [refreshDiscoveryFeed]);
 
   const durationSec = currentTrack?.durationSec ?? 0;
 
@@ -663,6 +755,30 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     };
   }, [refreshAudioCapabilities]);
 
+  // Synchronize Settings Playback Normalization toggle <-> DSP ReplayGain mode
+  useEffect(() => {
+    setDspConfig((prev) => {
+      const wantMode = settings.playback.volumeNormalisation ? 'track' : 'off';
+      if (prev.replayGain.mode === wantMode && prev.dspEnabled === (wantMode !== 'off' || prev.parametricEnabled || prev.preampDb !== 0)) {
+        return prev;
+      }
+      if (wantMode === 'track' && prev.replayGain.mode === 'off') {
+        return {
+          ...prev,
+          dspEnabled: true,
+          replayGain: { ...prev.replayGain, mode: 'track' },
+        };
+      }
+      if (wantMode === 'off' && prev.replayGain.mode !== 'off') {
+        return {
+          ...prev,
+          replayGain: { ...prev.replayGain, mode: 'off' },
+        };
+      }
+      return prev;
+    });
+  }, [settings.playback.volumeNormalisation]);
+
   // Configure transition behavior (crossfade / gapless)
   useEffect(() => {
     audioEngine.configureTransitions(
@@ -734,22 +850,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (!uid || !isAuthenticated) {
       if (syncedUidRef.current !== null) {
         syncedUidRef.current = null;
+        extraTrackUuidRef.current.clear();
         setHistory(
-          readStorage<ListeningHistoryEntry[]>('velora_history_v1', [
-            { id: 'hist-1', trackId: 'trk-starlit-reverie', playedAtIso: '2026-12-11T12:15:00Z', durationListenedSec: 226 },
-            { id: 'hist-2', trackId: 'trk-raat-ki-galiyan', playedAtIso: '2026-12-11T11:40:00Z', durationListenedSec: 245 },
-            { id: 'hist-3', trackId: 'trk-raga-yaman', playedAtIso: '2026-12-10T22:10:00Z', durationListenedSec: 342 },
-          ])
+          readStorage<ListeningHistoryEntry[]>('velora_history_v1', []).filter(
+            (h) => !LEGACY_DEMO_TRACK_IDS.has(h.trackId) && !['hist-1', 'hist-2', 'hist-3'].includes(h.id)
+          )
         );
         setLikedTrackIds(
-          readStorage<string[]>('velora_liked_v1', [
-            'trk-midnight-confessions',
-            'trk-raat-ki-galiyan',
-            'trk-starlit-reverie',
-            'trk-raga-yaman',
-          ])
+          readStorage<string[]>('velora_liked_v1', []).filter((id) => !LEGACY_DEMO_TRACK_IDS.has(id))
         );
-        setPlaylists(readStorage<Playlist[]>('velora_playlists_v1', INITIAL_PLAYLISTS));
+        setPlaylists(
+          readStorage<Playlist[]>('velora_playlists_v1', INITIAL_PLAYLISTS).filter(
+            (p) => !LEGACY_DEMO_PLAYLIST_IDS.has(p.id)
+          )
+        );
         setHistoryHasMore(false);
       }
       return;
@@ -865,28 +979,30 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setHistory((prev) => [entry, ...prev.slice(0, 99)]);
 
       if (isAuthenticated && user?.id) {
-        const trackUuid = track.dbId ?? trackUuidBySlug.get(track.id);
-        if (trackUuid) {
-          void recordPlaybackHistoryEntry({
-            userId: user.id,
-            trackUuid,
-            progressSeconds: entry.durationListenedSec,
-            completed,
-            deviceId: currentDeviceId,
-            playedAtIso: entry.playedAtIso,
-          })
-            .then((dbEntryId) => {
-              setHistory((prev) =>
-                prev.map((item) => (item.id === entry.id ? { ...item, id: dbEntryId } : item))
-              );
-            })
-            .catch((err) => {
-              logBackendError('history.record', err);
+        void resolveOrEnsureTrackUuid(track.id)
+          .then((trackUuid) => {
+            if (!trackUuid) return null;
+            return recordPlaybackHistoryEntry({
+              userId: user.id,
+              trackUuid,
+              progressSeconds: entry.durationListenedSec,
+              completed,
+              deviceId: currentDeviceId,
+              playedAtIso: entry.playedAtIso,
             });
-        }
+          })
+          .then((dbEntryId) => {
+            if (!dbEntryId) return;
+            setHistory((prev) =>
+              prev.map((item) => (item.id === entry.id ? { ...item, id: dbEntryId } : item))
+            );
+          })
+          .catch((err) => {
+            logBackendError('history.record', err);
+          });
       }
     },
-    [settings.privacy.saveListeningHistory, isAuthenticated, user?.id, trackUuidBySlug, currentDeviceId]
+    [settings.privacy.saveListeningHistory, isAuthenticated, user?.id, resolveOrEnsureTrackUuid, currentDeviceId]
   );
 
   const loadMoreHistory = useCallback(async () => {
@@ -990,6 +1106,33 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       };
       audioEngine.applyEqualizer(eqState.enabled, eqState.gains);
 
+      const remoteRequired =
+        track.sourceKind === 'remote-url' ||
+        track.sourceKind === 'supabase-storage' ||
+        track.sourceKind === 'unavailable';
+      if (settings.general.demoOfflineMode && remoteRequired) {
+        void audioSourceResolver
+          .resolveTrack(track)
+          .then((res) => {
+            if (res.candidate && (res.candidate.sourceType === 'blob' || res.candidate.sourceType === 'local-file')) {
+              return audioEngine.loadTrack(
+                {
+                  ...track,
+                  sourceKind: res.candidate.sourceType,
+                  localObjectUrl: res.candidate.streamUrl ?? track.localObjectUrl,
+                },
+                { positionSec: startSec, autoplay, onTrackEnded: () => { recordHistoryRef.current(track, true, track.durationSec); nextTrackRef.current(); } }
+              );
+            }
+            notify(`Offline mode active — "${track.title}" requires network access unless saved offline.`, 'warning');
+            return false;
+          })
+          .catch(() => {
+            notify(`Offline mode active — unable to load "${track.title}".`, 'warning');
+          });
+        return;
+      }
+
       void audioSourceResolver
         .resolveTrack(track)
         .then((resolvedOutcome) => {
@@ -1023,7 +1166,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           if (!ok) {
             const latest = audioEngine.getPlaybackState().error;
             if (latest?.code === 'UNAVAILABLE_SOURCE') {
-              notify(`No audio source for "${track.title}". Add a local audio file or open-license track to listen.`, 'warning');
+              notify(`No playable audio source for "${track.title}". Import a local file or select a playable open track.`, 'warning');
             } else if (latest) {
               notify(latest.message, 'error');
             }
@@ -1034,9 +1177,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
               void audioEngine.preloadTrack(upcoming);
             }
           }
+        })
+        .catch((err) => {
+          const msg = err instanceof Error ? err.message : 'Unable to resolve or decode track audio.';
+          notify(msg, 'error');
         });
     },
-    [eqState.enabled, eqState.gains, getTrackById, notify]
+    [eqState.enabled, eqState.gains, getTrackById, notify, settings.general.demoOfflineMode]
   );
 
   const playTrack = useCallback(
@@ -1352,17 +1499,19 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       );
 
       if (isAuthenticated && user?.id) {
-        const trackUuid = trk?.dbId ?? trackUuidBySlug.get(trackId);
-        if (!trackUuid) return;
-        const op = exists ? unlikeTrackInDb(user.id, trackUuid) : likeTrackInDb(user.id, trackUuid);
-        void op.catch((err) => {
-          setLikedTrackIds(prevLikes);
-          const normalized = logBackendError('likes.toggle', err);
-          notify(normalized.message, 'error');
-        });
+        void resolveOrEnsureTrackUuid(trackId)
+          .then((trackUuid) => {
+            if (!trackUuid) return;
+            return exists ? unlikeTrackInDb(user.id, trackUuid) : likeTrackInDb(user.id, trackUuid);
+          })
+          .catch((err) => {
+            setLikedTrackIds(prevLikes);
+            const normalized = logBackendError('likes.toggle', err);
+            notify(normalized.message, 'error');
+          });
       }
     },
-    [getTrackById, notify, isAuthenticated, user?.id, trackUuidBySlug]
+    [getTrackById, notify, isAuthenticated, user?.id, resolveOrEnsureTrackUuid]
   );
 
   const resolvePlaylistUuid = (playlistId: string): string | null => {
@@ -1388,7 +1537,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         title: title.trim() || 'Untitled Playlist',
         description,
         creatorName: profile.displayName || 'Listener',
-        artworkUrl: firstTrack?.artworkUrl ?? '/artwork/grand-piano.jpg',
+        artworkUrl: firstTrack?.artworkUrl || '',
         category: 'User',
         trackIds: initialTrackIds,
       };
@@ -1396,31 +1545,33 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       const prevSnapshot = playlistsRef.current;
       setPlaylists((prev) => [created, ...prev]);
       notify(`Playlist "${created.title}" created`, 'success');
+      pushActivityNotice('Playlist Created', `"${created.title}" added to your library.`);
 
       if (isAuthenticated && user?.id) {
-        const trackUuids = initialTrackIds
-          .map((tid) => getTrackById(tid)?.dbId ?? trackUuidBySlug.get(tid))
-          .filter((u): u is string => Boolean(u));
-
-        void createDbPlaylist({
-          id: generatedUuid,
-          userId: user.id,
-          name: created.title,
-          description: created.description,
-          creatorName: created.creatorName,
-          artworkUrl: created.artworkUrl,
-          initialTrackUuids: trackUuids,
-          visibility: 'private',
-        }).catch((err) => {
-          setPlaylists(prevSnapshot);
-          const normalized = logBackendError('playlists.create', err);
-          notify(normalized.message, 'error');
-        });
+        void Promise.all(initialTrackIds.map((tid) => resolveOrEnsureTrackUuid(tid)))
+          .then((resolved) => {
+            const trackUuids = resolved.filter((u): u is string => Boolean(u));
+            return createDbPlaylist({
+              id: generatedUuid,
+              userId: user.id,
+              name: created.title,
+              description: created.description,
+              creatorName: created.creatorName,
+              artworkUrl: created.artworkUrl,
+              initialTrackUuids: trackUuids,
+              visibility: 'private',
+            });
+          })
+          .catch((err) => {
+            setPlaylists(prevSnapshot);
+            const normalized = logBackendError('playlists.create', err);
+            notify(normalized.message, 'error');
+          });
       }
 
       return created;
     },
-    [getTrackById, notify, isAuthenticated, user?.id, profile.displayName, trackUuidBySlug]
+    [getTrackById, notify, pushActivityNotice, isAuthenticated, user?.id, profile.displayName, resolveOrEnsureTrackUuid]
   );
 
   const saveQueueAsPlaylist = useCallback(
@@ -1571,17 +1722,21 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
       if (isAuthenticated && user?.id) {
         const dbId = resolvePlaylistUuid(playlistId);
-        const trackUuid = getTrackById(trackId)?.dbId ?? trackUuidBySlug.get(trackId);
-        if (dbId && trackUuid) {
-          void addTrackToDbPlaylist(dbId, trackUuid).catch((err) => {
-            setPlaylists(prevSnapshot);
-            const normalized = logBackendError('playlists.addTrack', err);
-            notify(normalized.message, 'error');
-          });
+        if (dbId) {
+          void resolveOrEnsureTrackUuid(trackId)
+            .then((trackUuid) => {
+              if (!trackUuid) return;
+              return addTrackToDbPlaylist(dbId, trackUuid);
+            })
+            .catch((err) => {
+              setPlaylists(prevSnapshot);
+              const normalized = logBackendError('playlists.addTrack', err);
+              notify(normalized.message, 'error');
+            });
         }
       }
     },
-    [notify, isAuthenticated, user?.id, getTrackById, trackUuidBySlug]
+    [notify, isAuthenticated, user?.id, resolveOrEnsureTrackUuid]
   );
 
   const removeTrackFromPlaylist = useCallback(
@@ -1599,7 +1754,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
       if (isAuthenticated && user?.id) {
         const dbId = resolvePlaylistUuid(playlistId);
-        const trackUuid = getTrackById(trackId)?.dbId ?? trackUuidBySlug.get(trackId);
+        const trackUuid = trackUuidBySlug.get(trackId) ?? getTrackById(trackId)?.dbId;
         if (dbId && trackUuid) {
           void removeTrackFromDbPlaylist(dbId, trackUuid).catch((err) => {
             setPlaylists(prevSnapshot);
@@ -1631,25 +1786,30 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
       if (isAuthenticated && user?.id) {
         const dbId = resolvePlaylistUuid(playlistId);
-        const uuids = copy
-          .map((tid) => getTrackById(tid)?.dbId ?? trackUuidBySlug.get(tid))
-          .filter((u): u is string => Boolean(u));
-        if (dbId && uuids.length === copy.length) {
-          void reorderDbPlaylistTracks(dbId, uuids).catch((err) => {
-            setPlaylists(prevSnapshot);
-            const normalized = logBackendError('playlists.reorder', err);
-            notify(normalized.message, 'error');
-          });
+        if (dbId) {
+          void Promise.all(copy.map((tid) => resolveOrEnsureTrackUuid(tid)))
+            .then((resolved) => {
+              const uuids = resolved.filter((u): u is string => Boolean(u));
+              if (uuids.length === copy.length) {
+                return reorderDbPlaylistTracks(dbId, uuids);
+              }
+              return undefined;
+            })
+            .catch((err) => {
+              setPlaylists(prevSnapshot);
+              const normalized = logBackendError('playlists.reorder', err);
+              notify(normalized.message, 'error');
+            });
         }
       }
     },
-    [isAuthenticated, user?.id, getTrackById, trackUuidBySlug, notify]
+    [isAuthenticated, user?.id, resolveOrEnsureTrackUuid, notify]
   );
 
   const sortPlaylistTracks = useCallback(
     (playlistId: string, by: 'title' | 'artist' | 'duration') => {
       const target = playlistsRef.current.find((p) => p.id === playlistId);
-      if (!target) return;
+      if (!target || target.isSystem) return;
 
       const sorted = [...target.trackIds].sort((aId, bId) => {
         const a = getTrackById(aId);
@@ -1666,21 +1826,26 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       );
       notify(`Playlist sorted by ${by}`, 'info');
 
-      if (isAuthenticated && user?.id && !target.isSystem) {
+      if (isAuthenticated && user?.id) {
         const dbId = resolvePlaylistUuid(playlistId);
-        const uuids = sorted
-          .map((tid) => getTrackById(tid)?.dbId ?? trackUuidBySlug.get(tid))
-          .filter((u): u is string => Boolean(u));
-        if (dbId && uuids.length === sorted.length) {
-          void reorderDbPlaylistTracks(dbId, uuids).catch((err) => {
-            setPlaylists(prevSnapshot);
-            const normalized = logBackendError('playlists.sort', err);
-            notify(normalized.message, 'error');
-          });
+        if (dbId) {
+          void Promise.all(sorted.map((tid) => resolveOrEnsureTrackUuid(tid)))
+            .then((resolved) => {
+              const uuids = resolved.filter((u): u is string => Boolean(u));
+              if (uuids.length === sorted.length) {
+                return reorderDbPlaylistTracks(dbId, uuids);
+              }
+              return undefined;
+            })
+            .catch((err) => {
+              setPlaylists(prevSnapshot);
+              const normalized = logBackendError('playlists.sort', err);
+              notify(normalized.message, 'error');
+            });
         }
       }
     },
-    [getTrackById, notify, isAuthenticated, user?.id, trackUuidBySlug]
+    [getTrackById, notify, isAuthenticated, user?.id, resolveOrEnsureTrackUuid]
   );
 
   const updatePlaylistSharing = useCallback(
@@ -2022,12 +2187,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       registeredTracks.forEach((trk) => {
         if (!trk.localFile) return;
         const key = `${trk.id}:${trk.localFile.size}`;
-        void waveformAnalyzer.extractWaveformForFile(key, trk.localFile, 48).then((res) => {
-          if (!res?.peaks) return;
-          setLocalTracks((prev) =>
-            prev.map((item) => (item.id === trk.id ? { ...item, waveformPeaks: res.peaks } : item))
-          );
-        });
+        void waveformAnalyzer
+          .extractWaveformForFile(key, trk.localFile, 48)
+          .then((res) => {
+            if (!res?.peaks) return;
+            setLocalTracks((prev) =>
+              prev.map((item) => (item.id === trk.id ? { ...item, waveformPeaks: res.peaks } : item))
+            );
+          })
+          .catch(() => {});
       });
 
       const parts = [
@@ -2036,9 +2204,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       if (duplicateCount > 0) parts.push(`${duplicateCount} identical SHA-256 detected`);
       if (upsampleCount > 0) parts.push(`${upsampleCount} suspicious upsample flagged`);
       notify(parts.join(' • '), duplicateCount > 0 || upsampleCount > 0 ? 'warning' : 'success');
+      if (registeredTracks.length > 0) {
+        pushActivityNotice('Local Library Import', parts.join(' • '));
+      }
       return registeredTracks.length;
     },
-    [catalogTracks, isAuthenticated, localImportDetails, localTracks, notify, user?.id]
+    [catalogTracks, isAuthenticated, localImportDetails, localTracks, notify, pushActivityNotice, user?.id]
   );
 
   const removeLocalTrack = useCallback((trackId: string) => {
@@ -2066,19 +2237,23 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const refreshStorageStats = useCallback(async () => {
     await refreshOfflineLibrary();
     if (isAuthenticated && user?.id) {
-      const stats = await fetchUserStorageStats(user.id);
-      setSupabaseStorageStats(stats);
-      const summary = await offlineManager.getStorageSummary();
-      const dlSnap = defaultDownloadManager.getSnapshot();
-      void syncStorageUsageSnapshot({
-        userId: user.id,
-        offlineAssetBytes: summary.storedBytes,
-        offlineAssetCount: summary.storedCount,
-        tempCacheBytes: dlSnap.tempCacheBytes,
-        supabaseStorageBytes: stats.totalBytes,
-        supabaseAssetCount: stats.assetCount,
-        browserQuotaBytes: summary.estimate.quotaBytes,
-      });
+      try {
+        const stats = await fetchUserStorageStats(user.id);
+        setSupabaseStorageStats(stats);
+        const summary = await offlineManager.getStorageSummary();
+        const dlSnap = defaultDownloadManager.getSnapshot();
+        void syncStorageUsageSnapshot({
+          userId: user.id,
+          offlineAssetBytes: summary.storedBytes,
+          offlineAssetCount: summary.storedCount,
+          tempCacheBytes: dlSnap.tempCacheBytes,
+          supabaseStorageBytes: stats.totalBytes,
+          supabaseAssetCount: stats.assetCount,
+          browserQuotaBytes: summary.estimate.quotaBytes,
+        });
+      } catch {
+        // Ignore storage stats fetch errors gracefully
+      }
     } else {
       setSupabaseStorageStats({ totalBytes: 0, assetCount: 0 });
     }
@@ -2144,13 +2319,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       albumId: 'external-open-album',
       albumTitle: candidate.providerLabel,
       durationSec: candidate.durationSec ?? 180,
-      artworkUrl: candidate.artworkUrl || '/artwork/vocal-crimson-blue.jpg',
+      artworkUrl: candidate.artworkUrl ?? '',
       genreIds: [],
       language: 'English',
-      releaseYear: 2025,
-      waveformPeaks: Array.from({ length: 44 }, (_, i) =>
-        Number((0.25 + 0.6 * Math.abs(Math.sin(i * 0.42))).toFixed(2))
-      ),
+      releaseYear: candidate.releaseYear ? Number(candidate.releaseYear) || 2025 : 2025,
+      waveformPeaks: [],
       sourceKind: 'remote-url',
       audioUrl: candidate.streamUrl,
       externalIdentifier: candidate.id.startsWith('ia:') ? candidate.id.split(':')[1] : null,
@@ -2278,7 +2451,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
                 trackId: track.id,
                 status:
                   task.status === 'completed'
-                    ? 'demo-cached'
+                    ? 'completed'
                     : task.status === 'failed' || task.status === 'cancelled'
                       ? 'failed'
                       : 'downloading',
@@ -2385,74 +2558,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     defaultDownloadManager.setConcurrency(limit);
   }, []);
 
-  /* Honest demo download queue */
-  const startDemoDownload = useCallback(
-    (trackId: string) => {
-      const trk = getTrackById(trackId);
-      if (!trk) return;
-      if (downloads.some((d) => d.trackId === trackId)) {
-        notify('Already in download queue', 'info');
-        return;
-      }
-      const dlId = `dl-${Date.now()}`;
-      setDownloads((prev) => [
-        {
-          id: dlId,
-          trackId,
-          status: 'downloading',
-          progressPct: 18,
-          sizeLabel: trk.audioMetadata.fileSize,
-        },
-        ...prev,
-      ]);
-      notify(`Demo cache requested for "${trk.title}"`, 'info');
-      window.setTimeout(() => {
-        setDownloads((prev) =>
-          prev.map((d) =>
-            d.id === dlId
-              ? settings.general.demoOfflineMode
-                ? { ...d, status: 'failed', progressPct: 34, errorMessage: 'Offline mode active — cannot reach streaming provider.' }
-                : { ...d, status: 'demo-cached', progressPct: 100 }
-              : d
-          )
-        );
-      }, 900);
-    },
-    [downloads, getTrackById, notify, settings.general.demoOfflineMode]
-  );
-
-  const retryDemoDownload = useCallback(
-    (downloadId: string) => {
-      setDownloads((prev) =>
-        prev.map((d) =>
-          d.id === downloadId
-            ? { ...d, status: 'downloading', progressPct: 25, errorMessage: undefined }
-            : d
-        )
-      );
-      window.setTimeout(() => {
-        setDownloads((prev) =>
-          prev.map((d) =>
-            d.id === downloadId
-              ? settings.general.demoOfflineMode
-                ? { ...d, status: 'failed', progressPct: 40, errorMessage: 'Offline mode active — retry when online.' }
-                : { ...d, status: 'demo-cached', progressPct: 100 }
-              : d
-          )
-        );
-      }, 800);
-    },
-    [settings.general.demoOfflineMode]
-  );
-
-  const removeDemoDownload = useCallback(
-    (downloadId: string) => {
-      setDownloads((prev) => prev.filter((d) => d.id !== downloadId));
-      notify('Removed from downloads', 'info');
-    },
-    [notify]
-  );
-
   const clearListeningHistory = useCallback(() => {
     const prevSnapshot = historyRef.current;
     setHistory([]);
@@ -2470,13 +2575,26 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const openNowPlaying = useCallback(() => setIsNowPlayingOpen(true), []);
   const closeNowPlaying = useCallback(() => setIsNowPlayingOpen(false), []);
+  const openLyricsForTrack = useCallback((trackId?: string) => {
+    setInspectedTrackId(trackId ?? null);
+    setLyricsOpen(true);
+  }, []);
+  const openAudioInfoForTrack = useCallback((trackId?: string) => {
+    setInspectedTrackId(trackId ?? null);
+    setAudioInfoOpen(true);
+  }, []);
 
   return (
     <PlayerContext.Provider
       value={{
         allTracks,
+        discoveredTracks,
+        isLoadingDiscovery,
+        discoveryError,
+        refreshDiscoveryFeed,
         getTrackById,
         currentTrack,
+        inspectedTrack,
         hasActiveSession,
         playbackStatus,
         isPlaying,
@@ -2517,8 +2635,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         setQueueOpen,
         isLyricsOpen,
         setLyricsOpen,
+        openLyricsForTrack,
         isAudioInfoOpen,
         setAudioInfoOpen,
+        openAudioInfoForTrack,
         playTrack,
         togglePlayPause,
         nextTrack,
@@ -2599,9 +2719,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         setDownloadConcurrency,
         downloadTrackOffline,
         removeOfflineTrack,
-        startDemoDownload,
-        retryDemoDownload,
-        removeDemoDownload,
         clearListeningHistory,
         loadMoreHistory,
       }}

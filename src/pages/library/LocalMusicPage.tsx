@@ -15,7 +15,7 @@ import { useAuthContext } from '../../context/AuthContext';
 import { usePlayer } from '../../context/PlayerContext';
 import { trackIdentifier, type IdentificationOutcome } from '../../music/identification/TrackIdentifier';
 
-export function LocalMusicSection() {
+export function LocalMusicSection({ searchQuery = '' }: { searchQuery?: string }) {
   const { isAuthenticated } = useAuthContext();
   const {
     localTracks,
@@ -45,6 +45,16 @@ export function LocalMusicSection() {
       setIdentifyingId(null);
     }
   };
+
+  const cleanQuery = searchQuery.trim().toLowerCase();
+  const visibleLocalTracks = cleanQuery
+    ? localTracks.filter(
+        (t) =>
+          t.title.toLowerCase().includes(cleanQuery) ||
+          t.artistName.toLowerCase().includes(cleanQuery) ||
+          t.albumTitle.toLowerCase().includes(cleanQuery)
+      )
+    : localTracks;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -94,10 +104,12 @@ export function LocalMusicSection() {
         </div>
       </div>
 
-      {localTracks.length === 0 ? (
+      {visibleLocalTracks.length === 0 ? (
         <div className="v-card" style={{ padding: 32, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
           <FileAudio size={30} color="var(--v-text-muted)" />
-          <div style={{ fontSize: 16, fontWeight: 600 }}>No local audio files loaded</div>
+          <div style={{ fontSize: 16, fontWeight: 600 }}>
+            {cleanQuery ? `No local audio files match "${searchQuery}"` : 'No local audio files loaded'}
+          </div>
           <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', maxWidth: 400 }}>
             Files you pick here play directly through VELORA's Web Audio 10-band equalizer in this session. You can
             optionally identify tags via MusicBrainz or save personal copies to your private cloud vault.
@@ -105,7 +117,7 @@ export function LocalMusicSection() {
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {localTracks.map((track, idx) => {
+          {visibleLocalTracks.map((track, idx) => {
             const pendingReview = reviewMap[track.id];
             const isIdentifying = identifyingId === track.id;
             const isUploading = uploadingId === track.id;
@@ -115,7 +127,7 @@ export function LocalMusicSection() {
               <div key={track.id} className="v-card" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <div style={{ flex: 1, minWidth: 220 }}>
-                    <TrackRow track={track} index={idx} queueIds={localTracks.map((t) => t.id)} />
+                    <TrackRow track={track} index={idx} queueIds={visibleLocalTracks.map((t) => t.id)} />
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                     {track.localFile && (

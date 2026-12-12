@@ -10,10 +10,11 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ArtworkImage } from '../../components/ui/ArtworkImage';
 import { QualityBadge } from '../../components/ui/QualityBadge';
+import { useAppState } from '../../context/AppStateContext';
 import { usePlayer } from '../../context/PlayerContext';
 import type { QualityVersionOption } from '../../music/quality/Quality.types';
 import { describeVersionComparison } from '../../music/quality/QualityComparison';
@@ -35,6 +36,9 @@ const PROVIDER_FILTERS: Array<{ id: 'all' | AudioProviderId; label: string }> = 
 ];
 
 export function AcquisitionPage() {
+  const [searchParams] = useSearchParams();
+  const initialQuery = searchParams.get('q') ?? '';
+  const { settings, notify } = useAppState();
   const {
     playTrack,
     registerExternalTrack,
@@ -43,7 +47,7 @@ export function AcquisitionPage() {
     downloadSnapshot,
   } = usePlayer();
 
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery);
   const [selectedProvider, setSelectedProvider] = useState<'all' | AudioProviderId>('all');
   const [searching, setSearching] = useState(false);
   const [results, setResults] = useState<AcquisitionSearchResponse | null>(null);
@@ -57,14 +61,19 @@ export function AcquisitionPage() {
     [selectedProvider, statuses]
   );
 
-  const handleSearch = async (overrideQuery?: string) => {
+  const handleSearch = async (overrideQuery?: string, providerOverride?: 'all' | AudioProviderId) => {
     const clean = (overrideQuery ?? query).trim();
     if (!clean) return;
+    if (settings.general.demoOfflineMode) {
+      notify('Offline mode is enabled — reconnect in Settings before querying online providers.', 'warning');
+      return;
+    }
+    const prov = providerOverride ?? selectedProvider;
     setSearching(true);
     try {
       const response = await defaultAcquisitionManager.searchProviders({
         query: clean,
-        providerIds: selectedProvider === 'all' ? undefined : [selectedProvider],
+        providerIds: prov === 'all' ? undefined : [prov],
         limitPerProvider: 8,
       });
       setResults(response);
@@ -72,6 +81,13 @@ export function AcquisitionPage() {
       setSearching(false);
     }
   };
+
+  useEffect(() => {
+    if (initialQuery.trim()) {
+      void handleSearch(initialQuery, 'all');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialQuery]);
 
   const inspectVersions: QualityVersionOption[] = useMemo(() => {
     if (!inspectCandidate) return [];
@@ -165,11 +181,18 @@ export function AcquisitionPage() {
                 key={pf.id}
                 type="button"
                 className={`v-pill${active ? ' v-pill--active' : ''}`}
-                onClick={() => setSelectedProvider(pf.id)}
+                onClick={() => {
+                  setSelectedProvider(pf.id);
+                  if (st && !st.configured) {
+                    notify(`${st.displayName} requires API credentials before searching.`, 'info');
+                  } else if (query.trim()) {
+                    void handleSearch(query, pf.id);
+                  }
+                }}
               >
                 <span>{pf.label}</span>
                 {st && !st.configured && (
-                  <span style={{ fontSize: 10, opacity: 0.72, marginLeft: 6 }}>(Setup)</span>
+                  <span style={{ fontSize: 10, opacity: 0.72, marginLeft: 6 }}>(Setup Required)</span>
                 )}
               </button>
             );
@@ -208,9 +231,19 @@ export function AcquisitionPage() {
             }}
           >
             {selectedProviderStatus.configured ? <Info size={16} /> : <ShieldAlert size={16} />}
-            <div>
+            <div style={{ flex: 1 }}>
               <strong>{selectedProviderStatus.displayName}:</strong> {selectedProviderStatus.notice}
             </div>
+            {!selectedProviderStatus.configured && (
+              <button
+                type="button"
+                className="v-btn v-btn--secondary"
+                style={{ minHeight: 28, padding: '0 10px', fontSize: 11 }}
+                onClick={() => setSelectedProvider('all')}
+              >
+                Use Active Providers
+              </button>
+            )}
           </div>
         )}
       </section>
@@ -263,7 +296,7 @@ export function AcquisitionPage() {
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 230 }}>
                   <div style={{ width: 56, height: 56, borderRadius: 10, overflow: 'hidden', flexShrink: 0 }}>
                     <ArtworkImage
-                      src={candidate.artworkUrl ?? '/artwork/obsidian_resonance.jpg'}
+                      src={candidate.artworkUrl ?? ''}
                       alt={candidate.title}
                       style={{ width: '100%', height: '100%' }}
                     />

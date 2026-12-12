@@ -18,8 +18,9 @@ import {
   Users,
 } from 'lucide-react';
 import { useState } from 'react';
-import { NavLink } from 'react-router-dom';
+import { Link, NavLink, useLocation } from 'react-router-dom';
 import { useAuthContext } from '../../context/AuthContext';
+import { usePlayer } from '../../context/PlayerContext';
 import { VeloraLogo } from '../ui/VeloraLogo';
 
 const MAIN_NAV = [
@@ -43,6 +44,19 @@ const LIBRARY_SHORTCUTS = [
 export function DesktopSidebar() {
   const [collapsed, setCollapsed] = useState(false);
   const { isAuthenticated } = useAuthContext();
+  const { currentTrack } = usePlayer();
+  const location = useLocation();
+
+  const isNavItemActive = (to: string, exactQuery = false): boolean => {
+    const [targetPath, targetSearch = ''] = to.split('?');
+    if (exactQuery) {
+      return location.pathname === targetPath && location.search === (targetSearch ? `?${targetSearch}` : '');
+    }
+    if (targetPath === '/library' && location.pathname === '/library') {
+      return location.search === '';
+    }
+    return location.pathname === targetPath || location.pathname.startsWith(`${targetPath}/`);
+  };
 
   return (
     <aside
@@ -53,20 +67,19 @@ export function DesktopSidebar() {
         flexShrink: 0,
         backgroundColor: 'var(--v-sidebar-bg)',
         borderRight: '1px solid var(--v-border)',
-        padding: collapsed ? '18px 12px' : '20px 16px',
+        padding: collapsed ? '16px 10px' : '16px 14px',
         display: 'flex',
         flexDirection: 'column',
         justifyContent: 'space-between',
-        gap: 20,
+        gap: 12,
         position: 'sticky',
         top: 0,
-        height: '100dvh',
-        paddingBottom: 'calc(var(--v-desktop-player-height) + 22px)',
+        height: currentTrack ? 'calc(100dvh - var(--v-desktop-player-height) - 14px)' : '100dvh',
         overflowY: 'auto',
         transition: 'width 200ms var(--v-ease-standard)',
       }}
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div
           style={{
             display: 'flex',
@@ -107,29 +120,31 @@ export function DesktopSidebar() {
           <ul style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
             {MAIN_NAV.map((item) => {
               const Icon = item.icon;
+              const active = isNavItemActive(item.to, item.to === '/library');
               return (
                 <li key={item.to}>
-                  <NavLink
+                  <Link
                     to={item.to}
+                    aria-current={active ? 'page' : undefined}
                     title={collapsed ? item.label : undefined}
-                    style={({ isActive }) => ({
+                    style={{
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: collapsed ? 'center' : 'flex-start',
                       gap: 12,
-                      minHeight: 42,
+                      minHeight: 38,
                       padding: collapsed ? '0 8px' : '0 12px',
                       borderRadius: 12,
                       fontSize: 14,
-                      fontWeight: isActive ? 600 : 500,
-                      color: isActive ? 'var(--v-text-primary)' : 'var(--v-text-secondary)',
-                      backgroundColor: isActive ? 'var(--v-accent-surface)' : 'transparent',
-                      border: isActive ? '1px solid var(--v-accent-border)' : '1px solid transparent',
-                    })}
+                      fontWeight: active ? 600 : 500,
+                      color: active ? 'var(--v-text-primary)' : 'var(--v-text-secondary)',
+                      backgroundColor: active ? 'var(--v-accent-surface)' : 'transparent',
+                      border: active ? '1px solid var(--v-accent-border)' : '1px solid transparent',
+                    }}
                   >
                     <Icon size={18} color="currentColor" aria-hidden="true" />
                     {!collapsed && <span className="v-sidebar-label">{item.label}</span>}
-                  </NavLink>
+                  </Link>
                 </li>
               );
             })}
@@ -156,27 +171,29 @@ export function DesktopSidebar() {
             <ul style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
               {LIBRARY_SHORTCUTS.map((item) => {
                 const Icon = item.icon;
+                const active = isNavItemActive(item.to, item.to.includes('?'));
                 return (
                   <li key={item.to}>
-                    <NavLink
+                    <Link
                       to={item.to}
+                      aria-current={active ? 'page' : undefined}
                       title={collapsed ? item.label : undefined}
-                      style={({ isActive }) => ({
+                      style={{
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: collapsed ? 'center' : 'flex-start',
                         gap: 12,
-                        minHeight: 38,
+                        minHeight: 34,
                         padding: collapsed ? '0 8px' : '0 12px',
                         borderRadius: 10,
                         fontSize: 13,
-                        fontWeight: isActive ? 600 : 400,
-                        color: isActive ? 'var(--v-accent-soft)' : 'var(--v-text-secondary)',
-                      })}
+                        fontWeight: active ? 600 : 400,
+                        color: active ? 'var(--v-accent-soft)' : 'var(--v-text-secondary)',
+                      }}
                     >
                       <Icon size={16} aria-hidden="true" />
                       {!collapsed && <span className="v-sidebar-label">{item.label}</span>}
-                    </NavLink>
+                    </Link>
                   </li>
                 );
               })}

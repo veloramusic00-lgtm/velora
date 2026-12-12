@@ -253,7 +253,7 @@ export function AuthPage() {
                   className="v-input v-input--with-icon"
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="Alexander"
+                  placeholder="Your display name"
                   autoComplete="name"
                 />
               </div>

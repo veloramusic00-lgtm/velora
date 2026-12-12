@@ -89,6 +89,40 @@ export class AudiusAudioProvider implements AudioProvider {
       .map((t) => this.mapTrack(t));
   }
 
+  public async getTrending(
+    genre?: string,
+    limit = 12,
+    signal?: AbortSignal
+  ): Promise<AudioSourceCandidate[]> {
+    const params = new URLSearchParams({
+      app_name: this.appName,
+      limit: String(Math.min(25, Math.max(1, limit))),
+      time: 'week',
+    });
+    if (genre && genre.trim()) {
+      params.set('genre', genre.trim());
+    }
+    const url = `${AUDIUS_API_BASE}/tracks/trending?${params.toString()}`;
+
+    const rows = await this.scheduler.schedule(async (attemptSignal) => {
+      const res = await this.fetchFn(url, { signal: attemptSignal });
+      if (!res.ok) {
+        throw createMusicError(
+          'AUDIO_SOURCE_UNAVAILABLE',
+          `Audius trending feed returned HTTP ${res.status}.`,
+          { provider: this.id, statusCode: res.status, retryable: res.status >= 500 }
+        );
+      }
+      const json = (await res.json()) as { data?: AudiusTrackRaw[] };
+      return json.data ?? [];
+    }, signal);
+
+    return rows
+      .slice(0, Math.min(25, Math.max(1, limit)))
+      .filter((t) => Boolean(t.id && t.title))
+      .map((t) => this.mapTrack(t));
+  }
+
   public async resolveForTrack(
     track: Track,
     signal?: AbortSignal
@@ -96,7 +130,7 @@ export class AudiusAudioProvider implements AudioProvider {
     if (!track.id.startsWith('audius-') && !track.externalIdentifier) {
       return null;
     }
-    const rawId = track.externalIdentifier ?? track.id.replace(/^audius-/, '');
+    const rawId = (track.externalIdentifier ?? track.id).replace(/^audius-/, '');
     if (!rawId) return null;
 
     const url = `${AUDIUS_API_BASE}/tracks/${encodeURIComponent(rawId)}?app_name=${encodeURIComponent(this.appName)}`;
@@ -173,7 +207,7 @@ export class AudiusAudioProvider implements AudioProvider {
       releaseYear: t.release_date ? t.release_date.slice(0, 4) : null,
       isrc: t.isrc ?? null,
       durationSec: typeof t.duration === 'number' ? Math.round(t.duration) : null,
-      artworkUrl: t.artwork?.['1000x1000'] ?? t.artwork?.['480x480'] ?? t.artwork?.['150x150'] ?? null,
+      artworkUrl: t.artwork?.['480x480'] ?? t.artwork?.['1000x1000'] ?? t.artwork?.['150x150'] ?? null,
       quality: {
         format: 'MP3',
         codec: 'MP3 (Audius Stream)',
