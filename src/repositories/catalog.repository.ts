@@ -93,6 +93,12 @@ export async function fetchCatalogBundle(userId?: string | null): Promise<Catalo
         editionTag: row.edition_tag ?? null,
         metadataStatus: (row.metadata_status as MetadataVerificationStatus) ?? 'unmatched',
         metadataConfidence: row.metadata_confidence ?? null,
+        externalIdentifiers: (row.external_identifiers as unknown as Record<string, string | number | null>) ?? {},
+        theAudioDbTrackId:
+          (row.external_identifiers as unknown as Record<string, string | number | null>)?.theaudiodb_track_id
+            ? String((row.external_identifiers as unknown as Record<string, string | number | null>).theaudiodb_track_id)
+            : null,
+        metadataProvenance: (row.metadata_provenance as unknown as Record<string, unknown>) ?? {},
         synthChordHz: chord,
         isTrending: row.is_trending,
         isPopular: row.is_popular,
@@ -130,6 +136,11 @@ export async function fetchCatalogBundle(userId?: string | null): Promise<Catalo
         isNewRelease: row.is_new_release,
         musicbrainzReleaseId: row.musicbrainz_release_id ?? null,
         musicbrainzReleaseGroupId: row.musicbrainz_release_group_id ?? null,
+        externalIdentifiers: (row.external_identifiers as unknown as Record<string, string | number | null>) ?? {},
+        theAudioDbAlbumId:
+          (row.external_identifiers as unknown as Record<string, string | number | null>)?.theaudiodb_album_id
+            ? String((row.external_identifiers as unknown as Record<string, string | number | null>).theaudiodb_album_id)
+            : null,
       };
     });
 
@@ -151,6 +162,11 @@ export async function fetchCatalogBundle(userId?: string | null): Promise<Catalo
         collaborationTrackIds: [],
         relatedArtistIds: meta.relatedArtistSlugs ?? [],
         musicbrainzArtistId: row.musicbrainz_artist_id ?? null,
+        externalIdentifiers: (row.external_identifiers as unknown as Record<string, string | number | null>) ?? {},
+        theAudioDbArtistId:
+          (row.external_identifiers as unknown as Record<string, string | number | null>)?.theaudiodb_artist_id
+            ? String((row.external_identifiers as unknown as Record<string, string | number | null>).theaudiodb_artist_id)
+            : null,
         country: row.country ?? null,
       };
     });

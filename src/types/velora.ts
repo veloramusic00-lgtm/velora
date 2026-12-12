@@ -69,11 +69,14 @@ export interface Track {
   storageBucket?: string | null;
   storagePath?: string | null;
   externalIdentifier?: string | null;
+  externalIdentifiers?: Record<string, string | number | null>;
+  theAudioDbTrackId?: string | null;
   musicbrainzRecordingId?: string | null;
   isrc?: string | null;
   editionTag?: string | null;
   metadataStatus?: MetadataVerificationStatus;
   metadataConfidence?: number | null;
+  metadataProvenance?: Record<string, unknown>;
   licenseName?: string | null;
   licenseUrl?: string | null;
   downloadEligible?: boolean;
@@ -100,6 +103,8 @@ export interface Artist {
   collaborationTrackIds: string[];
   relatedArtistIds: string[];
   musicbrainzArtistId?: string | null;
+  externalIdentifiers?: Record<string, string | number | null>;
+  theAudioDbArtistId?: string | null;
   country?: string | null;
 }
 
@@ -121,6 +126,8 @@ export interface Album {
   isSaved?: boolean;
   musicbrainzReleaseId?: string | null;
   musicbrainzReleaseGroupId?: string | null;
+  externalIdentifiers?: Record<string, string | number | null>;
+  theAudioDbAlbumId?: string | null;
   artworkAttribution?: string | null;
 }
 

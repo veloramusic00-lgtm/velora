@@ -5,7 +5,15 @@ export type MetadataVerificationStatus =
   | 'needs_review'
   | 'unmatched';
 
-export type MetadataProviderName = 'musicbrainz' | 'acoustid' | 'coverartarchive' | 'file-tags' | 'user';
+export type MetadataProviderName =
+  | 'musicbrainz'
+  | 'acoustid'
+  | 'theaudiodb'
+  | 'coverartarchive'
+  | 'file-tags'
+  | 'user';
+
+export type ExternalMetadataIdValue = string | number;
 
 export interface MetadataFieldProvenance {
   field: string;
@@ -19,6 +27,7 @@ export interface MetadataFieldProvenance {
 
 export interface NormalizedArtistCredit {
   mbid?: string;
+  externalIds?: Record<string, ExternalMetadataIdValue>;
   name: string;
   sortName?: string;
   joinPhrase?: string;
@@ -28,6 +37,8 @@ export interface NormalizedArtistCredit {
 export interface NormalizedReleaseInfo {
   mbid?: string;
   releaseGroupMbid?: string;
+  theAudioDbAlbumId?: string;
+  externalIds?: Record<string, ExternalMetadataIdValue>;
   title: string;
   artistName: string;
   releaseDate?: string | null;
@@ -39,10 +50,16 @@ export interface NormalizedReleaseInfo {
   discNumber?: number | null;
   totalTracks?: number | null;
   editionTag?: string | null;
+  artworkUrl?: string | null;
+  description?: string | null;
+  genres?: string[];
+  provenance?: Record<string, MetadataFieldProvenance>;
 }
 
 export interface NormalizedRecordingMetadata {
   mbid?: string;
+  theAudioDbTrackId?: string;
+  externalIds?: Record<string, ExternalMetadataIdValue>;
   title: string;
   normalizedTitle: string;
   editionTag?: string | null;

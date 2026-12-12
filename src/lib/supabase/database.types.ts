@@ -202,12 +202,14 @@ export type Database = {
           artwork_url: string | null
           created_at: string
           description: string
+          external_identifiers: NonNullable<Json>
           genre_slugs: string[]
           id: string
           is_new_release: boolean
           is_trending: boolean
           language: string
           metadata: NonNullable<Json>
+          metadata_provenance: NonNullable<Json>
           musicbrainz_release_group_id: string | null
           musicbrainz_release_id: string | null
           related_album_slugs: string[]
@@ -224,12 +226,14 @@ export type Database = {
           artwork_url?: string | null
           created_at?: string
           description?: string
+          external_identifiers?: NonNullable<Json>
           genre_slugs?: string[]
           id?: string
           is_new_release?: boolean
           is_trending?: boolean
           language?: string
           metadata?: NonNullable<Json>
+          metadata_provenance?: NonNullable<Json>
           musicbrainz_release_group_id?: string | null
           musicbrainz_release_id?: string | null
           related_album_slugs?: string[]
@@ -245,12 +249,14 @@ export type Database = {
           artwork_url?: string | null
           created_at?: string
           description?: string
+          external_identifiers?: NonNullable<Json>
           genre_slugs?: string[]
           id?: string
           is_new_release?: boolean
           is_trending?: boolean
           language?: string
           metadata?: NonNullable<Json>
+          metadata_provenance?: NonNullable<Json>
           musicbrainz_release_group_id?: string | null
           musicbrainz_release_id?: string | null
           related_album_slugs?: string[]
@@ -1230,6 +1236,7 @@ export type Database = {
           duration_seconds: number
           edition_tag: string | null
           explicit: boolean
+          external_identifiers: NonNullable<Json>
           genre_slugs: string[]
           has_verified_sync: boolean
           id: string
@@ -1262,6 +1269,7 @@ export type Database = {
           duration_seconds: number
           edition_tag?: string | null
           explicit?: boolean
+          external_identifiers?: NonNullable<Json>
           genre_slugs?: string[]
           has_verified_sync?: boolean
           id?: string
@@ -1293,6 +1301,7 @@ export type Database = {
           duration_seconds?: number
           edition_tag?: string | null
           explicit?: boolean
+          external_identifiers?: NonNullable<Json>
           genre_slugs?: string[]
           has_verified_sync?: boolean
           id?: string

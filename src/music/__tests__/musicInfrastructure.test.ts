@@ -8,6 +8,7 @@ import { TrackIdentifier } from '../identification/TrackIdentifier';
 import { MetadataCache } from '../metadata/cache/MetadataCache';
 import { AcoustIDProvider } from '../metadata/providers/AcoustIDProvider';
 import { MusicBrainzProvider } from '../metadata/providers/MusicBrainzProvider';
+import { TheAudioDBProvider } from '../metadata/providers/TheAudioDBProvider';
 import { ISRCResolver } from '../metadata/services/ISRCResolver';
 import { MetadataMerger, scoreMetadataMatch } from '../metadata/services/MetadataMerger';
 import { MetadataResolver } from '../metadata/services/MetadataResolver';
@@ -374,6 +375,161 @@ describe('Phase 03 Multi-Script Ranked Search & Identification', () => {
     expect(outcome.hints.artist).toBe('Meera Sen');
     expect(outcome.hints.title).toBe('Raat Ke Sur');
     expect(outcome.verificationStatus).toBe('unmatched');
+  });
+});
+
+describe('TheAudioDB Metadata Provider', () => {
+  it('normalizes successful artist, album, track and MusicBrainz lookup responses', async () => {
+    const mockFetch = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { endpoint: string; params: Record<string, string> };
+      if (body.endpoint === 'search_artist') {
+        return new Response(JSON.stringify({
+          artists: [{
+            idArtist: '112',
+            strArtist: 'Test Artist',
+            strCountry: 'India',
+            strCountryCode: 'IN',
+            strGenre: 'Indian',
+            strBiographyEN: 'Test biography',
+            strArtistThumb: 'https://example.com/artist.jpg',
+            intFormedYear: '2001',
+            strMusicBrainzID: '22222222-2222-4222-8222-222222222222',
+          }],
+        }), { status: 200 });
+      }
+      if (body.endpoint === 'search_album') {
+        return new Response(JSON.stringify({
+          album: [{
+            idAlbum: '211',
+            idArtist: '112',
+            strAlbum: 'Test Album',
+            strArtist: 'Test Artist',
+            intYearReleased: '2024',
+            strGenre: 'Indian',
+            strMusicBrainzAlbumID: '33333333-3333-4333-8333-333333333333',
+            strMusicBrainzAlbumGroupID: '44444444-4444-4444-8444-444444444444',
+            strAlbumThumb: 'https://example.com/album.jpg',
+          }],
+        }), { status: 200 });
+      }
+      if (body.endpoint === 'search_track') {
+        return new Response(JSON.stringify({
+          track: [{
+            idTrack: '311',
+            idAlbum: '211',
+            idArtist: '112',
+            strTrack: 'Test Track',
+            strAlbum: 'Test Album',
+            strArtist: 'Test Artist',
+            strGenre: 'Indian',
+            intDuration: '240000',
+            intTrackNumber: '3',
+            strMusicBrainzTrackID: '55555555-5555-4555-8555-555555555555',
+          }],
+        }), { status: 200 });
+      }
+      if (body.endpoint === 'artist_mbid_lookup') {
+        return new Response(JSON.stringify({
+          artists: [{ idArtist: '112', strArtist: 'Test Artist', strMusicBrainzID: body.params.mbid }],
+        }), { status: 200 });
+      }
+      if (body.endpoint === 'album_mbid_lookup') {
+        return new Response(JSON.stringify({
+          album: [{ idAlbum: '211', strAlbum: 'Test Album', strArtist: 'Test Artist', strMusicBrainzAlbumID: body.params.mbid }],
+        }), { status: 200 });
+      }
+      if (body.endpoint === 'track_mbid_lookup') {
+        return new Response(JSON.stringify({
+          track: [{ idTrack: '311', strTrack: 'Test Track', strArtist: 'Test Artist', strMusicBrainzTrackID: body.params.mbid }],
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const provider = new TheAudioDBProvider({ fetchFn: mockFetch, minIntervalMs: 1, maxRetries: 0 });
+    const artists = await provider.searchArtists('Test Artist');
+    expect(artists[0].theAudioDbArtistId).toBe('112');
+    expect(artists[0].externalIds.musicbrainz_artist_id).toBe('22222222-2222-4222-8222-222222222222');
+    expect(artists[0].provenance.name.provider).toBe('theaudiodb');
+
+    const albums = await provider.searchAlbums('Test Artist', 'Test Album');
+    expect(albums[0].theAudioDbAlbumId).toBe('211');
+    expect(albums[0].mbid).toBe('33333333-3333-4333-8333-333333333333');
+
+    const tracks = await provider.searchTracks('Test Artist', 'Test Track');
+    expect(tracks[0].theAudioDbTrackId).toBe('311');
+    expect(tracks[0].durationSec).toBe(240);
+    expect(tracks[0].externalIds?.theaudiodb_track_id).toBe('311');
+
+    await expect(provider.lookupArtistByMbid('22222222-2222-4222-8222-222222222222')).resolves.toBeDefined();
+    await expect(provider.lookupAlbumByMbid('33333333-3333-4333-8333-333333333333')).resolves.toBeDefined();
+    await expect(provider.lookupTrackByMbid('55555555-5555-4555-8555-555555555555')).resolves.toBeDefined();
+  });
+
+  it('returns empty results and rejects malformed parameters', async () => {
+    const mockFetch = vi.fn(async () => new Response(JSON.stringify({
+      artists: null,
+      album: null,
+      track: null,
+    }), { status: 200 })) as unknown as typeof fetch;
+    const provider = new TheAudioDBProvider({ fetchFn: mockFetch, minIntervalMs: 1, maxRetries: 0 });
+
+    await expect(provider.searchArtists('')).resolves.toEqual([]);
+    await expect(provider.searchAlbums('', '')).resolves.toEqual([]);
+    await expect(provider.searchTracks('', '')).resolves.toEqual([]);
+    await expect(provider.lookupArtist('not-a-number')).rejects.toMatchObject({ code: 'METADATA_NOT_FOUND' });
+    await expect(provider.lookupAlbumByMbid('bad-mbid')).rejects.toMatchObject({ code: 'METADATA_NOT_FOUND' });
+  });
+
+  it('caches identical searches and deduplicates concurrent in-flight requests', async () => {
+    let calls = 0;
+    const mockFetch = vi.fn(async () => {
+      calls += 1;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return new Response(JSON.stringify({
+        artists: [{ idArtist: '112', strArtist: 'Cached Artist' }],
+      }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const provider = new TheAudioDBProvider({ fetchFn: mockFetch, minIntervalMs: 1, maxRetries: 0 });
+
+    const [first, second] = await Promise.all([
+      provider.searchArtists('Cached Artist'),
+      provider.searchArtists('Cached Artist'),
+    ]);
+    expect(first[0].name).toBe('Cached Artist');
+    expect(second[0].name).toBe('Cached Artist');
+    expect(calls).toBe(1);
+
+    await provider.searchArtists('Cached Artist');
+    expect(calls).toBe(1);
+  });
+
+  it('retries upstream 429 responses and reports upstream failures', async () => {
+    let calls = 0;
+    const retryFetch = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) return new Response('rate limited', { status: 429 });
+      return new Response(JSON.stringify({
+        artists: [{ idArtist: '112', strArtist: 'Recovered Artist' }],
+      }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const provider = new TheAudioDBProvider({
+      fetchFn: retryFetch,
+      minIntervalMs: 1,
+      backoffBaseMs: 5,
+    });
+    await expect(provider.searchArtists('Recovered Artist')).resolves.toHaveLength(1);
+    expect(calls).toBe(2);
+
+    const failingFetch = vi.fn(async () => new Response('unavailable', { status: 503 })) as unknown as typeof fetch;
+    const failingProvider = new TheAudioDBProvider({
+      fetchFn: failingFetch,
+      minIntervalMs: 1,
+      maxRetries: 0,
+    });
+    await expect(failingProvider.searchArtists('Unavailable')).rejects.toMatchObject({
+      code: 'METADATA_RATE_LIMITED',
+    });
   });
 });
 

@@ -11,6 +11,7 @@ import { usePlayer } from '../../context/PlayerContext';
 import { ALBUMS, ARTISTS, GENRES } from '../../data/catalog';
 import { artworkResolver } from '../../music/artwork/services/ArtworkResolver';
 import { musicBrainzProvider } from '../../music/metadata/providers/MusicBrainzProvider';
+import { theAudioDBProvider } from '../../music/metadata/providers/TheAudioDBProvider';
 import type { NormalizedRecordingMetadata } from '../../music/metadata/types/metadata.types';
 import { executeCatalogueSearch } from '../../music/search/MusicSearchEngine';
 import { audioSourceResolver } from '../../music/sources/services/AudioSourceResolver';
@@ -124,17 +125,30 @@ export function SearchPage() {
     setMbArtworkById({});
 
     try {
-      const [mbRes, audioRes] = await Promise.allSettled([
+      const [mbRes, tadbRes, audioRes] = await Promise.allSettled([
         musicBrainzProvider.searchRecordings({ title: q, limit: 6, signal: controller.signal }),
+        theAudioDBProvider.searchTracks(q.split(/\s+/)[0] ?? q, q, 6, controller.signal),
         audioSourceResolver.searchExternalOpenAudio(q, 6, controller.signal),
       ]);
 
       if (controller.signal.aborted) return;
 
-      if (mbRes.status === 'fulfilled') {
-        setMbRecordings(mbRes.value);
+      if (mbRes.status === 'fulfilled' || tadbRes.status === 'fulfilled') {
+        const merged = [
+          ...(mbRes.status === 'fulfilled' ? mbRes.value : []),
+          ...(tadbRes.status === 'fulfilled' ? tadbRes.value : []),
+        ];
+        const unique = merged.filter(
+          (item, index, list) =>
+            list.findIndex((candidate) =>
+              candidate.mbid
+                ? candidate.mbid === item.mbid
+                : candidate.theAudioDbTrackId === item.theAudioDbTrackId
+            ) === index
+        );
+        setMbRecordings(unique);
         // Asynchronously fetch Cover Art Archive thumbnails for first 3 release hits
-        for (const rec of mbRes.value.slice(0, 3)) {
+        for (const rec of unique.slice(0, 3)) {
           const relMbid = rec.primaryRelease?.mbid;
           const rgMbid = rec.primaryRelease?.releaseGroupMbid;
           if (rec.mbid && (relMbid || rgMbid)) {
@@ -157,6 +171,14 @@ export function SearchPage() {
         setMbRecordings([]);
       }
 
+      if (tadbRes.status === 'fulfilled') {
+        setProviderNotes((previous) =>
+          previous.includes('TheAudioDB metadata')
+            ? previous
+            : ['TheAudioDB metadata', ...previous]
+        );
+      }
+
       if (audioRes.status === 'fulfilled') {
         setOpenAudioCandidates(audioRes.value.results);
         setProviderNotes(audioRes.value.providerNotes);
@@ -165,12 +187,16 @@ export function SearchPage() {
         setProviderNotes([]);
       }
 
-      if (mbRes.status === 'rejected' && audioRes.status === 'rejected') {
+      if (
+        mbRes.status === 'rejected' &&
+        tadbRes.status === 'rejected' &&
+        audioRes.status === 'rejected'
+      ) {
         setExternalError('External metadata and open-audio providers could not be reached right now.');
       } else if (audioRes.status === 'rejected') {
         setExternalError('Open-audio search failed; showing MusicBrainz metadata matches only.');
-      } else if (mbRes.status === 'rejected') {
-        setExternalError('MusicBrainz metadata lookup unavailable; showing open-audio results.');
+      } else if (mbRes.status === 'rejected' && tadbRes.status === 'rejected') {
+        setExternalError('External metadata lookup unavailable; showing open-audio results.');
       }
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;

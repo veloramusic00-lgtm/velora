@@ -30,11 +30,18 @@ export async function persistVerifiedRecordingMetadata(params: {
   const { trackUuid, albumUuid, artistUuid, recording, confidence, status, artwork } = params;
 
   if (artistUuid && recording.artistCredits[0]?.mbid) {
+    const artistExternalIds = {
+      ...(recording.artistCredits[0].externalIds ?? {}),
+      ...(recording.artistCredits[0].mbid
+        ? { musicbrainz_artist_id: recording.artistCredits[0].mbid }
+        : {}),
+    };
     const { error } = await supabase
       .from('artists')
       .update({
         musicbrainz_artist_id: recording.artistCredits[0].mbid,
         sort_name: recording.artistCredits[0].sortName ?? null,
+        external_identifiers: artistExternalIds as unknown as NonNullable<Json>,
       })
       .eq('id', artistUuid);
     if (error) {
@@ -49,6 +56,8 @@ export async function persistVerifiedRecordingMetadata(params: {
       .update({
         musicbrainz_release_id: rel.mbid ?? null,
         musicbrainz_release_group_id: rel.releaseGroupMbid ?? null,
+        external_identifiers: (rel.externalIds ?? recording.externalIds ?? {}) as unknown as NonNullable<Json>,
+        metadata_provenance: (rel.provenance ?? recording.provenance ?? {}) as unknown as NonNullable<Json>,
         ...(artwork && !artwork.isFallback ? { artwork_url: artwork.primaryUrl } : {}),
         artwork_provenance: artwork ? (artwork as unknown as NonNullable<Json>) : {},
       })
@@ -86,6 +95,7 @@ export async function persistVerifiedRecordingMetadata(params: {
       .from('tracks')
       .update({
         musicbrainz_recording_id: recording.mbid ?? null,
+        external_identifiers: (recording.externalIds ?? {}) as unknown as NonNullable<Json>,
         isrc: recording.primaryIsrc ?? null,
         edition_tag: recording.editionTag ?? null,
         metadata_confidence: confidence,
