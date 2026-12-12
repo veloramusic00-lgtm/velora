@@ -1,0 +1,7 @@
+# Phase 06 Known Limitations & External Dependencies
+
+1. **Bit-Perfect & Exclusive Hardware Modes**: Web browsers route playback through OS shared mixers in 32-bit float; WASAPI Exclusive, ASIO, and hardware DAC sample-rate locking require a dedicated native desktop host (`native-desktop-roadmap.md`).
+2. **External Provider Credential Gates**: `Jamendo`, `Bandcamp`, `Qobuz`, and `SoundCloud` return explicit `AUDIO_SOURCE_UNAUTHORIZED` / setup notices unless operator/partner API credentials and proxies are provisioned in `.env.local` / Edge secrets.
+3. **Edge Function Deployment Pending**: Source hardening in `supabase/functions/delete-account/index.ts` (adding `user-audio` bucket purge) and `supabase/functions/metadata-proxy/index.ts` (MusicBrainz path allowlist) is committed locally and requires `supabase functions deploy delete-account metadata-proxy` to update the hosted edge runtime.
+4. **Hosted Supabase Auth Setting**: Supabase Security Advisor reports leaked-password protection disabled on hosted Auth settings (`deployment-guide.md`).
+5. **Post-Fix Playwright Click Re-Check Blocked by Model Quota**: Initial production-preview Playwright QA flagged `no_own_hit_point` on `TrackRow`'s Play `<button>`, fixed cleanly in `src/components/music/TrackRow.tsx` and regression-tested in `phase06Integration.test.tsx`; the live browser re-click subagent hit `RESOURCE_EXHAUSTED (code 429)` on `flash`.

@@ -58,8 +58,8 @@ Deno.serve(async (req: Request) => {
     auth: { autoRefreshToken: false, persistSession: false },
   });
 
-  // Best-effort cleanup of user storage objects before deleting user/cascade rows
-  const buckets = ["avatars", "playlist-artwork", "user-assets"];
+  // Best-effort cleanup of ALL user storage objects (including private user-audio) before deleting user/cascade rows
+  const buckets = ["avatars", "playlist-artwork", "user-assets", "user-audio"];
   for (const bucket of buckets) {
     try {
       const { data: files } = await adminClient.storage.from(bucket).list(user.id, { limit: 200 });

@@ -1,0 +1,21 @@
+# Production Deployment Guide (`Stage 15`)
+
+## 1. Hosting & SPA Routing (`vercel.json`)
+- **Build Command**: `npm run build` (`tsc -b && vite build`)
+- **Output Directory**: `dist`
+- **SPA Fallback**: Configured in `vercel.json` (`/(.*) -> /index.html`) so deep links (`/audio`, `/acquire`, `/downloads`, `/playlist/:id`, `/auth/callback`) resolve cleanly without 404 errors.
+- **Caching Policy**: `/assets/*` served with `public, max-age=31536000, immutable`; `/artwork/*` served with `public, max-age=86400, stale-while-revalidate=604800`.
+- **Security Headers**: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: camera=(), microphone=(), geolocation=()`.
+
+## 2. Supabase Production Checklist
+1. Verify all 9 ordered migrations in `supabase/migrations/` (`202612110001` .. `202612120004`) are applied to production project `zbeegacjlvuqgrttutol` (already verified applied).
+2. Enable **Leaked Password Protection** (`HaveIBeenPwned`) in Supabase Auth Dashboard (`Security > Password Protection`).
+3. Configure exact Site URL & Redirect URL (`https://<production-domain>/auth/callback`) in Supabase Auth URL settings & Google Cloud OAuth Consent Screen.
+4. Redeploy updated Supabase Edge Functions (`delete-account` with `user-audio` cleanup and hardened `metadata-proxy`):
+   - `supabase functions deploy delete-account`
+   - `supabase functions deploy metadata-proxy`
+5. Set optional Edge secrets via CLI (`supabase secrets set ACOUSTID_CLIENT_KEY=... JAMENDO_CLIENT_ID=...`).
+
+## 3. Rollback Strategy
+- Frontend deployments on Vercel/Cloudflare support atomic instant rollback to the previous immutable build artifact.
+- Database migrations are strictly additive across Phases 01–06 (`CREATE TABLE IF NOT EXISTS`, additive columns/policies) and never drop user tables.

@@ -104,7 +104,9 @@ export function TrackRow({
             flexShrink: 0,
           }}
         >
-          <ArtworkImage src={track.artworkUrl} alt={track.title} style={{ width: '100%', height: '100%' }} />
+          <span style={{ display: 'block', width: '100%', height: '100%', pointerEvents: 'none' }}>
+            <ArtworkImage src={track.artworkUrl} alt={track.title} style={{ width: '100%', height: '100%' }} />
+          </span>
           <span
             aria-hidden="true"
             style={{
@@ -114,6 +116,7 @@ export function TrackRow({
               placeItems: 'center',
               background: isCurrent ? 'rgba(16,8,11,0.52)' : 'rgba(16,8,11,0.22)',
               color: '#ffffff',
+              pointerEvents: 'none',
             }}
           >
             {activePlaying ? <Pause size={15} fill="currentColor" /> : <Play size={15} fill="currentColor" />}

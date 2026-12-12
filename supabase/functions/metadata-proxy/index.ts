@@ -34,8 +34,16 @@ serve(async (req: Request) => {
 
     if (body.provider === 'musicbrainz') {
       const path = (body.path ?? '').trim();
-      if (!path.startsWith('/')) {
-        return jsonResponse({ error: 'Invalid MusicBrainz API path' }, 400);
+      const isAllowedResource = /^\/(recording|release|release-group|artist|isrc|work)\b/i.test(path);
+      if (
+        !isAllowedResource ||
+        path.includes('..') ||
+        path.includes('//') ||
+        path.includes('\\') ||
+        path.includes('@') ||
+        path.includes('#')
+      ) {
+        return jsonResponse({ error: 'Invalid or disallowed MusicBrainz API path' }, 400);
       }
 
       const elapsed = Date.now() - lastMbCallMs;
@@ -96,8 +104,9 @@ serve(async (req: Request) => {
           501
         );
       }
-      const search = body.params?.search ?? '';
-      const limit = body.params?.limit ?? '10';
+      const search = (body.params?.search ?? '').trim();
+      const rawLimit = Number(body.params?.limit ?? '10');
+      const limit = String(Math.max(1, Math.min(25, Number.isFinite(rawLimit) ? rawLimit : 10)));
       const query = new URLSearchParams({
         client_id: clientId,
         format: 'json',

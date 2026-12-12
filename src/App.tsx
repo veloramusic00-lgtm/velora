@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { PlaylistModal } from './components/library/PlaylistModal';
 import { DesktopSidebar } from './components/navigation/DesktopSidebar';
@@ -15,31 +15,54 @@ import { AppStateProvider, useAppState } from './context/AppStateContext';
 import { AuthProvider } from './context/AuthContext';
 import { PlayerProvider, usePlayer } from './context/PlayerContext';
 import { ThemeProvider } from './context/ThemeContext';
-import { AlbumDetailPage } from './pages/album/AlbumDetailPage';
-import { TrackDetailPage } from './pages/album/TrackDetailPage';
-import { ArtistDetailPage } from './pages/artist/ArtistDetailPage';
 import { AcquisitionPage } from './pages/acquire/AcquisitionPage';
 import { AudioCentrePage } from './pages/audio/AudioCentrePage';
-import { AuthCallbackPage } from './pages/auth/AuthCallbackPage';
 import { AuthPage } from './pages/auth/AuthPage';
-import { ResetPasswordPage } from './pages/auth/ResetPasswordPage';
-import {
-  CollectionListPage,
-  ExplorePage,
-  GenreDetailPage,
-  GenresPage,
-} from './pages/explore/ExplorePage';
 import { HomePage } from './pages/home/HomePage';
 import { DownloadsPage } from './pages/library/DownloadsPage';
-import { HistoryPage } from './pages/library/HistoryPage';
 import { LibraryPage } from './pages/library/LibraryPage';
-import { LikedSongsPage } from './pages/library/LikedSongsPage';
 import { LocalMusicPage } from './pages/library/LocalMusicPage';
 import { PlaylistDetailPage } from './pages/library/PlaylistDetailPage';
 import { OnboardingPage } from './pages/onboarding/OnboardingPage';
 import { SearchPage } from './pages/search/SearchPage';
-import { ProfilePage } from './pages/settings/ProfilePage';
 import { SettingsPage } from './pages/settings/SettingsPage';
+
+const AlbumDetailPage = lazy(() =>
+  import('./pages/album/AlbumDetailPage').then((m) => ({ default: m.AlbumDetailPage }))
+);
+const TrackDetailPage = lazy(() =>
+  import('./pages/album/TrackDetailPage').then((m) => ({ default: m.TrackDetailPage }))
+);
+const ArtistDetailPage = lazy(() =>
+  import('./pages/artist/ArtistDetailPage').then((m) => ({ default: m.ArtistDetailPage }))
+);
+const AuthCallbackPage = lazy(() =>
+  import('./pages/auth/AuthCallbackPage').then((m) => ({ default: m.AuthCallbackPage }))
+);
+const ResetPasswordPage = lazy(() =>
+  import('./pages/auth/ResetPasswordPage').then((m) => ({ default: m.ResetPasswordPage }))
+);
+const ExplorePage = lazy(() =>
+  import('./pages/explore/ExplorePage').then((m) => ({ default: m.ExplorePage }))
+);
+const GenresPage = lazy(() =>
+  import('./pages/explore/ExplorePage').then((m) => ({ default: m.GenresPage }))
+);
+const GenreDetailPage = lazy(() =>
+  import('./pages/explore/ExplorePage').then((m) => ({ default: m.GenreDetailPage }))
+);
+const CollectionListPage = lazy(() =>
+  import('./pages/explore/ExplorePage').then((m) => ({ default: m.CollectionListPage }))
+);
+const HistoryPage = lazy(() =>
+  import('./pages/library/HistoryPage').then((m) => ({ default: m.HistoryPage }))
+);
+const LikedSongsPage = lazy(() =>
+  import('./pages/library/LikedSongsPage').then((m) => ({ default: m.LikedSongsPage }))
+);
+const ProfilePage = lazy(() =>
+  import('./pages/settings/ProfilePage').then((m) => ({ default: m.ProfilePage }))
+);
 
 function AppShell({ children }: { children: ReactNode }) {
   const { togglePlayPause, toggleMute, skipBy, isNowPlayingOpen } = usePlayer();
@@ -157,7 +180,11 @@ function AppShell({ children }: { children: ReactNode }) {
       <DesktopSidebar />
 
       <main id="velora-main-content" tabIndex={-1} className="v-shell__main">
-        <div className="v-shell__content">{children}</div>
+        <div className="v-shell__content">
+          <Suspense fallback={<div className="v-card" style={{ padding: 20, fontSize: 13 }}>Loading view...</div>}>
+            {children}
+          </Suspense>
+        </div>
       </main>
 
       <MobileMiniPlayer />
