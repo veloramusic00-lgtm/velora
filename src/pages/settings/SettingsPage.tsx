@@ -38,7 +38,7 @@ export function SettingsPage() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20, paddingTop: 'calc(12px + env(safe-area-inset-top, 0px))' }}>
       <header style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
         <div>
-          <h1 style={{ fontSize: 28, fontWeight: 600, letterSpacing: '-0.02em' }}>Settings</h1>
+          <h1 style={{ fontSize: 24, fontWeight: 700, letterSpacing: '-0.025em' }}>Settings</h1>
           <p style={{ fontSize: 13, color: 'var(--v-text-secondary)' }}>
             All 12 VELORA preference categories •{' '}
             {isAuthenticated ? 'Cloud synchronized to your Supabase account.' : 'Stored locally in guest mode.'}
@@ -113,15 +113,21 @@ export function SettingsPage() {
         {activeCat === 'Appearance' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             <p style={{ fontSize: 13, color: 'var(--v-text-secondary)' }}>
-              Switch instantly between the default reference-calibrated <strong>Velora Crimson</strong> theme and the
-              complete <strong>Ember Glass</strong> secondary theme.
+              Switch instantly between <strong>Spotify Android Dark</strong> (default), <strong>Velora Crimson</strong>,
+              and <strong>Ember Glass</strong>.
             </p>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
               {[
                 {
+                  id: 'spotify-android' as const,
+                  name: 'Spotify Android Dark (Default)',
+                  desc: 'Near-black charcoal surfaces with VELORA emerald-green accents.',
+                  swatch: '#1db954',
+                },
+                {
                   id: 'velora-crimson' as const,
-                  name: 'Velora Crimson (Default)',
-                  desc: 'Reference-matched deep burgundy canvas and crimson-coral highlights.',
+                  name: 'Velora Crimson',
+                  desc: 'Deep burgundy canvas and crimson-coral highlights.',
                   swatch: '#ef3646',
                 },
                 {

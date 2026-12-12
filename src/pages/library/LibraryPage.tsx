@@ -1,13 +1,16 @@
-import { LayoutGrid, List, Plus, Search } from 'lucide-react';
+import { ArrowUpDown, Check, Heart, LayoutGrid, List, Pin, Plus, Search, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AlbumCard, ArtistCard, PlaylistCard } from '../../components/music/MediaCard';
 import { TrackRow } from '../../components/music/TrackRow';
+import { BottomSheet } from '../../components/spotify-ui/BottomSheet';
+import { ArtworkImage } from '../../components/ui/ArtworkImage';
 import { DialogModal } from '../../components/ui/DialogModal';
 import { TrackListSkeleton } from '../../components/ui/Skeletons';
 import { useAppState } from '../../context/AppStateContext';
 import { usePlayer } from '../../context/PlayerContext';
 import { ALBUMS, ARTISTS } from '../../data/catalog';
+import { readStorage, writeStorage } from '../../utils/format';
 import { DownloadsSection } from './DownloadsPage';
 import { LocalMusicSection } from './LocalMusicPage';
 
@@ -23,10 +26,12 @@ type FilterMode =
   | 'missing-metadata'
   | 'unavailable';
 
+const PINNED_STORAGE_KEY = 'velora_pinned_playlists_v1';
+
 export function LibraryPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { savedAlbumIds, followedArtistIds, settings } = useAppState();
+  const { profile, savedAlbumIds, followedArtistIds, settings } = useAppState();
   const { allTracks, playlists, likedTrackIds, offlineAssets, isLoadingLibrary, createPlaylist } = usePlayer();
 
   const tab = (searchParams.get('tab') as LibraryTab) || 'all';
@@ -34,16 +39,28 @@ export function LibraryPage() {
   const [filterBy, setFilterBy] = useState<FilterMode>('all');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>(settings.library.defaultViewMode);
   const [query, setQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [sortSheetOpen, setSortSheetOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newDesc, setNewDesc] = useState('');
+  const [pinnedIds, setPinnedIds] = useState<string[]>(() =>
+    readStorage<string[]>(PINNED_STORAGE_KEY, ['pl-fock-fest-2025'])
+  );
+
+  const togglePin = (id: string) => {
+    setPinnedIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [id, ...prev];
+      writeStorage(PINNED_STORAGE_KEY, next);
+      return next;
+    });
+  };
 
   const changeTab = (next: LibraryTab) => {
     setSearchParams(next === 'all' ? {} : { tab: next });
   };
 
   const q = query.trim().toLowerCase();
-
   const offlineIdSet = useMemo(() => new Set(offlineAssets.map((a) => a.trackId)), [offlineAssets]);
 
   const filteredTracks = useMemo(() => {
@@ -79,13 +96,22 @@ export function LibraryPage() {
     return list;
   }, [allTracks, filterBy, offlineIdSet, q, sortBy]);
 
-  const filteredPlaylists = useMemo(
-    () =>
-      playlists.filter((p) =>
-        q ? p.title.toLowerCase().includes(q) || p.creatorName.toLowerCase().includes(q) : true
-      ),
-    [playlists, q]
-  );
+  const filteredPlaylists = useMemo(() => {
+    const base = playlists.filter((p) =>
+      q ? p.title.toLowerCase().includes(q) || p.creatorName.toLowerCase().includes(q) : true
+    );
+    const sorted =
+      sortBy === 'title'
+        ? [...base].sort((a, b) => a.title.localeCompare(b.title))
+        : sortBy === 'artist'
+          ? [...base].sort((a, b) => a.creatorName.localeCompare(b.creatorName))
+          : base;
+    return [...sorted].sort((a, b) => {
+      const aPin = pinnedIds.includes(a.id) ? 0 : 1;
+      const bPin = pinnedIds.includes(b.id) ? 0 : 1;
+      return aPin - bPin;
+    });
+  }, [playlists, q, sortBy, pinnedIds]);
 
   const savedAlbums = useMemo(
     () =>
@@ -111,35 +137,99 @@ export function LibraryPage() {
     navigate(`/playlist/${created.id}`);
   };
 
+  const sortLabel = sortBy === 'recent' ? 'Recents' : sortBy === 'title' ? 'Alphabetical' : 'Creator';
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 20, paddingTop: 'calc(12px + env(safe-area-inset-top, 0px))' }}>
-      <header style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-        <div>
-          <h1 style={{ fontSize: 28, fontWeight: 600, letterSpacing: '-0.02em' }}>My Library</h1>
-          <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', marginTop: 2 }}>
-            {playlists.length} playlists • {likedTrackIds.length} liked songs • {savedAlbumIds.length} saved albums
-          </p>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingTop: 'calc(8px + env(safe-area-inset-top, 0px))' }}>
+      {/* Spotify Android Your Library Header */}
+      <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <button
+            type="button"
+            onClick={() => navigate('/profile')}
+            aria-label={`Open ${profile.displayName}'s profile`}
+            style={{
+              width: 34,
+              height: 34,
+              borderRadius: '50%',
+              overflow: 'hidden',
+              flexShrink: 0,
+              backgroundColor: '#282828',
+            }}
+          >
+            <ArtworkImage
+              src={profile.avatarUrl}
+              alt={profile.displayName}
+              circular
+              style={{ width: '100%', height: '100%' }}
+            />
+          </button>
+          <h1 style={{ fontSize: 24, fontWeight: 700, letterSpacing: '-0.025em' }}>Your Library</h1>
         </div>
 
-        <div style={{ display: 'flex', gap: 8 }}>
-          <Link to="/library/liked" className="v-btn v-btn--secondary">
-            Liked Songs ({likedTrackIds.length})
-          </Link>
-          <button type="button" className="v-btn v-btn--primary" onClick={() => setCreateOpen(true)}>
-            <Plus size={16} /> New Playlist
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <button
+            type="button"
+            className="v-icon-btn v-icon-btn--plain"
+            aria-label="Search within library"
+            aria-expanded={searchOpen}
+            onClick={() => setSearchOpen((s) => !s)}
+            style={{ width: 40, height: 40, minWidth: 40, minHeight: 40 }}
+          >
+            <Search size={20} />
+          </button>
+          <button
+            type="button"
+            className="v-icon-btn v-icon-btn--plain"
+            aria-label="New Playlist"
+            onClick={() => setCreateOpen(true)}
+            style={{ width: 40, height: 40, minWidth: 40, minHeight: 40 }}
+          >
+            <Plus size={22} />
           </button>
         </div>
       </header>
 
-      {/* Tabs */}
+      {/* Expandable Library Search Input */}
+      {searchOpen && (
+        <div className="v-input-wrap">
+          <Search
+            size={16}
+            aria-hidden="true"
+            style={{ position: 'absolute', left: 12, color: 'var(--v-text-muted)', pointerEvents: 'none' }}
+          />
+          <input
+            type="search"
+            aria-label="Search within library"
+            className="v-input v-input--with-icon v-input--clearable"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Filter playlists, songs, albums, artists..."
+            autoFocus
+          />
+          {query && (
+            <button
+              type="button"
+              className="v-icon-btn v-icon-btn--plain"
+              aria-label="Clear library search"
+              onClick={() => setQuery('')}
+              style={{ position: 'absolute', right: 4, width: 34, height: 34, minWidth: 34, minHeight: 34 }}
+            >
+              <X size={16} />
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Horizontal Filter Chips */}
       <div className="v-hscroll" role="tablist" aria-label="Library sections" style={{ gap: 8 }}>
         {(
           [
             ['all', 'All'],
             ['playlists', 'Playlists'],
-            ['songs', 'Songs'],
-            ['albums', 'Albums'],
             ['artists', 'Artists'],
+            ['albums', 'Albums'],
+            ['songs', 'Songs'],
             ['downloads', 'Downloads'],
             ['local', 'Local Music'],
           ] as const
@@ -150,6 +240,7 @@ export function LibraryPage() {
             role="tab"
             aria-selected={tab === id}
             className={`v-pill ${tab === id ? 'v-pill--active' : ''}`}
+            style={{ minHeight: 34, padding: '0 14px', fontSize: 12.5 }}
             onClick={() => changeTab(id)}
           >
             {label}
@@ -157,83 +248,95 @@ export function LibraryPage() {
         ))}
       </div>
 
-      {/* Library Search, Filter, Sort & View Controls */}
+      {/* Spotify Sort + View Toggle Bar */}
       {tab !== 'downloads' && tab !== 'local' && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
-          <div className="v-input-wrap" style={{ flex: '1 1 220px' }}>
-            <Search
-              size={16}
-              aria-hidden="true"
-              style={{ position: 'absolute', left: 12, color: 'var(--v-text-muted)', pointerEvents: 'none' }}
-            />
-            <input
-              type="search"
-              aria-label="Search within library"
-              className="v-input v-input--with-icon"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filter library..."
-            />
-          </div>
-
-          <select
-            aria-label="Filter library language or format"
-            className="v-input"
-            style={{ width: 'auto', minWidth: 132 }}
-            value={filterBy}
-            onChange={(e) => setFilterBy(e.target.value as FilterMode)}
-          >
-            <option value="all">All Formats</option>
-            <option value="Hindi">Hindi</option>
-            <option value="English">English</option>
-            <option value="lossless">Lossless Audio</option>
-            <option value="hires">High Resolution</option>
-            <option value="offline">Offline / Local</option>
-            <option value="missing-metadata">Needs Metadata Review</option>
-            <option value="unavailable">Unavailable Audio Only</option>
-          </select>
-
-          <select
-            aria-label="Sort library"
-            className="v-input"
-            style={{ width: 'auto', minWidth: 120 }}
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as SortMode)}
-          >
-            <option value="recent">Recent</option>
-            <option value="title">Title (A–Z)</option>
-            <option value="artist">Artist (A–Z)</option>
-          </select>
-
-          <div style={{ display: 'flex', gap: 4 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <button
               type="button"
-              className="v-icon-btn"
-              aria-label="Grid view"
-              aria-pressed={viewMode === 'grid'}
-              onClick={() => setViewMode('grid')}
-              style={{ borderColor: viewMode === 'grid' ? 'var(--v-accent)' : undefined }}
+              onClick={() => setSortSheetOpen(true)}
+              aria-label={`Sort library: ${sortLabel}`}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 12.5,
+                fontWeight: 600,
+                color: 'var(--v-text-primary)',
+                minHeight: 34,
+                padding: '0 4px',
+              }}
             >
-              <LayoutGrid size={16} />
+              <ArrowUpDown size={15} />
+              <span>{sortLabel}</span>
             </button>
-            <button
-              type="button"
-              className="v-icon-btn"
-              aria-label="List view"
-              aria-pressed={viewMode === 'list'}
-              onClick={() => setViewMode('list')}
-              style={{ borderColor: viewMode === 'list' ? 'var(--v-accent)' : undefined }}
+
+            <select
+              aria-label="Filter library language or format"
+              className="v-input"
+              style={{ width: 'auto', minHeight: 32, padding: '4px 10px', fontSize: 12 }}
+              value={filterBy}
+              onChange={(e) => setFilterBy(e.target.value as FilterMode)}
             >
-              <List size={16} />
-            </button>
+              <option value="all">All Formats</option>
+              <option value="Hindi">Hindi</option>
+              <option value="English">English</option>
+              <option value="lossless">Lossless</option>
+              <option value="hires">Hi-Res</option>
+              <option value="offline">Offline / Local</option>
+              <option value="missing-metadata">Needs Review</option>
+              <option value="unavailable">Unavailable</option>
+            </select>
           </div>
+
+          <button
+            type="button"
+            className="v-icon-btn v-icon-btn--plain"
+            aria-label={viewMode === 'list' ? 'Switch to grid view' : 'Switch to list view'}
+            onClick={() => setViewMode((v) => (v === 'list' ? 'grid' : 'list'))}
+            style={{ width: 36, height: 36, minWidth: 36, minHeight: 36 }}
+          >
+            {viewMode === 'list' ? <LayoutGrid size={18} /> : <List size={18} />}
+          </button>
         </div>
+      )}
+
+      {/* Pinned Liked Songs Entry in List Mode */}
+      {(tab === 'all' || tab === 'playlists') && !q && (
+        <Link
+          to="/library/liked"
+          className="sp-track-row"
+          style={{ padding: '6px 4px', textDecoration: 'none' }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <div
+              style={{
+                width: 56,
+                height: 56,
+                borderRadius: 4,
+                background: 'linear-gradient(135deg, #450af5 0%, #8e8ee5 100%)',
+                display: 'grid',
+                placeItems: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <Heart size={22} fill="#ffffff" color="#ffffff" />
+            </div>
+            <div>
+              <div style={{ fontSize: 15, fontWeight: 600, color: '#ffffff' }}>Liked Songs</div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: 'var(--v-text-secondary)', marginTop: 2 }}>
+                <Pin size={12} color="var(--v-accent)" fill="var(--v-accent)" />
+                <span>Playlist • {likedTrackIds.length} songs</span>
+              </div>
+            </div>
+          </div>
+        </Link>
       )}
 
       {(tab === 'all' || tab === 'playlists') && (
         <section>
-          <div className="v-section-head">
-            <h2 className="v-section-head__title">Playlists ({filteredPlaylists.length})</h2>
+          <div className="sp-section-head">
+            <h2 className="sp-section-head__title" style={{ fontSize: 17 }}>Playlists ({filteredPlaylists.length})</h2>
           </div>
           {isLoadingLibrary ? (
             <TrackListSkeleton rows={3} />
@@ -251,16 +354,40 @@ export function LibraryPage() {
               ))}
             </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {filteredPlaylists.map((pl) => (
-                <Link key={pl.id} to={`/playlist/${pl.id}`} className="v-card v-card--interactive" style={{ padding: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span>
-                    <strong style={{ display: 'block', fontSize: 14 }}>{pl.title}</strong>
-                    <span style={{ fontSize: 12, color: 'var(--v-text-muted)' }}>{pl.creatorName} • {pl.trackIds.length} songs</span>
-                  </span>
-                  <span style={{ fontSize: 12, color: 'var(--v-accent-soft)' }}>Open</span>
-                </Link>
-              ))}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              {filteredPlaylists.map((pl) => {
+                const pinned = pinnedIds.includes(pl.id);
+                return (
+                  <div key={pl.id} className="sp-track-row" style={{ padding: '6px 4px' }}>
+                    <Link
+                      to={`/playlist/${pl.id}`}
+                      style={{ display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 0 }}
+                    >
+                      <div style={{ width: 56, height: 56, borderRadius: 4, overflow: 'hidden', flexShrink: 0, backgroundColor: '#181818' }}>
+                        <ArtworkImage src={pl.artworkUrl} alt={pl.title} style={{ width: '100%', height: '100%' }} />
+                      </div>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 15, fontWeight: 600, color: '#ffffff', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {pl.title}
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: 'var(--v-text-secondary)', marginTop: 2 }}>
+                          {pinned && <Pin size={12} color="var(--v-accent)" fill="var(--v-accent)" />}
+                          <span>Playlist • {pl.creatorName} • {pl.trackIds.length} songs</span>
+                        </div>
+                      </div>
+                    </Link>
+                    <button
+                      type="button"
+                      className="v-icon-btn v-icon-btn--plain"
+                      aria-label={pinned ? `Unpin ${pl.title}` : `Pin ${pl.title}`}
+                      onClick={() => togglePin(pl.id)}
+                      style={{ width: 36, height: 36, color: pinned ? 'var(--v-accent)' : 'var(--v-text-muted)' }}
+                    >
+                      <Pin size={16} />
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           )}
         </section>
@@ -268,30 +395,70 @@ export function LibraryPage() {
 
       {(tab === 'all' || tab === 'albums') && (
         <section>
-          <h2 className="v-section-head__title" style={{ marginBottom: 12 }}>Albums ({savedAlbums.length})</h2>
-          <div className="v-media-grid">
-            {savedAlbums.map((a) => (
-              <AlbumCard key={a.id} album={a} />
-            ))}
-          </div>
+          <h2 className="sp-section-head__title" style={{ fontSize: 17, marginBottom: 12 }}>Albums ({savedAlbums.length})</h2>
+          {viewMode === 'list' ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              {savedAlbums.map((a) => (
+                <Link key={a.id} to={`/album/${a.id}`} className="sp-track-row" style={{ padding: '6px 4px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                    <div style={{ width: 56, height: 56, borderRadius: 4, overflow: 'hidden', flexShrink: 0 }}>
+                      <ArtworkImage src={a.artworkUrl} alt={a.title} style={{ width: '100%', height: '100%' }} />
+                    </div>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 15, fontWeight: 600, color: '#ffffff', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {a.title}
+                      </div>
+                      <div style={{ fontSize: 12.5, color: 'var(--v-text-secondary)' }}>
+                        Album • {a.artistName}
+                      </div>
+                    </div>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          ) : (
+            <div className="v-media-grid">
+              {savedAlbums.map((a) => (
+                <AlbumCard key={a.id} album={a} />
+              ))}
+            </div>
+          )}
         </section>
       )}
 
       {(tab === 'all' || tab === 'artists') && (
         <section>
-          <h2 className="v-section-head__title" style={{ marginBottom: 12 }}>Artists ({libraryArtists.length})</h2>
-          <div className="v-media-grid">
-            {libraryArtists.map((art) => (
-              <ArtistCard key={art.id} artist={art} />
-            ))}
-          </div>
+          <h2 className="sp-section-head__title" style={{ fontSize: 17, marginBottom: 12 }}>Artists ({libraryArtists.length})</h2>
+          {viewMode === 'list' ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              {libraryArtists.map((art) => (
+                <Link key={art.id} to={`/artist/${art.id}`} className="sp-track-row" style={{ padding: '6px 4px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                    <div style={{ width: 56, height: 56, borderRadius: '50%', overflow: 'hidden', flexShrink: 0 }}>
+                      <ArtworkImage src={art.imageUrl} alt={art.name} circular style={{ width: '100%', height: '100%' }} />
+                    </div>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 15, fontWeight: 600, color: '#ffffff' }}>{art.name}</div>
+                      <div style={{ fontSize: 12.5, color: 'var(--v-text-secondary)' }}>Artist</div>
+                    </div>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          ) : (
+            <div className="v-media-grid">
+              {libraryArtists.map((art) => (
+                <ArtistCard key={art.id} artist={art} />
+              ))}
+            </div>
+          )}
         </section>
       )}
 
       {(tab === 'all' || tab === 'songs') && (
         <section>
-          <h2 className="v-section-head__title" style={{ marginBottom: 12 }}>Songs ({filteredTracks.length})</h2>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <h2 className="sp-section-head__title" style={{ fontSize: 17, marginBottom: 10 }}>Songs ({filteredTracks.length})</h2>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
             {filteredTracks.map((t, idx) => (
               <TrackRow key={t.id} track={t} index={idx} queueIds={filteredTracks.map((x) => x.id)} />
             ))}
@@ -301,6 +468,33 @@ export function LibraryPage() {
 
       {tab === 'downloads' && <DownloadsSection />}
       {tab === 'local' && <LocalMusicSection />}
+
+      {/* Sort Bottom Sheet */}
+      <BottomSheet open={sortSheetOpen} onClose={() => setSortSheetOpen(false)} title="Sort by">
+        {(
+          [
+            ['recent', 'Recents'],
+            ['title', 'Alphabetical (A–Z)'],
+            ['artist', 'Creator / Artist'],
+          ] as const
+        ).map(([mode, label]) => (
+          <button
+            key={mode}
+            type="button"
+            className="sp-sheet__item"
+            style={{ justifyContent: 'space-between' }}
+            onClick={() => {
+              setSortBy(mode);
+              setSortSheetOpen(false);
+            }}
+          >
+            <span style={{ color: sortBy === mode ? 'var(--v-accent)' : '#ffffff', fontWeight: sortBy === mode ? 700 : 500 }}>
+              {label}
+            </span>
+            {sortBy === mode && <Check size={18} color="var(--v-accent)" />}
+          </button>
+        ))}
+      </BottomSheet>
 
       <DialogModal open={createOpen} onClose={() => setCreateOpen(false)} title="Create Playlist" maxWidth={420}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>

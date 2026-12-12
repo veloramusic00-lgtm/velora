@@ -1,0 +1,89 @@
+/*
+ * VELORA Phase 07 — Spotify Android Mobile Layout & Safe Areas
+ */
+
+@media (max-width: 767px) {
+  .v-shell__content {
+    padding: calc(10px + env(safe-area-inset-top, 0px)) 16px
+      calc(136px + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* Spotify Android persistent Bottom Navigation Bar */
+  .sp-bottom-nav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 90;
+    height: calc(60px + env(safe-area-inset-bottom, 0px));
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+    background: linear-gradient(180deg, rgba(18, 18, 18, 0.86) 0%, #0d0d0d 38%, #000000 100%);
+    -webkit-backdrop-filter: blur(18px);
+    backdrop-filter: blur(18px);
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: center;
+  }
+
+  .sp-bottom-nav__item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-height: 46px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--v-text-secondary);
+    transition: color var(--v-dur-button) var(--v-ease-standard),
+      transform var(--v-dur-micro) var(--v-ease-standard);
+  }
+
+  .sp-bottom-nav__item--active {
+    color: var(--v-text-primary);
+    font-weight: 700;
+  }
+
+  .sp-bottom-nav__item:active {
+    transform: scale(0.95);
+  }
+
+  /* Spotify Android Mini Player floating cleanly above bottom nav */
+  .sp-mini-player {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+    z-index: 88;
+    height: 58px;
+    border-radius: 8px;
+    padding: 6px 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    overflow: hidden;
+    background: linear-gradient(90deg, #272223 0%, #1d1d1f 100%);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  }
+}
+
+@media (min-width: 768px) {
+  .sp-bottom-nav,
+  .sp-mini-player {
+    display: none !important;
+  }
+}
+
+/* Reduced-motion compliance */
+@media (prefers-reduced-motion: reduce) {
+  .sp-quick-tile,
+  .sp-card,
+  .sp-genre-tile,
+  .sp-play-fab,
+  .sp-bottom-nav__item {
+    transition: none;
+  }
+}

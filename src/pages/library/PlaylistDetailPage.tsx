@@ -139,81 +139,109 @@ export function PlaylistDetailPage() {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 22, paddingTop: 'calc(12px + env(safe-area-inset-top, 0px))' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 20, paddingTop: 'calc(8px + env(safe-area-inset-top, 0px))' }}>
       <header
-        className="v-card"
         style={{
-          padding: 24,
+          padding: '20px 16px 16px',
+          borderRadius: 16,
           display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'flex-end',
-          gap: 22,
+          flexDirection: 'column',
+          gap: 16,
           background:
-            'linear-gradient(135deg, rgba(62, 24, 23, 0.55) 0%, var(--v-surface-solid) 75%)',
+            'linear-gradient(180deg, rgba(48, 48, 48, 0.72) 0%, rgba(18, 18, 18, 0.96) 100%)',
         }}
       >
-        <div style={{ width: 176, borderRadius: 18, overflow: 'hidden', flexShrink: 0 }}>
-          <ArtworkImage src={playlist.artworkUrl} alt={playlist.title} eager style={{ width: '100%' }} />
+        <div style={{ display: 'flex', justifyContent: 'center' }}>
+          <div style={{ width: 208, maxWidth: '72vw', aspectRatio: '1 / 1', borderRadius: 8, overflow: 'hidden', boxShadow: '0 18px 44px rgba(0,0,0,0.55)' }}>
+            <ArtworkImage src={playlist.artworkUrl} alt={playlist.title} eager style={{ width: '100%', height: '100%' }} />
+          </div>
         </div>
 
-        <div style={{ flex: 1, minWidth: 220, display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <span style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.1em', color: 'var(--v-accent-soft)' }}>
-            {playlist.category} Playlist {playlist.visibility ? `• ${playlist.visibility}` : ''}
-          </span>
-          <h1 style={{ fontSize: 'clamp(24px, 3.6vw, 34px)', fontWeight: 700 }}>{playlist.title}</h1>
-          <p style={{ fontSize: 13, color: 'var(--v-text-secondary)' }}>{playlist.description}</p>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <h1 style={{ fontSize: 'clamp(22px, 4vw, 32px)', fontWeight: 700, letterSpacing: '-0.02em' }}>
+            {playlist.title}
+          </h1>
+          {playlist.description && (
+            <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', lineHeight: 1.4 }}>{playlist.description}</p>
+          )}
           <div className="tabular-nums" style={{ fontSize: 12, color: 'var(--v-text-muted)' }}>
             By {playlist.creatorName} • {tracks.length} songs • {formatTotalCollectionDuration(totalSec)}
           </div>
+        </div>
 
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 6 }}>
-            {tracks[0] && (
-              <button
-                type="button"
-                className="v-btn v-btn--primary"
-                onClick={() => playTrack(tracks[0].id, tracks.map((t) => t.id))}
-              >
-                <Play size={16} fill="currentColor" /> Play
-              </button>
-            )}
-            <button type="button" className="v-btn v-btn--secondary" onClick={handleShuffle}>
-              <Shuffle size={15} /> Shuffle
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <button
+              type="button"
+              className="v-btn v-btn--secondary"
+              style={{ minHeight: 36, padding: '0 14px', fontSize: 12.5 }}
+              onClick={() => setShareOpen(true)}
+            >
+              <Share2 size={14} /> Share
             </button>
             {canEdit && (
               <>
-                <button type="button" className="v-btn v-btn--secondary" onClick={() => setAddSongsOpen(true)}>
-                  <Plus size={15} /> Add Songs
+                <button
+                  type="button"
+                  className="v-btn v-btn--secondary"
+                  style={{ minHeight: 36, padding: '0 14px', fontSize: 12.5 }}
+                  onClick={() => setAddSongsOpen(true)}
+                >
+                  <Plus size={14} /> Add Songs
                 </button>
                 <button
                   type="button"
                   className="v-btn v-btn--secondary"
+                  style={{ minHeight: 36, padding: '0 12px', fontSize: 12.5 }}
+                  aria-label="Edit playlist details"
                   onClick={() => {
                     setTitleInput(playlist.title);
                     setDescInput(playlist.description);
                     setRenameOpen(true);
                   }}
                 >
-                  <Edit3 size={15} /> Edit Details
+                  <Edit3 size={14} /> Edit
                 </button>
-                <button type="button" className="v-btn v-btn--secondary" onClick={() => setArtworkOpen(true)}>
-                  <ImageIcon size={15} /> Artwork
+                <button
+                  type="button"
+                  className="v-btn v-btn--secondary"
+                  style={{ minHeight: 36, padding: '0 12px', fontSize: 12.5 }}
+                  onClick={() => setArtworkOpen(true)}
+                >
+                  <ImageIcon size={14} /> Artwork
+                </button>
+                <button
+                  type="button"
+                  className="v-btn v-btn--ghost"
+                  style={{ minHeight: 36, padding: '0 10px', fontSize: 12.5, color: 'var(--v-error)' }}
+                  onClick={() => {
+                    deletePlaylist(playlist.id);
+                    navigate('/library?tab=playlists');
+                  }}
+                >
+                  <Trash2 size={14} /> Delete
                 </button>
               </>
             )}
-            <button type="button" className="v-btn v-btn--secondary" onClick={() => setShareOpen(true)}>
-              <Share2 size={15} /> Share
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <button
+              type="button"
+              className="v-icon-btn v-icon-btn--plain"
+              aria-label="Shuffle"
+              onClick={handleShuffle}
+            >
+              <Shuffle size={20} color="var(--v-accent)" />
             </button>
-            {canEdit && (
+            {tracks[0] && (
               <button
                 type="button"
-                className="v-btn v-btn--ghost"
-                style={{ color: 'var(--v-error)' }}
-                onClick={() => {
-                  deletePlaylist(playlist.id);
-                  navigate('/library?tab=playlists');
-                }}
+                className="sp-play-fab"
+                aria-label="Play"
+                onClick={() => playTrack(tracks[0].id, tracks.map((t) => t.id))}
               >
-                <Trash2 size={15} /> Delete
+                <Play size={22} fill="currentColor" style={{ marginLeft: 2 }} />
               </button>
             )}
           </div>

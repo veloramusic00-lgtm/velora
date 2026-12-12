@@ -14,15 +14,22 @@ const STORAGE_KEY = 'velora_theme_v1';
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<ThemeId>(() => {
-    const saved = readStorage<ThemeId>(STORAGE_KEY, 'velora-crimson');
-    return saved === 'ember-glass' ? 'ember-glass' : 'velora-crimson';
+    const saved = readStorage<ThemeId>(STORAGE_KEY, 'spotify-android');
+    if (saved === 'velora-crimson' || saved === 'ember-glass') return saved;
+    return 'spotify-android';
   });
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', theme === 'ember-glass' ? '#0d0a09' : '#10080b');
+      const hex =
+        theme === 'ember-glass'
+          ? '#0d0a09'
+          : theme === 'velora-crimson'
+            ? '#10080b'
+            : '#121212';
+      metaTheme.setAttribute('content', hex);
     }
     writeStorage(STORAGE_KEY, theme);
   }, [theme]);
@@ -32,7 +39,13 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   };
 
   const toggleTheme = () => {
-    setThemeState((prev) => (prev === 'velora-crimson' ? 'ember-glass' : 'velora-crimson'));
+    setThemeState((prev) =>
+      prev === 'spotify-android'
+        ? 'velora-crimson'
+        : prev === 'velora-crimson'
+          ? 'ember-glass'
+          : 'spotify-android'
+    );
   };
 
   return (

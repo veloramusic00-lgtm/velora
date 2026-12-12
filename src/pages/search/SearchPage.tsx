@@ -32,7 +32,7 @@ const SUGGESTED_QUERIES = [
 export function SearchPage() {
   const navigate = useNavigate();
   const { catalogBundle } = useAuthContext();
-  const { recentSearches, addRecentSearch, clearRecentSearches, notify } = useAppState();
+  const { profile, recentSearches, addRecentSearch, clearRecentSearches, notify } = useAppState();
   const { allTracks, playlists, history, playTrack, registerExternalTrack } = usePlayer();
 
   const [rawQuery, setRawQuery] = useState('');
@@ -170,10 +170,48 @@ export function SearchPage() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
-      <header style={{ paddingTop: 'calc(12px + env(safe-area-inset-top, 0px))' }}>
-        <h1 style={{ fontSize: 28, fontWeight: 600, letterSpacing: '-0.02em', marginBottom: 14 }}>
-          Search
-        </h1>
+      <header style={{ paddingTop: 'calc(8px + env(safe-area-inset-top, 0px))' }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            marginBottom: 14,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <button
+              type="button"
+              onClick={() => navigate('/profile')}
+              aria-label={`Open ${profile.displayName}'s profile`}
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: '50%',
+                overflow: 'hidden',
+                flexShrink: 0,
+                backgroundColor: '#282828',
+              }}
+            >
+              <img
+                src={profile.avatarUrl}
+                alt={profile.displayName}
+                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+              />
+            </button>
+            <h1 style={{ fontSize: 24, fontWeight: 700, letterSpacing: '-0.025em' }}>Search</h1>
+          </div>
+
+          <button
+            type="button"
+            className="v-pill"
+            style={{ minHeight: 32, padding: '0 12px', fontSize: 12 }}
+            onClick={() => navigate('/acquire')}
+          >
+            Acquire
+          </button>
+        </div>
 
         <form
           onSubmit={(e) => {
@@ -182,24 +220,19 @@ export function SearchPage() {
           }}
         >
           <label htmlFor="velora-search-input" className="visually-hidden">
-            Search songs, artists, albums, playlists or genres
+            What do you want to listen to?
           </label>
-          <div className="v-input-wrap">
-            <Search
-              size={18}
-              aria-hidden="true"
-              style={{ position: 'absolute', left: 14, color: 'var(--v-text-muted)', pointerEvents: 'none' }}
-            />
+          <div className="sp-search-bar">
+            <Search size={20} aria-hidden="true" style={{ color: '#121212', flexShrink: 0 }} />
             <input
               id="velora-search-input"
               type="search"
-              className="v-input v-input--with-icon v-input--clearable"
               value={rawQuery}
               onChange={(e) => {
                 setRawQuery(e.target.value);
                 setIsDebouncing(e.target.value.trim() !== '');
               }}
-              placeholder="Search songs, Hindi (तुम ही हो) or English artists, albums, ISRC, codecs..."
+              placeholder="What do you want to listen to?"
             />
             {rawQuery && (
               <button
@@ -212,9 +245,9 @@ export function SearchPage() {
                   setMbRecordings([]);
                   setOpenAudioCandidates([]);
                 }}
-                style={{ position: 'absolute', right: 4, width: 36, height: 36, minWidth: 36, minHeight: 36 }}
+                style={{ width: 34, height: 34, minWidth: 34, minHeight: 34, color: '#121212' }}
               >
-                <X size={16} />
+                <X size={18} />
               </button>
             )}
           </div>
@@ -226,10 +259,10 @@ export function SearchPage() {
         <>
           {recentSearches.length > 0 && (
             <section aria-label="Recent searches">
-              <div className="v-section-head">
-                <h2 className="v-section-head__title">Recent Searches</h2>
-                <button type="button" className="v-section-head__link" onClick={clearRecentSearches}>
-                  Clear History
+              <div className="sp-section-head">
+                <h2 className="sp-section-head__title" style={{ fontSize: 17 }}>Recent searches</h2>
+                <button type="button" className="sp-section-head__link" onClick={clearRecentSearches}>
+                  Clear
                 </button>
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
@@ -248,8 +281,8 @@ export function SearchPage() {
           )}
 
           <section aria-label="Trending & suggested searches">
-            <h2 className="v-section-head__title" style={{ marginBottom: 12 }}>
-              Trending Searches
+            <h2 className="sp-section-head__title" style={{ fontSize: 17, marginBottom: 10 }}>
+              Suggested for you
             </h2>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
               {SUGGESTED_QUERIES.map((sq) => (
@@ -261,10 +294,10 @@ export function SearchPage() {
           </section>
 
           <section aria-label="Browse categories">
-            <h2 className="v-section-head__title" style={{ marginBottom: 12 }}>
-              Browse Categories
+            <h2 className="sp-section-head__title" style={{ fontSize: 17, marginBottom: 12 }}>
+              Browse all
             </h2>
-            <div className="v-media-grid">
+            <div className="sp-genre-grid">
               {genres.map((genre) => (
                 <GenreCard key={genre.id} genre={genre} />
               ))}

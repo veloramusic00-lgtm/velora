@@ -17,30 +17,22 @@ export function AlbumCard({ album, compact = false }: AlbumCardProps) {
 
   return (
     <article
-      className="v-card v-card--interactive"
-      style={{
-        padding: 12,
-        minWidth: compact ? 156 : undefined,
-        width: compact ? 164 : '100%',
-        flexShrink: compact ? 0 : undefined,
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 10,
-      }}
+      className={`sp-card${compact ? ' sp-carousel__item' : ''}`}
+      style={{ width: compact ? undefined : '100%' }}
     >
-      <div style={{ position: 'relative', borderRadius: 12, overflow: 'hidden' }}>
+      <div className="sp-card__art">
         <button
           type="button"
           aria-label={`Open album ${album.title}`}
           onClick={() => navigate(`/album/${album.id}`)}
-          style={{ display: 'block', width: '100%' }}
+          style={{ display: 'block', width: '100%', height: '100%' }}
         >
-          <ArtworkImage src={album.artworkUrl} alt={`${album.title} cover`} style={{ width: '100%' }} />
+          <ArtworkImage src={album.artworkUrl} alt={`${album.title} cover`} style={{ width: '100%', height: '100%' }} />
         </button>
         {album.trackIds[0] && (
           <button
             type="button"
-            className="v-orb-btn"
+            className="sp-play-fab"
             aria-label={`Play ${album.title}`}
             onClick={() => playTrack(album.trackIds[0], album.trackIds)}
             style={{
@@ -59,30 +51,10 @@ export function AlbumCard({ album, compact = false }: AlbumCardProps) {
       <button
         type="button"
         onClick={() => navigate(`/album/${album.id}`)}
-        style={{ textAlign: 'left', display: 'flex', flexDirection: 'column', gap: 3 }}
+        style={{ textAlign: 'left', display: 'flex', flexDirection: 'column', gap: 2 }}
       >
-        <span
-          style={{
-            fontSize: 14,
-            fontWeight: 600,
-            color: 'var(--v-text-primary)',
-            display: '-webkit-box',
-            WebkitLineClamp: 1,
-            WebkitBoxOrient: 'vertical',
-            overflow: 'hidden',
-          }}
-        >
-          {album.title}
-        </span>
-        <span
-          style={{
-            fontSize: 12,
-            color: 'var(--v-text-secondary)',
-            whiteSpace: 'nowrap',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-          }}
-        >
+        <span className="sp-card__title">{album.title}</span>
+        <span className="sp-card__subtitle">
           {album.artistName} • {album.releaseYear}
         </span>
       </button>
@@ -100,47 +72,34 @@ export function ArtistCard({ artist, compact = false }: ArtistCardProps) {
 
   return (
     <article
-      className="v-card v-card--interactive"
+      className={`sp-card${compact ? ' sp-carousel__item' : ''}`}
       style={{
-        padding: 14,
-        minWidth: compact ? 150 : undefined,
-        width: compact ? 156 : '100%',
-        flexShrink: compact ? 0 : undefined,
-        display: 'flex',
-        flexDirection: 'column',
+        width: compact ? undefined : '100%',
         alignItems: 'center',
         textAlign: 'center',
-        gap: 10,
       }}
     >
       <button
         type="button"
         onClick={() => navigate(`/artist/${artist.id}`)}
         aria-label={`Open artist ${artist.name}`}
-        style={{
-          width: '100%',
-          maxWidth: 120,
-          borderRadius: '50%',
-          overflow: 'hidden',
-          border: '1px solid var(--v-border-strong)',
-        }}
+        className="sp-card__art sp-card__art--circle"
+        style={{ width: '100%', maxWidth: compact ? 142 : 164 }}
       >
         <ArtworkImage
           src={artist.imageUrl}
           alt={artist.name}
           circular
-          style={{ width: '100%' }}
+          style={{ width: '100%', height: '100%' }}
         />
       </button>
       <button
         type="button"
         onClick={() => navigate(`/artist/${artist.id}`)}
-        style={{ display: 'flex', flexDirection: 'column', gap: 2, width: '100%' }}
+        style={{ display: 'flex', flexDirection: 'column', gap: 2, width: '100%', alignItems: 'center' }}
       >
-        <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--v-text-primary)' }}>{artist.name}</span>
-        <span style={{ fontSize: 12, color: 'var(--v-text-muted)' }}>
-          {artist.origin} • Artist
-        </span>
+        <span className="sp-card__title">{artist.name}</span>
+        <span className="sp-card__subtitle">Artist • {artist.origin}</span>
       </button>
     </article>
   );
@@ -157,25 +116,17 @@ export function PlaylistCard({ playlist, compact = false }: { playlist: Playlist
 
   return (
     <article
-      className="v-card v-card--interactive"
-      style={{
-        padding: 12,
-        minWidth: compact ? 156 : undefined,
-        width: compact ? 164 : '100%',
-        flexShrink: compact ? 0 : undefined,
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 10,
-      }}
+      className={`sp-card${compact ? ' sp-carousel__item' : ''}`}
+      style={{ width: compact ? undefined : '100%' }}
     >
-      <div style={{ position: 'relative', borderRadius: 12, overflow: 'hidden' }}>
+      <div className="sp-card__art">
         <button
           type="button"
           aria-label={`Open playlist ${playlist.title}`}
           onClick={() => navigate(`/playlist/${playlist.id}`)}
-          style={{ display: 'block', width: '100%' }}
+          style={{ display: 'block', width: '100%', height: '100%' }}
         >
-          <ArtworkImage src={playlist.artworkUrl} alt={playlist.title} style={{ width: '100%' }} />
+          <ArtworkImage src={playlist.artworkUrl} alt={playlist.title} style={{ width: '100%', height: '100%' }} />
         </button>
         <button
           type="button"
@@ -186,18 +137,20 @@ export function PlaylistCard({ playlist, compact = false }: { playlist: Playlist
             position: 'absolute',
             top: 8,
             right: 8,
-            width: 32,
-            height: 32,
-            minWidth: 32,
-            minHeight: 32,
+            width: 30,
+            height: 30,
+            minWidth: 30,
+            minHeight: 30,
+            backgroundColor: 'rgba(0,0,0,0.62)',
+            borderColor: 'rgba(255,255,255,0.16)',
           }}
         >
-          <Share2 size={14} />
+          <Share2 size={13} />
         </button>
         {playlist.trackIds[0] && (
           <button
             type="button"
-            className="v-orb-btn"
+            className="sp-play-fab"
             aria-label={`Play ${playlist.title}`}
             onClick={() => playTrack(playlist.trackIds[0], playlist.trackIds)}
             style={{ position: 'absolute', right: 8, bottom: 8, width: 38, height: 38 }}
@@ -206,24 +159,15 @@ export function PlaylistCard({ playlist, compact = false }: { playlist: Playlist
           </button>
         )}
       </div>
+
       <button
         type="button"
         onClick={() => navigate(`/playlist/${playlist.id}`)}
-        style={{ textAlign: 'left', display: 'flex', flexDirection: 'column', gap: 3 }}
+        style={{ textAlign: 'left', display: 'flex', flexDirection: 'column', gap: 2 }}
       >
-        <span
-          style={{
-            fontSize: 14,
-            fontWeight: 600,
-            whiteSpace: 'nowrap',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-          }}
-        >
-          {playlist.title}
-        </span>
-        <span style={{ fontSize: 12, color: 'var(--v-text-muted)' }}>
-          {playlist.creatorName} • {playlist.trackIds.length} songs
+        <span className="sp-card__title">{playlist.title}</span>
+        <span className="sp-card__subtitle">
+          By {playlist.creatorName} • {playlist.trackIds.length} songs
         </span>
       </button>
 
@@ -244,25 +188,17 @@ export function GenreCard({ genre }: { genre: Genre }) {
     <button
       type="button"
       onClick={() => navigate(`/genre/${genre.id}`)}
-      className="v-card v-card--interactive"
+      className="sp-genre-tile"
       style={{
-        position: 'relative',
-        overflow: 'hidden',
-        padding: 16,
-        minHeight: 112,
-        textAlign: 'left',
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent: 'space-between',
-        background: `linear-gradient(135deg, ${genre.accentTint}33 0%, var(--v-surface-solid) 75%)`,
+        background: `linear-gradient(135deg, ${genre.accentTint} 0%, #1e1e1e 110%)`,
       }}
     >
-      <span style={{ fontSize: 15, fontWeight: 600, color: 'var(--v-text-primary)', position: 'relative', zIndex: 2 }}>
-        {genre.name}
-      </span>
-      <span style={{ fontSize: 12, color: 'var(--v-text-secondary)', position: 'relative', zIndex: 2 }}>
-        {genre.featuredTrackIds.length} featured tracks
-      </span>
+      <span className="sp-genre-tile__title">{genre.name}</span>
+      {genre.artworkUrl && (
+        <span className="sp-genre-tile__art" aria-hidden="true">
+          <ArtworkImage src={genre.artworkUrl} alt="" style={{ width: '100%', height: '100%' }} />
+        </span>
+      )}
     </button>
   );
 }

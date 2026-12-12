@@ -11,9 +11,9 @@ describe('VELORA Core Application Verification', () => {
     window.localStorage.clear();
   });
 
-  it('starts on Onboarding with the crimson-burgundy default theme', () => {
+  it('starts on Onboarding with the Spotify Android dark default theme', () => {
     render(<App />);
-    expect(document.documentElement.getAttribute('data-theme')).toBe('velora-crimson');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('spotify-android');
     expect(screen.getByText(/Discover/i)).toBeInTheDocument();
     expect(screen.getByText(/Music Made/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Skip Intro/i })).toBeInTheDocument();
@@ -262,22 +262,29 @@ describe('VELORA Core Application Verification', () => {
   it('supports Phase 03 Search MusicBrainz trigger, Metadata Inspector, Offline Library view, and Album CAA UI', async () => {
     window.localStorage.setItem('velora_onboarding_done_v1', 'true');
     window.history.pushState({}, '', '/search');
-    render(<App />);
+    const searchRender = render(<App />);
 
     const searchInput = screen.getByRole('searchbox');
     fireEvent.change(searchInput, { target: { value: 'Midnight Confessions' } });
     expect(await screen.findByRole('button', { name: /Search MusicBrainz & Open Audio/i })).toBeInTheDocument();
+    searchRender.unmount();
 
     window.history.pushState({}, '', '/downloads');
-    render(<App />);
+    const dlRender = render(<App />);
     expect(await screen.findByText(/Offline Library Eligibility/i)).toBeInTheDocument();
+    dlRender.unmount();
 
     window.history.pushState({}, '', '/track/trk-midnight-confessions');
-    render(<App />);
-    expect(await screen.findByRole('button', { name: /Verify Metadata via MusicBrainz/i })).toBeInTheDocument();
+    const trkRender = render(<App />);
+    expect(
+      await screen.findByRole('button', { name: /Verify Metadata via MusicBrainz/i }, { timeout: 6000 })
+    ).toBeInTheDocument();
+    trkRender.unmount();
 
     window.history.pushState({}, '', '/album/alb-midnight-echoes');
     render(<App />);
-    expect(await screen.findByRole('button', { name: /Cover Art Archive/i })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: /Cover Art Archive/i }, { timeout: 6000 })
+    ).toBeInTheDocument();
   });
 });

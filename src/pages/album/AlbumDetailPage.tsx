@@ -92,45 +92,42 @@ export function AlbumDetailPage() {
     resolvedArtwork && !resolvedArtwork.isFallback ? resolvedArtwork.hiResUrl : album.artworkUrl;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 26, paddingTop: 'calc(12px + env(safe-area-inset-top, 0px))' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 22, paddingTop: 'calc(8px + env(safe-area-inset-top, 0px))' }}>
       <header
-        className="v-card"
         style={{
-          padding: 24,
+          padding: '20px 16px 16px',
+          borderRadius: 16,
           display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'flex-end',
-          gap: 24,
+          flexDirection: 'column',
+          gap: 16,
           background:
-            'linear-gradient(135deg, rgba(62, 24, 23, 0.58) 0%, var(--v-surface-solid) 75%)',
+            'linear-gradient(180deg, rgba(48, 48, 48, 0.72) 0%, rgba(18, 18, 18, 0.96) 100%)',
         }}
       >
-        <div style={{ width: 196, maxWidth: '100%', borderRadius: 16, overflow: 'hidden', flexShrink: 0, boxShadow: '0 16px 36px rgba(0,0,0,0.45)' }}>
-          <ArtworkImage src={activeCoverUrl} alt={`${album.title} cover`} eager style={{ width: '100%' }} />
+        <div style={{ display: 'flex', justifyContent: 'center' }}>
+          <div style={{ width: 208, maxWidth: '72vw', aspectRatio: '1 / 1', borderRadius: 8, overflow: 'hidden', boxShadow: '0 18px 44px rgba(0,0,0,0.55)' }}>
+            <ArtworkImage src={activeCoverUrl} alt={`${album.title} cover`} eager style={{ width: '100%', height: '100%' }} />
+          </div>
         </div>
 
-        <div style={{ flex: 1, minWidth: 220, display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <span style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.1em', color: 'var(--v-accent-soft)' }}>
-            {album.albumType} • {album.language}
-          </span>
-          <h1 style={{ fontSize: 'clamp(24px, 3.6vw, 36px)', fontWeight: 700, letterSpacing: '-0.02em', color: 'var(--v-text-primary)' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <h1 style={{ fontSize: 'clamp(22px, 4vw, 34px)', fontWeight: 700, letterSpacing: '-0.02em', color: 'var(--v-text-primary)' }}>
             {album.title}
           </h1>
-          <div style={{ fontSize: 13, color: 'var(--v-text-secondary)' }}>
-            <Link to={`/artist/${album.artistId}`} style={{ fontWeight: 600, color: 'var(--v-text-primary)' }}>
+          <div style={{ fontSize: 13.5, color: 'var(--v-text-secondary)' }}>
+            <Link to={`/artist/${album.artistId}`} style={{ fontWeight: 700, color: 'var(--v-text-primary)' }}>
               {album.artistName}
             </Link>
-            <span> • {album.releaseYear} • {tracks.length} tracks • {formatTotalCollectionDuration(totalSec)}</span>
+            <span> • {album.albumType} • {album.releaseYear} • {tracks.length} songs</span>
           </div>
-          <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', maxWidth: 620 }}>{album.description}</p>
+          <div style={{ fontSize: 12, color: 'var(--v-text-muted)' }}>
+            {formatTotalCollectionDuration(totalSec)} • {playableCount > 0 ? `${playableCount} Playable` : 'Metadata Catalogue'}
+          </div>
 
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>
             {availableQualities.map((q) => (
               <span key={q} className="v-badge">{q}</span>
             ))}
-            <span className="v-badge">
-              {playableCount > 0 ? `${playableCount} Playable Asset${playableCount === 1 ? '' : 's'}` : 'Metadata Catalogue'}
-            </span>
           </div>
 
           {resolvedArtwork && (
@@ -138,47 +135,54 @@ export function AlbumDetailPage() {
               Artwork Source: {resolvedArtwork.attribution}
             </div>
           )}
+        </div>
 
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 4 }}>
-            {tracks[0] && (
-              <button
-                type="button"
-                className="v-btn v-btn--primary"
-                onClick={() => playTrack(tracks[0].id, tracks.map((t) => t.id))}
-              >
-                <Play size={16} fill="currentColor" /> Play
-              </button>
-            )}
-            <button type="button" className="v-btn v-btn--secondary" onClick={handleShuffle}>
-              <Shuffle size={15} /> Shuffle
-            </button>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
             <button
               type="button"
               className="v-btn v-btn--secondary"
+              style={{ minHeight: 36, padding: '0 14px', fontSize: 12.5 }}
               aria-pressed={isSaved}
               onClick={() => toggleSaveAlbum(album.id, album.title)}
             >
-              {isSaved ? <Check size={15} /> : <Bookmark size={15} />}
+              {isSaved ? <Check size={14} /> : <Bookmark size={14} />}
               <span>{isSaved ? 'Saved' : 'Save'}</span>
             </button>
             <button
               type="button"
               className="v-btn v-btn--secondary"
+              style={{ minHeight: 36, padding: '0 14px', fontSize: 12.5 }}
               disabled={lookingUpArt}
               onClick={() => void handleLookupArtwork()}
             >
-              <Image size={15} /> {lookingUpArt ? 'Checking CAA...' : 'Cover Art Archive'}
+              <Image size={14} /> {lookingUpArt ? 'Checking CAA...' : 'Cover Art Archive'}
             </button>
-            <button type="button" className="v-icon-btn" aria-label="Share album" onClick={handleShare}>
-              <Share2 size={16} />
+            <button type="button" className="v-icon-btn v-icon-btn--plain" aria-label="Share album" onClick={handleShare}>
+              <Share2 size={18} />
             </button>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <button type="button" className="v-icon-btn v-icon-btn--plain" aria-label="Shuffle album" onClick={handleShuffle}>
+              <Shuffle size={20} color="var(--v-accent)" />
+            </button>
+            {tracks[0] && (
+              <button
+                type="button"
+                className="sp-play-fab"
+                aria-label="Play"
+                onClick={() => playTrack(tracks[0].id, tracks.map((t) => t.id))}
+              >
+                <Play size={22} fill="currentColor" style={{ marginLeft: 2 }} />
+              </button>
+            )}
           </div>
         </div>
       </header>
 
       <section>
-        <h2 className="v-section-head__title" style={{ marginBottom: 12 }}>Tracklist</h2>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
           {tracks.map((t, i) => (
             <TrackRow key={t.id} track={t} index={i} queueIds={tracks.map((x) => x.id)} showAlbum={false} />
           ))}
@@ -187,10 +191,10 @@ export function AlbumDetailPage() {
 
       {related.length > 0 && (
         <section>
-          <h2 className="v-section-head__title" style={{ marginBottom: 12 }}>Related Releases</h2>
-          <div className="v-media-grid">
+          <h2 className="sp-section-head__title" style={{ fontSize: 18, marginBottom: 12 }}>More releases</h2>
+          <div className="sp-carousel">
             {related.map((rel) => (
-              <AlbumCard key={rel.id} album={rel} />
+              <AlbumCard key={rel.id} album={rel} compact />
             ))}
           </div>
         </section>

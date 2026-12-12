@@ -1,4 +1,4 @@
-import { Bell, Search } from 'lucide-react';
+import { Bell, Search, Settings, SlidersHorizontal } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAppState } from '../../context/AppStateContext';
@@ -17,8 +17,8 @@ export function HomeHeader() {
         alignItems: 'center',
         justifyContent: 'space-between',
         gap: 12,
-        paddingTop: 'calc(12px + env(safe-area-inset-top, 0px))',
-        marginBottom: 16,
+        paddingTop: 'calc(8px + env(safe-area-inset-top, 0px))',
+        marginBottom: 4,
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
@@ -27,12 +27,12 @@ export function HomeHeader() {
           onClick={() => navigate('/profile')}
           aria-label={`Open ${profile.displayName}'s profile`}
           style={{
-            width: 42,
-            height: 42,
+            width: 36,
+            height: 36,
             borderRadius: '50%',
             overflow: 'hidden',
-            border: '1.5px solid var(--v-border-strong)',
             flexShrink: 0,
+            backgroundColor: '#282828',
           }}
         >
           <ArtworkImage
@@ -46,9 +46,10 @@ export function HomeHeader() {
         <div style={{ minWidth: 0 }}>
           <h1
             style={{
-              fontSize: 18,
-              fontWeight: 500,
-              letterSpacing: '-0.015em',
+              fontSize: 22,
+              fontWeight: 700,
+              letterSpacing: '-0.025em',
+              lineHeight: 1.15,
               whiteSpace: 'nowrap',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
@@ -57,35 +58,44 @@ export function HomeHeader() {
             Hi, {profile.displayName}
           </h1>
           {settings.general.demoOfflineMode && (
-            <span style={{ fontSize: 11, color: 'var(--v-warning)' }}>Offline demonstration mode</span>
+            <span style={{ fontSize: 11, color: 'var(--v-warning)' }}>Offline mode active</span>
           )}
         </div>
       </div>
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
         <button
           type="button"
-          className="v-icon-btn v-hide-mobile"
+          className="v-icon-btn v-icon-btn--plain v-hide-mobile"
           aria-label="Search music"
           onClick={() => navigate('/search')}
-          style={{ width: 42, height: 42, minWidth: 42, minHeight: 42 }}
+          style={{ width: 40, height: 40, minWidth: 40, minHeight: 40 }}
         >
-          <Search size={18} />
+          <Search size={19} />
         </button>
         <button
           type="button"
-          className="v-icon-btn"
+          className="v-icon-btn v-icon-btn--plain"
+          aria-label="Audio Centre and Equalizer"
+          onClick={() => navigate('/audio')}
+          style={{ width: 40, height: 40, minWidth: 40, minHeight: 40 }}
+        >
+          <SlidersHorizontal size={19} />
+        </button>
+        <button
+          type="button"
+          className="v-icon-btn v-icon-btn--plain"
           aria-label="Activity and notifications"
           onClick={() => setNotifOpen(true)}
-          style={{ width: 42, height: 42, minWidth: 42, minHeight: 42, position: 'relative' }}
+          style={{ width: 40, height: 40, minWidth: 40, minHeight: 40, position: 'relative' }}
         >
-          <Bell size={18} />
+          <Bell size={19} />
           <span
             aria-hidden="true"
             style={{
               position: 'absolute',
-              top: 10,
-              right: 11,
+              top: 9,
+              right: 10,
               width: 6,
               height: 6,
               borderRadius: '50%',
@@ -93,30 +103,37 @@ export function HomeHeader() {
             }}
           />
         </button>
+        <button
+          type="button"
+          className="v-icon-btn v-icon-btn--plain"
+          aria-label="Open Settings"
+          onClick={() => navigate('/settings')}
+          style={{ width: 40, height: 40, minWidth: 40, minHeight: 40 }}
+        >
+          <Settings size={19} />
+        </button>
       </div>
 
-      <DialogModal open={notifOpen} onClose={() => setNotifOpen(false)} title="Listening Activity">
+      <DialogModal open={notifOpen} onClose={() => setNotifOpen(false)} title="What's New">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div className="v-card" style={{ padding: 14 }}>
-            <div style={{ fontSize: 14, fontWeight: 600 }}>New Audiophile Demo Release</div>
-            <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', marginTop: 4 }}>
-              Kabir Mehta — Analog Voltage (24-bit / 96 kHz demo profile) is available in New Releases.
+            <div style={{ fontSize: 13.5, fontWeight: 700 }}>Catalogue &amp; Audio Engine Ready</div>
+            <p style={{ fontSize: 12.5, color: 'var(--v-text-secondary)', marginTop: 4 }}>
+              Import lossless local FLAC/WAV files, acquire open-license recordings, or inspect real-time 10-band EQ &amp; DSP output.
             </p>
           </div>
-          <div className="v-card" style={{ padding: 14 }}>
-            <div style={{ fontSize: 14, fontWeight: 600 }}>Local Music Browser Access</div>
-            <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', marginTop: 4 }}>
-              You can load MP3, FLAC, WAV, AAC, or Opus files from your device in Library → Local Music.
-            </p>
-          </div>
-          <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingTop: 6 }}>
-            <span style={{ fontSize: 13, color: 'var(--v-text-secondary)' }}>Simulate Offline Mode</span>
-            <input
-              type="checkbox"
-              checked={settings.general.demoOfflineMode}
-              onChange={(e) => updateSettings('general', { demoOfflineMode: e.target.checked })}
-            />
-          </label>
+          {settings.general.demoOfflineMode && (
+            <button
+              type="button"
+              className="v-btn v-btn--primary"
+              onClick={() => {
+                updateSettings('general', { demoOfflineMode: false });
+                setNotifOpen(false);
+              }}
+            >
+              Disable Offline Mode
+            </button>
+          )}
         </div>
       </DialogModal>
     </header>

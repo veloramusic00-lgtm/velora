@@ -31,70 +31,78 @@ export function ArtistDetailPage() {
   const relatedArtists = artistPool.filter((a) => artist.relatedArtistIds.includes(a.id));
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 26, paddingTop: 'calc(12px + env(safe-area-inset-top, 0px))' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 22, paddingTop: 'calc(4px + env(safe-area-inset-top, 0px))' }}>
       <header
-        className="v-card"
         style={{
-          padding: 24,
+          position: 'relative',
+          borderRadius: 16,
+          overflow: 'hidden',
+          minHeight: 260,
           display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          gap: 24,
-          background:
-            'radial-gradient(circle at 20% 25%, rgba(196, 71, 77, 0.25), var(--v-surface-solid) 72%)',
+          flexDirection: 'column',
+          justifyContent: 'flex-end',
+          padding: '24px 18px 18px',
+          backgroundColor: '#181818',
         }}
       >
-        <div style={{ width: 156, height: 156, borderRadius: '50%', overflow: 'hidden', border: '2px solid var(--v-border-strong)', flexShrink: 0 }}>
-          <ArtworkImage src={artist.imageUrl} alt={artist.name} circular eager style={{ width: '100%', height: '100%' }} />
+        <div aria-hidden="true" style={{ position: 'absolute', inset: 0 }}>
+          <ArtworkImage src={artist.imageUrl} alt="" eager style={{ width: '100%', height: '100%' }} />
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              background:
+                'linear-gradient(180deg, rgba(18,18,18,0.12) 0%, rgba(18,18,18,0.68) 55%, #121212 100%)',
+            }}
+          />
         </div>
 
-        <div style={{ flex: 1, minWidth: 220, display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <span style={{ fontSize: 12, color: 'var(--v-accent-soft)', fontWeight: 600 }}>
-            {artist.origin} Artist • {artist.monthlyListenersLabel}
-            {artist.country ? ` • ${artist.country}` : ''}
-          </span>
-          <h1 style={{ fontSize: 'clamp(26px, 4vw, 40px)', fontWeight: 700, letterSpacing: '-0.02em' }}>
+        <div style={{ position: 'relative', zIndex: 2, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <h1 style={{ fontSize: 'clamp(30px, 6vw, 48px)', fontWeight: 800, letterSpacing: '-0.03em', color: '#ffffff', lineHeight: 1.05 }}>
             {artist.name}
           </h1>
-          <p style={{ fontSize: 14, color: 'var(--v-text-secondary)', lineHeight: 1.55, maxWidth: 640 }}>
+          <div style={{ fontSize: 13, color: 'var(--v-text-secondary)' }}>
+            {artist.origin} Artist • {artist.monthlyListenersLabel}
+            {artist.country ? ` • ${artist.country}` : ''}
+          </div>
+          <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', lineHeight: 1.45, maxWidth: 640 }}>
             {artist.bio}
           </p>
-          {artist.genres.length > 0 && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {artist.genres.map((g) => (
+
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: 4 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="v-btn v-btn--secondary"
+                style={{ minHeight: 36, padding: '0 16px', fontSize: 13, fontWeight: 700 }}
+                aria-pressed={isFollowing}
+                onClick={() => toggleFollowArtist(artist.id, artist.name)}
+              >
+                {isFollowing ? <Check size={15} /> : <UserPlus size={15} />}
+                <span>{isFollowing ? 'Following' : 'Follow'}</span>
+              </button>
+              {artist.genres.slice(0, 3).map((g) => (
                 <span key={g} className="v-badge">{g}</span>
               ))}
-              {artist.musicbrainzArtistId && (
-                <span className="v-badge">MBID: {artist.musicbrainzArtistId.slice(0, 8)}</span>
-              )}
             </div>
-          )}
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 4 }}>
+
             {popularTracks[0] && (
               <button
                 type="button"
-                className="v-btn v-btn--primary"
+                className="sp-play-fab"
+                aria-label="Play Artist"
                 onClick={() => playTrack(popularTracks[0].id, popularTracks.map((t) => t.id))}
               >
-                <Play size={16} fill="currentColor" /> Play Artist
+                <Play size={22} fill="currentColor" style={{ marginLeft: 2 }} />
               </button>
             )}
-            <button
-              type="button"
-              className="v-btn v-btn--secondary"
-              aria-pressed={isFollowing}
-              onClick={() => toggleFollowArtist(artist.id, artist.name)}
-            >
-              {isFollowing ? <Check size={16} /> : <UserPlus size={16} />}
-              <span>{isFollowing ? 'Following' : 'Follow'}</span>
-            </button>
           </div>
         </div>
       </header>
 
       <section>
-        <h2 className="v-section-head__title" style={{ marginBottom: 12 }}>Popular Tracks</h2>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <h2 className="sp-section-head__title" style={{ fontSize: 18, marginBottom: 10 }}>Popular</h2>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
           {popularTracks.map((t, i) => (
             <TrackRow key={t.id} track={t} index={i} queueIds={popularTracks.map((x) => x.id)} />
           ))}

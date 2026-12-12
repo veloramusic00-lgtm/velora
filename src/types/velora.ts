@@ -1,7 +1,7 @@
 import type { VerifiedTrackAudioProperties } from '../audio/types/audio.types';
 import type { MetadataVerificationStatus } from '../music/metadata/types/metadata.types';
 
-export type ThemeId = 'velora-crimson' | 'ember-glass';
+export type ThemeId = 'spotify-android' | 'velora-crimson' | 'ember-glass';
 
 export type QualityBadgeType =
   | 'MP3'

@@ -6,6 +6,7 @@ import {
   ListMusic,
   ListPlus,
   Play,
+  Share2,
   SkipForward,
   User,
 } from 'lucide-react';
@@ -13,9 +14,10 @@ import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAppState } from '../../context/AppStateContext';
 import { usePlayer } from '../../context/PlayerContext';
+import { ArtworkImage } from './ArtworkImage';
 
 export function ContextMenu() {
-  const { contextMenu, closeContextMenu, openAddToPlaylistModal } = useAppState();
+  const { contextMenu, closeContextMenu, openAddToPlaylistModal, notify } = useAppState();
   const { playTrack, playNext, addToQueue, isLiked, toggleLike, setAudioInfoOpen, startDemoDownload } =
     usePlayer();
   const navigate = useNavigate();
@@ -44,30 +46,122 @@ export function ContextMenu() {
 
   const { track, x, y } = contextMenu;
   const liked = isLiked(track.id);
+  const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 768;
 
   const clampedLeft =
-    typeof window !== 'undefined' ? Math.min(Math.max(12, x), window.innerWidth - 236) : x;
+    typeof window !== 'undefined' ? Math.min(Math.max(12, x), window.innerWidth - 246) : x;
   const clampedTop =
-    typeof window !== 'undefined' ? Math.min(Math.max(12, y), window.innerHeight - 350) : y;
+    typeof window !== 'undefined' ? Math.min(Math.max(12, y), window.innerHeight - 380) : y;
 
   const runAction = (fn: () => void) => {
     fn();
     closeContextMenu();
   };
 
+  const actions = [
+    { label: 'Play Now', icon: Play, onClick: () => playTrack(track.id) },
+    { label: 'Play Next', icon: SkipForward, onClick: () => playNext(track.id) },
+    { label: 'Add to Queue', icon: ListPlus, onClick: () => addToQueue(track.id) },
+    {
+      label: liked ? 'Remove Favourite' : 'Add to Favourites',
+      icon: Heart,
+      onClick: () => toggleLike(track.id),
+    },
+    { label: 'Add to Playlist', icon: ListMusic, onClick: () => openAddToPlaylistModal(track) },
+    { label: 'View Album', icon: Disc3, onClick: () => navigate(`/album/${track.albumId}`) },
+    { label: 'View Artist', icon: User, onClick: () => navigate(`/artist/${track.artistId}`) },
+    {
+      label: 'Share Track',
+      icon: Share2,
+      onClick: () => {
+        void navigator.clipboard?.writeText(`${window.location.origin}/track/${track.id}`);
+        notify('Track link copied to clipboard');
+      },
+    },
+    {
+      label: 'Audio Information',
+      icon: Info,
+      onClick: () => {
+        playTrack(track.id);
+        setAudioInfoOpen(true);
+      },
+    },
+    { label: 'Save Offline Demo', icon: Download, onClick: () => startDemoDownload(track.id) },
+  ];
+
+  if (isMobileViewport) {
+    return (
+      <div
+        className="sp-sheet-backdrop"
+        role="presentation"
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget) closeContextMenu();
+        }}
+      >
+        <div
+          ref={menuRef}
+          role="menu"
+          aria-label={`Actions for ${track.title}`}
+          className="sp-sheet"
+        >
+          <div className="sp-sheet__handle" aria-hidden="true" />
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 12,
+              padding: '10px 18px 14px',
+              borderBottom: '1px solid var(--v-divider)',
+            }}
+          >
+            <div style={{ width: 46, height: 46, borderRadius: 4, overflow: 'hidden', flexShrink: 0 }}>
+              <ArtworkImage src={track.artworkUrl} alt={track.title} style={{ width: '100%', height: '100%' }} />
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 15, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {track.title}
+              </div>
+              <div style={{ fontSize: 12.5, color: 'var(--v-text-secondary)' }}>{track.artistName}</div>
+            </div>
+          </div>
+
+          <div style={{ overflowY: 'auto', padding: '4px 0 8px' }}>
+            {actions.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.label}
+                  type="button"
+                  role="menuitem"
+                  className="sp-sheet__item"
+                  onClick={() => runAction(item.onClick)}
+                >
+                  <Icon size={18} aria-hidden="true" style={{ color: 'var(--v-text-secondary)' }} />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       ref={menuRef}
       role="menu"
       aria-label={`Actions for ${track.title}`}
-      className="v-glass v-glass--strong"
       style={{
         position: 'fixed',
         top: clampedTop,
         left: clampedLeft,
-        width: 224,
+        width: 236,
         zIndex: 1200,
-        borderRadius: 16,
+        borderRadius: 12,
+        backgroundColor: '#282828',
+        border: '1px solid rgba(255,255,255,0.1)',
+        boxShadow: '0 16px 40px rgba(0,0,0,0.58)',
         padding: 6,
         display: 'flex',
         flexDirection: 'column',
@@ -87,42 +181,19 @@ export function ContextMenu() {
         <div style={{ fontSize: 11, color: 'var(--v-text-muted)' }}>{track.artistName}</div>
       </div>
 
-      {[
-        { label: 'Play Now', icon: Play, onClick: () => playTrack(track.id) },
-        { label: 'Play Next', icon: SkipForward, onClick: () => playNext(track.id) },
-        { label: 'Add to Queue', icon: ListPlus, onClick: () => addToQueue(track.id) },
-        {
-          label: liked ? 'Remove Favourite' : 'Add to Favourites',
-          icon: Heart,
-          onClick: () => toggleLike(track.id),
-        },
-        { label: 'Add to Playlist', icon: ListMusic, onClick: () => openAddToPlaylistModal(track) },
-        { label: 'Open Album', icon: Disc3, onClick: () => navigate(`/album/${track.albumId}`) },
-        { label: 'Open Artist', icon: User, onClick: () => navigate(`/artist/${track.artistId}`) },
-        {
-          label: 'Audio Information',
-          icon: Info,
-          onClick: () => {
-            playTrack(track.id);
-            setAudioInfoOpen(true);
-          },
-        },
-        { label: 'Demo Cache Track', icon: Download, onClick: () => startDemoDownload(track.id) },
-      ].map((item) => {
+      {actions.map((item) => {
         const Icon = item.icon;
         return (
           <button
             key={item.label}
             type="button"
             role="menuitem"
-            className="v-btn v-btn--ghost"
+            className="sp-sheet__item"
             style={{
-              width: '100%',
-              justifyContent: 'flex-start',
               minHeight: 36,
               padding: '0 10px',
               fontSize: 13,
-              borderRadius: 10,
+              borderRadius: 8,
             }}
             onClick={() => runAction(item.onClick)}
           >

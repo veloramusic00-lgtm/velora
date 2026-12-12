@@ -1,29 +1,36 @@
 import {
-  ChevronLeft,
+  ChevronDown,
   Headphones,
   Heart,
   Info,
   ListMusic,
+  Loader2,
   Mic2,
   MoreVertical,
+  Pause,
+  Play,
   Repeat,
   Repeat1,
+  Share2,
   Shuffle,
+  SkipBack,
+  SkipForward,
   SlidersHorizontal,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type TouchEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { PLAYBACK_SPEED_STEPS } from '../../audio/playback/PlaybackEnhancements';
+import { useAppState } from '../../context/AppStateContext';
 import { usePlayer } from '../../context/PlayerContext';
+import { formatDuration } from '../../utils/format';
 import { SpectrumVisualizer } from '../audio/SpectrumVisualizer';
+import { ProgressSlider } from '../spotify-ui/ProgressSlider';
+import { ArtworkImage } from '../ui/ArtworkImage';
 import { QualityBadge } from '../ui/QualityBadge';
-import { CircularArtwork } from './CircularArtwork';
-import { PlaybackControls } from './PlaybackControls';
-import { PlaybackOrbit } from './PlaybackOrbit';
-import { WaveformProgress } from './WaveformProgress';
 
 export function NowPlayingOverlay() {
   const navigate = useNavigate();
+  const { notify } = useAppState();
   const {
     currentTrack,
     isPlaying,
@@ -32,21 +39,15 @@ export function NowPlayingOverlay() {
     playbackError,
     positionSec,
     durationSec,
-    volume,
-    muted,
     playbackRate,
     shuffle,
     repeat,
-    audioEnergy,
     isNowPlayingOpen,
     closeNowPlaying,
     togglePlayPause,
     nextTrack,
     prevTrack,
     seekTo,
-    skipBy,
-    setVolume,
-    toggleMute,
     setPlaybackRate,
     toggleShuffle,
     cycleRepeat,
@@ -64,6 +65,7 @@ export function NowPlayingOverlay() {
   } = usePlayer();
 
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [showDspStrip, setShowDspStrip] = useState(false);
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
@@ -82,7 +84,7 @@ export function NowPlayingOverlay() {
 
   const liked = isLiked(currentTrack.id);
   const safeDur = Math.max(1, durationSec);
-  const progressRatio = positionSec / safeDur;
+  const busy = isLoadingAudio || isBuffering;
 
   const handleTouchStart = (e: TouchEvent<HTMLDivElement>) => {
     const t = e.touches[0];
@@ -97,12 +99,29 @@ export function NowPlayingOverlay() {
     const dx = t.clientX - start.x;
     const dy = t.clientY - start.y;
 
-    if (Math.abs(dy) > 78 && Math.abs(dy) > Math.abs(dx) * 1.5) {
+    if (Math.abs(dy) > 84 && Math.abs(dy) > Math.abs(dx) * 1.5) {
       if (dy > 0) closeNowPlaying();
       else setQueueOpen(true);
     } else if (Math.abs(dx) > 68 && Math.abs(dx) > Math.abs(dy) * 1.6) {
       if (dx < 0) nextTrack();
       else prevTrack();
+    }
+  };
+
+  const handleShareTrack = async () => {
+    const url = `${window.location.origin}/track/${currentTrack.id}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({
+          title: `${currentTrack.title} — ${currentTrack.artistName}`,
+          url,
+        });
+        return;
+      }
+      await navigator.clipboard.writeText(url);
+      notify('Track link copied to clipboard');
+    } catch {
+      notify('Unable to share track right now');
     }
   };
 
@@ -115,13 +134,13 @@ export function NowPlayingOverlay() {
         position: 'fixed',
         inset: 0,
         zIndex: 200,
-        backgroundColor: 'var(--v-bg)',
+        backgroundColor: '#121212',
         overflowY: 'auto',
         display: 'flex',
         flexDirection: 'column',
       }}
     >
-      {/* Full-bleed blurred album artwork atmospheric backdrop */}
+      {/* Dynamic Spotify Android Artwork Gradient Backdrop */}
       <div
         aria-hidden="true"
         style={{
@@ -139,9 +158,9 @@ export function NowPlayingOverlay() {
             width: '100%',
             height: '100%',
             objectFit: 'cover',
-            filter: 'blur(18px) saturate(135%)',
-            transform: 'scale(1.08)',
-            opacity: 0.62,
+            filter: 'blur(42px) saturate(140%)',
+            transform: 'scale(1.16)',
+            opacity: 0.45,
           }}
         />
         <div
@@ -149,12 +168,12 @@ export function NowPlayingOverlay() {
             position: 'absolute',
             inset: 0,
             background:
-              'linear-gradient(180deg, rgba(24, 10, 14, 0.56) 0%, rgba(44, 12, 20, 0.36) 44%, rgba(16, 8, 11, 0.92) 100%)',
+              'linear-gradient(180deg, rgba(24, 24, 24, 0.42) 0%, rgba(18, 18, 18, 0.84) 62%, #121212 100%)',
           }}
         />
       </div>
 
-      {/* Main Content Container */}
+      {/* Main Container */}
       <div
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
@@ -163,61 +182,94 @@ export function NowPlayingOverlay() {
           zIndex: 2,
           flex: 1,
           width: '100%',
-          maxWidth: 1120,
+          maxWidth: 520,
           margin: '0 auto',
           padding:
-            'calc(14px + env(safe-area-inset-top, 0px)) 20px calc(24px + env(safe-area-inset-bottom, 0px))',
+            'calc(14px + env(safe-area-inset-top, 0px)) 22px calc(22px + env(safe-area-inset-bottom, 0px))',
           display: 'flex',
           flexDirection: 'column',
           justifyContent: 'space-between',
           gap: 16,
         }}
       >
-        {/* Top Bar matching Phone 3 */}
+        {/* Top Bar */}
         <header
           style={{
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
             position: 'relative',
+            gap: 12,
           }}
         >
           <button
             type="button"
-            className="v-icon-btn v-glass"
+            className="v-icon-btn v-icon-btn--plain"
             aria-label="Minimise Now Playing"
             onClick={closeNowPlaying}
-            style={{ width: 42, height: 42, minWidth: 42, minHeight: 42 }}
+            style={{ width: 42, height: 42, minWidth: 42, minHeight: 42, color: '#ffffff' }}
           >
-            <ChevronLeft size={20} />
+            <ChevronDown size={26} />
           </button>
 
-          <span style={{ fontSize: 16, fontWeight: 500, letterSpacing: '-0.01em' }}>Playing</span>
+          <div style={{ textAlign: 'center', minWidth: 0, flex: 1 }}>
+            <div
+              style={{
+                fontSize: 10,
+                fontWeight: 600,
+                letterSpacing: '0.1em',
+                textTransform: 'uppercase',
+                color: 'var(--v-text-secondary)',
+              }}
+            >
+              PLAYING FROM ALBUM
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                closeNowPlaying();
+                navigate(`/album/${currentTrack.albumId}`);
+              }}
+              style={{
+                fontSize: 13,
+                fontWeight: 700,
+                color: '#ffffff',
+                maxWidth: '100%',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              {currentTrack.albumTitle}
+            </button>
+          </div>
 
           <div style={{ position: 'relative' }}>
             <button
               type="button"
-              className="v-icon-btn v-glass"
+              className="v-icon-btn v-icon-btn--plain"
               aria-label="More playback options"
               aria-expanded={moreMenuOpen}
               onClick={() => setMoreMenuOpen((o) => !o)}
-              style={{ width: 42, height: 42, minWidth: 42, minHeight: 42 }}
+              style={{ width: 42, height: 42, minWidth: 42, minHeight: 42, color: '#ffffff' }}
             >
-              <MoreVertical size={18} />
+              <MoreVertical size={20} />
             </button>
 
             {moreMenuOpen && (
               <div
                 role="menu"
-                className="v-glass v-glass--strong"
                 style={{
                   position: 'absolute',
                   right: 0,
-                  top: 48,
-                  width: 224,
-                  borderRadius: 16,
+                  top: 46,
+                  width: 236,
+                  borderRadius: 12,
+                  backgroundColor: '#282828',
+                  border: '1px solid rgba(255,255,255,0.1)',
+                  boxShadow: '0 16px 40px rgba(0,0,0,0.6)',
                   padding: 6,
-                  zIndex: 20,
+                  zIndex: 25,
                   display: 'flex',
                   flexDirection: 'column',
                   gap: 2,
@@ -226,195 +278,118 @@ export function NowPlayingOverlay() {
                 <button
                   type="button"
                   role="menuitem"
-                  className="v-btn v-btn--ghost"
-                  style={{ justifyContent: 'flex-start', minHeight: 38, borderRadius: 10, padding: '0 10px' }}
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    setQueueOpen(true);
-                  }}
-                >
-                  <ListMusic size={15} /> Playback Queue
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="v-btn v-btn--ghost"
-                  style={{ justifyContent: 'flex-start', minHeight: 38, borderRadius: 10, padding: '0 10px' }}
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    setLyricsOpen(true);
-                  }}
-                >
-                  <Mic2 size={15} /> Lyrics
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="v-btn v-btn--ghost"
-                  style={{ justifyContent: 'flex-start', minHeight: 38, borderRadius: 10, padding: '0 10px' }}
+                  className="sp-sheet__item"
+                  style={{ minHeight: 40, padding: '8px 12px', fontSize: 13.5, borderRadius: 8 }}
                   onClick={() => {
                     setMoreMenuOpen(false);
                     setAudioInfoOpen(true);
                   }}
                 >
-                  <Info size={15} /> Audio Information
+                  <Info size={16} /> Audio Quality Details
                 </button>
                 <button
                   type="button"
                   role="menuitem"
-                  className="v-btn v-btn--ghost"
-                  style={{ justifyContent: 'flex-start', minHeight: 38, borderRadius: 10, padding: '0 10px' }}
+                  className="sp-sheet__item"
+                  style={{ minHeight: 40, padding: '8px 12px', fontSize: 13.5, borderRadius: 8 }}
                   onClick={() => {
                     setMoreMenuOpen(false);
                     closeNowPlaying();
                     navigate('/audio');
                   }}
                 >
-                  <SlidersHorizontal size={15} /> Equalizer & DAC
+                  <SlidersHorizontal size={16} /> Equalizer &amp; DSP
                 </button>
                 <button
                   type="button"
                   role="menuitem"
-                  className="v-btn v-btn--ghost"
-                  style={{ justifyContent: 'flex-start', minHeight: 38, borderRadius: 10, padding: '0 10px' }}
+                  className="sp-sheet__item"
+                  style={{ minHeight: 40, padding: '8px 12px', fontSize: 13.5, borderRadius: 8 }}
                   onClick={() => {
-                    toggleShuffle();
+                    setShowDspStrip((s) => !s);
                     setMoreMenuOpen(false);
                   }}
                 >
-                  <Shuffle size={15} /> Shuffle: {shuffle ? 'On' : 'Off'}
+                  <SlidersHorizontal size={16} /> {showDspStrip ? 'Hide' : 'Show'} Spectrum &amp; A–B
                 </button>
                 <button
                   type="button"
                   role="menuitem"
-                  className="v-btn v-btn--ghost"
-                  style={{ justifyContent: 'flex-start', minHeight: 38, borderRadius: 10, padding: '0 10px' }}
+                  className="sp-sheet__item"
+                  style={{ minHeight: 40, padding: '8px 12px', fontSize: 13.5, borderRadius: 8 }}
                   onClick={() => {
-                    cycleRepeat();
+                    const steps: readonly number[] = PLAYBACK_SPEED_STEPS;
+                    const next = steps[(steps.indexOf(playbackRate) + 1) % steps.length];
+                    setPlaybackRate(next);
                     setMoreMenuOpen(false);
                   }}
                 >
-                  {repeat === 'one' ? <Repeat1 size={15} /> : <Repeat size={15} />} Repeat: {repeat}
+                  <Play size={16} /> Speed: {playbackRate}x
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="sp-sheet__item"
+                  style={{ minHeight: 40, padding: '8px 12px', fontSize: 13.5, borderRadius: 8 }}
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    closeNowPlaying();
+                    navigate(`/track/${currentTrack.id}`);
+                  }}
+                >
+                  <Info size={16} /> View Track Page
                 </button>
               </div>
             )}
           </div>
         </header>
 
-        {/* Responsive Core Layout: Vertical on Mobile (Phone 3), Two-Region on Desktop */}
-        <div className="v-nowplaying-grid">
-          {/* Circular Artwork & Concentric Orbit */}
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-            <PlaybackOrbit
-              progressRatio={progressRatio}
-              volume={volume}
-              muted={muted}
-              isPlaying={isPlaying}
-              audioEnergy={audioEnergy}
-              onToggleMute={toggleMute}
-              onVolumeUp={() => setVolume(Math.min(1, volume + 0.12))}
-              size={204}
-            >
-              <CircularArtwork
-                src={currentTrack.artworkUrl}
-                alt={`${currentTrack.albumTitle} circular cover art`}
-                size={204}
-                isPlaying={isPlaying}
-              />
-            </PlaybackOrbit>
-          </div>
-
-          {/* Unified Frosted Glass Player Card matching Phone 3 */}
-          <section
-            aria-label="Track controls"
-            className="v-glass"
+        {/* Centered Large Square Artwork */}
+        <div style={{ display: 'flex', justifyContent: 'center', padding: '4px 0' }}>
+          <div
             style={{
               width: '100%',
-              maxWidth: 420,
-              margin: '0 auto',
-              borderRadius: 26,
-              padding: '20px 20px 18px',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 16,
-              background:
-                'linear-gradient(180deg, rgba(72, 34, 38, 0.56) 0%, rgba(30, 14, 18, 0.84) 100%)',
+              maxWidth: 356,
+              aspectRatio: '1 / 1',
+              borderRadius: 10,
+              overflow: 'hidden',
+              boxShadow: '0 20px 52px rgba(0, 0, 0, 0.58)',
+              backgroundColor: '#181818',
             }}
           >
-            {/* Artist + Title + Heart */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-              <div style={{ minWidth: 0, flex: 1 }}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    closeNowPlaying();
-                    navigate(`/artist/${currentTrack.artistId}`);
-                  }}
-                  style={{
-                    fontSize: 12,
-                    color: 'var(--v-text-secondary)',
-                    display: 'block',
-                    marginBottom: 2,
-                  }}
-                >
-                  By {currentTrack.artistName}
-                </button>
-                <h1
-                  style={{
-                    fontSize: 19,
-                    fontWeight: 600,
-                    letterSpacing: '-0.015em',
-                    color: '#ffffff',
-                    lineHeight: 1.25,
-                    display: '-webkit-box',
-                    WebkitLineClamp: 2,
-                    WebkitBoxOrient: 'vertical',
-                    overflow: 'hidden',
-                  }}
-                >
-                  {currentTrack.title}
-                </h1>
-              </div>
-
-              <button
-                type="button"
-                className="v-icon-btn"
-                aria-label={liked ? 'Remove from favourites' : 'Add to favourites'}
-                aria-pressed={liked}
-                onClick={() => toggleLike(currentTrack.id)}
-                style={{ width: 44, height: 44 }}
-              >
-                <Heart
-                  size={18}
-                  fill={liked ? 'var(--v-accent)' : 'none'}
-                  color={liked ? 'var(--v-accent)' : 'currentColor'}
-                />
-              </button>
-            </div>
-
-            {/* Waveform Progress + Optional Live Spectrum */}
-            <WaveformProgress
-              peaks={currentTrack.waveformPeaks}
-              positionSec={positionSec}
-              durationSec={safeDur}
-              onSeek={seekTo}
-              isDemonstration={currentTrack.audioMetadata.isDemonstration}
-              abLoop={abLoop}
+            <ArtworkImage
+              src={currentTrack.artworkUrl}
+              alt={`${currentTrack.albumTitle} cover art`}
+              eager
+              style={{ width: '100%', height: '100%' }}
             />
+          </div>
+        </div>
 
+        {/* Optional Audiophile Spectrum & A-B Loop Strip */}
+        {showDspStrip && (
+          <div
+            style={{
+              padding: '10px 12px',
+              borderRadius: 12,
+              backgroundColor: 'rgba(255,255,255,0.06)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+            }}
+          >
             <SpectrumVisualizer
               config={visualizationConfig}
               isPlaying={isPlaying}
-              height={46}
+              height={42}
               barCount={36}
             />
-
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <div style={{ display: 'flex', gap: 6 }}>
                 <button
                   type="button"
                   className={`v-pill ${abLoop.pointASec !== null ? 'v-pill--active' : ''}`}
-                  style={{ minHeight: 26, padding: '0 10px', fontSize: 11 }}
+                  style={{ minHeight: 28, padding: '0 10px', fontSize: 11 }}
                   onClick={setAbPointAAtCurrent}
                 >
                   Set A
@@ -422,7 +397,7 @@ export function NowPlayingOverlay() {
                 <button
                   type="button"
                   className={`v-pill ${abLoop.pointBSec !== null ? 'v-pill--active' : ''}`}
-                  style={{ minHeight: 26, padding: '0 10px', fontSize: 11 }}
+                  style={{ minHeight: 28, padding: '0 10px', fontSize: 11 }}
                   onClick={setAbPointBAtCurrent}
                 >
                   Set B
@@ -431,186 +406,284 @@ export function NowPlayingOverlay() {
                   <button
                     type="button"
                     className="v-pill"
-                    style={{ minHeight: 26, padding: '0 10px', fontSize: 11 }}
+                    style={{ minHeight: 28, padding: '0 10px', fontSize: 11 }}
                     onClick={clearAbLoopPoints}
                   >
                     Clear A–B
                   </button>
                 )}
               </div>
-              <button
-                type="button"
-                className="v-pill"
-                style={{ minHeight: 26, padding: '0 10px', fontSize: 11 }}
-                onClick={() => {
-                  closeNowPlaying();
-                  navigate('/audio');
-                }}
-              >
-                <SlidersHorizontal size={12} style={{ marginRight: 4 }} /> EQ &amp; DSP
-              </button>
+              <span className="tabular-nums" style={{ fontSize: 11, color: 'var(--v-text-secondary)' }}>
+                {playbackRate}x
+              </span>
             </div>
+          </div>
+        )}
 
-            {/* Playback notice banner (unavailable source / decode or network recovery) */}
-            {playbackError && (
-              <div
-                role="status"
-                className="v-glass"
+        {/* Track Title + Artist + Heart */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <h1
                 style={{
-                  padding: '8px 12px',
-                  borderRadius: 12,
-                  fontSize: 12,
-                  color: 'var(--v-warning)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 10,
+                  fontSize: 22,
+                  fontWeight: 700,
+                  letterSpacing: '-0.02em',
+                  color: '#ffffff',
+                  lineHeight: 1.2,
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
                 }}
               >
-                <span style={{ lineHeight: 1.35 }}>{playbackError.message}</span>
-                {playbackError.code === 'UNAVAILABLE_SOURCE' && (
+                {currentTrack.title}
+              </h1>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeNowPlaying();
+                    navigate(`/artist/${currentTrack.artistId}`);
+                  }}
+                  style={{
+                    fontSize: 15,
+                    color: 'var(--v-text-secondary)',
+                    fontWeight: 500,
+                    textAlign: 'left',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                  }}
+                >
+                  {currentTrack.artistName}
+                </button>
+                {currentTrack.audioMetadata.badges[0] && (
                   <button
                     type="button"
-                    className="v-pill v-pill--active"
-                    style={{ fontSize: 11, padding: '5px 10px', flexShrink: 0 }}
-                    onClick={() => {
-                      closeNowPlaying();
-                      navigate('/local-music');
-                    }}
+                    onClick={() => setAudioInfoOpen(true)}
+                    aria-label="View audio quality details"
                   >
-                    Local Music
+                    <QualityBadge badge={currentTrack.audioMetadata.badges[0]} />
                   </button>
                 )}
               </div>
-            )}
+            </div>
 
-            {/* Main 5-Button Transport Row */}
-            <PlaybackControls
-              isPlaying={isPlaying}
-              isLoading={isLoadingAudio || isBuffering}
-              onTogglePlay={togglePlayPause}
-              onPrev={prevTrack}
-              onNext={nextTrack}
-              onSkipBack10={() => skipBy(-10)}
-              onSkipForward10={() => skipBy(10)}
-            />
+            <button
+              type="button"
+              className="v-icon-btn v-icon-btn--plain"
+              aria-label={liked ? 'Remove from favourites' : 'Add to favourites'}
+              aria-pressed={liked}
+              onClick={() => toggleLike(currentTrack.id)}
+              style={{ width: 44, height: 44 }}
+            >
+              <Heart
+                size={24}
+                fill={liked ? 'var(--v-accent)' : 'none'}
+                color={liked ? 'var(--v-accent)' : '#ffffff'}
+              />
+            </button>
+          </div>
 
-            {/* Secondary Audiophile & Utility Row (visible on desktop; mobile uses the top-right ⋮ menu to match Phone 3 cleanly) */}
+          {playbackError && (
             <div
-              className="v-hide-mobile"
+              role="status"
               style={{
+                padding: '8px 12px',
+                borderRadius: 10,
+                backgroundColor: 'rgba(255, 164, 43, 0.14)',
+                border: '1px solid rgba(255, 164, 43, 0.35)',
+                fontSize: 12,
+                color: 'var(--v-warning)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                gap: 6,
-                paddingTop: 8,
-                borderTop: '1px solid var(--v-divider)',
+                gap: 10,
               }}
             >
+              <span>{playbackError.message}</span>
+              {playbackError.code === 'UNAVAILABLE_SOURCE' && (
+                <button
+                  type="button"
+                  className="v-pill v-pill--active"
+                  style={{ minHeight: 28, fontSize: 11, padding: '0 10px' }}
+                  onClick={() => {
+                    closeNowPlaying();
+                    navigate('/local-music');
+                  }}
+                >
+                  Local Music
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Seek Slider + Timestamps */}
+          <div>
+            <ProgressSlider
+              value={positionSec}
+              max={safeDur}
+              ariaLabel="Playback position"
+              onChange={seekTo}
+            />
+            <div
+              className="tabular-nums"
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                fontSize: 11.5,
+                color: 'var(--v-text-secondary)',
+                marginTop: 2,
+              }}
+            >
+              <span>{formatDuration(positionSec)}</span>
+              <span>-{formatDuration(Math.max(0, safeDur - positionSec))}</span>
+            </div>
+          </div>
+
+          {/* 5-Button Spotify Transport Row */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '4px 0',
+            }}
+          >
+            <button
+              type="button"
+              className="v-icon-btn v-icon-btn--plain"
+              aria-label="Toggle shuffle"
+              aria-pressed={shuffle}
+              onClick={toggleShuffle}
+              style={{
+                width: 44,
+                height: 44,
+                color: shuffle ? 'var(--v-accent)' : '#ffffff',
+                position: 'relative',
+              }}
+            >
+              <Shuffle size={20} />
+            </button>
+
+            <button
+              type="button"
+              className="v-icon-btn v-icon-btn--plain"
+              aria-label="Previous track"
+              onClick={prevTrack}
+              style={{ width: 48, height: 48, color: '#ffffff' }}
+            >
+              <SkipBack size={28} fill="currentColor" />
+            </button>
+
+            <button
+              type="button"
+              aria-label={busy ? 'Buffering' : isPlaying ? 'Pause' : 'Play'}
+              onClick={togglePlayPause}
+              style={{
+                width: 64,
+                height: 64,
+                borderRadius: '50%',
+                backgroundColor: '#ffffff',
+                color: '#000000',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+              }}
+            >
+              {busy ? (
+                <Loader2 size={26} className="animate-spin" />
+              ) : isPlaying ? (
+                <Pause size={26} fill="currentColor" />
+              ) : (
+                <Play size={26} fill="currentColor" style={{ marginLeft: 3 }} />
+              )}
+            </button>
+
+            <button
+              type="button"
+              className="v-icon-btn v-icon-btn--plain"
+              aria-label="Next track"
+              onClick={nextTrack}
+              style={{ width: 48, height: 48, color: '#ffffff' }}
+            >
+              <SkipForward size={28} fill="currentColor" />
+            </button>
+
+            <button
+              type="button"
+              className="v-icon-btn v-icon-btn--plain"
+              aria-label={`Repeat mode: ${repeat}`}
+              aria-pressed={repeat !== 'off'}
+              onClick={cycleRepeat}
+              style={{
+                width: 44,
+                height: 44,
+                color: repeat !== 'off' ? 'var(--v-accent)' : '#ffffff',
+              }}
+            >
+              {repeat === 'one' ? <Repeat1 size={20} /> : <Repeat size={20} />}
+            </button>
+          </div>
+
+          {/* Bottom Bar: Device, Share, Lyrics, Queue */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              paddingTop: 4,
+            }}
+          >
+            <button
+              type="button"
+              className="v-icon-btn v-icon-btn--plain"
+              aria-label={`Output device: ${activeOutputDevice.name}`}
+              onClick={() => {
+                closeNowPlaying();
+                navigate('/audio?tab=devices');
+              }}
+              style={{ width: 'auto', padding: '0 6px', gap: 6, color: 'var(--v-text-secondary)' }}
+            >
+              <Headphones size={18} />
+              <span style={{ fontSize: 12, maxWidth: 130, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {activeOutputDevice.name}
+              </span>
+            </button>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
               <button
                 type="button"
                 className="v-icon-btn v-icon-btn--plain"
-                style={{ width: 36, height: 36, minWidth: 36, minHeight: 36, color: shuffle ? 'var(--v-accent)' : 'var(--v-text-secondary)' }}
-                aria-label="Toggle shuffle"
-                aria-pressed={shuffle}
-                onClick={toggleShuffle}
+                aria-label="Share track"
+                onClick={handleShareTrack}
+                style={{ width: 40, height: 40, color: '#ffffff' }}
               >
-                <Shuffle size={15} />
+                <Share2 size={18} />
               </button>
-
               <button
                 type="button"
-                onClick={() => setAudioInfoOpen(true)}
-                aria-label="View audio quality details"
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                className="v-icon-btn v-icon-btn--plain"
+                aria-label="Open lyrics"
+                onClick={() => setLyricsOpen(true)}
+                style={{ width: 40, height: 40, color: '#ffffff' }}
               >
-                {currentTrack.audioMetadata.badges[0] && (
-                  <QualityBadge badge={currentTrack.audioMetadata.badges[0]} />
-                )}
-                <span style={{ fontSize: 11, color: 'var(--v-text-muted)' }}>
-                  {currentTrack.audioMetadata.sampleRate}
-                </span>
+                <Mic2 size={18} />
               </button>
-
               <button
                 type="button"
-                className="v-badge tabular-nums"
-                aria-label={`Cycle playback speed (currently ${playbackRate}x)`}
-                onClick={() => {
-                  const steps: readonly number[] = PLAYBACK_SPEED_STEPS;
-                  const next = steps[(steps.indexOf(playbackRate) + 1) % steps.length];
-                  setPlaybackRate(next);
-                }}
-                style={{ fontSize: 11, cursor: 'pointer' }}
+                className="v-icon-btn v-icon-btn--plain"
+                aria-label="Open playback queue"
+                onClick={() => setQueueOpen(true)}
+                style={{ width: 40, height: 40, color: '#ffffff' }}
               >
-                {playbackRate}x
+                <ListMusic size={18} />
               </button>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-                <button
-                  type="button"
-                  className="v-icon-btn v-icon-btn--plain"
-                  style={{ width: 36, height: 36, minWidth: 36, minHeight: 36 }}
-                  aria-label="Open lyrics"
-                  onClick={() => setLyricsOpen(true)}
-                >
-                  <Mic2 size={15} />
-                </button>
-                <button
-                  type="button"
-                  className="v-icon-btn v-icon-btn--plain"
-                  style={{ width: 36, height: 36, minWidth: 36, minHeight: 36 }}
-                  aria-label="Open playback queue"
-                  onClick={() => setQueueOpen(true)}
-                >
-                  <ListMusic size={15} />
-                </button>
-                <button
-                  type="button"
-                  className="v-icon-btn v-icon-btn--plain"
-                  style={{ width: 36, height: 36, minWidth: 36, minHeight: 36 }}
-                  aria-label={`Output device: ${activeOutputDevice.name}`}
-                  onClick={() => {
-                    closeNowPlaying();
-                    navigate('/audio?tab=devices');
-                  }}
-                >
-                  <Headphones size={15} />
-                </button>
-                <button
-                  type="button"
-                  className="v-icon-btn v-icon-btn--plain"
-                  style={{ width: 36, height: 36, minWidth: 36, minHeight: 36, color: repeat !== 'off' ? 'var(--v-accent)' : 'var(--v-text-secondary)' }}
-                  aria-label={`Cycle repeat (currently ${repeat})`}
-                  onClick={cycleRepeat}
-                >
-                  {repeat === 'one' ? <Repeat1 size={15} /> : <Repeat size={15} />}
-                </button>
-              </div>
             </div>
-          </section>
+          </div>
         </div>
       </div>
-
-      <style>{`
-        .v-nowplaying-grid {
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          justify-content: space-between;
-          gap: 12px;
-          flex: 1;
-        }
-        @media (min-width: 960px) {
-          .v-nowplaying-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            align-items: center;
-            gap: 40px;
-            padding: 24px 0;
-          }
-        }
-      `}</style>
     </div>
   );
 }

@@ -1,0 +1,95 @@
+/*
+ * VELORA Phase 07 — Spotify Android Design Tokens
+ * Default theme: spotify-android (near-black charcoal surfaces + VELORA emerald green accent)
+ * Alternate themes preserved in tokens.css: velora-crimson, ember-glass
+ */
+
+:root,
+[data-theme='spotify-android'] {
+  /* Core Spotify Android Dark Surfaces */
+  --v-bg: #121212;
+  --v-bg-secondary: #000000;
+  --v-bg-deep: #070707;
+  --v-burgundy-deep: #181818;
+  --v-burgundy-wash: #242424;
+  --v-sidebar-bg: #000000;
+  --v-surface: #181818;
+  --v-surface-solid: #181818;
+  --v-surface-card: #1a1a1a;
+  --v-surface-elevated: #282828;
+  --v-surface-hover: #2a2a2a;
+  --v-surface-pressed: #333333;
+  --v-popup-bg: #282828;
+  --v-tooltip-bg: #303030;
+
+  /* VELORA Emerald Accent (Spotify Android inspired) */
+  --v-accent: #1db954;
+  --v-accent-nav: #ffffff;
+  --v-accent-coral: #1db954;
+  --v-accent-waveform: #1ed760;
+  --v-accent-secondary: #1ed760;
+  --v-accent-soft: #1ed760;
+  --v-accent-hover: #1ed760;
+  --v-accent-pressed: #169c46;
+  --v-accent-surface: rgba(29, 185, 84, 0.16);
+  --v-accent-border: rgba(29, 185, 84, 0.48);
+  --v-orb-gradient: linear-gradient(135deg, #1ed760 0%, #1db954 100%);
+  --v-glow: rgba(29, 185, 84, 0.24);
+  --v-glow-soft: rgba(29, 185, 84, 0.16);
+  --v-glow-strong: rgba(30, 215, 96, 0.36);
+  --v-glow-inner: rgba(255, 255, 255, 0.18);
+  --v-glow-sheen: rgba(255, 255, 255, 0.24);
+  --v-glow-border: rgba(30, 215, 96, 0.58);
+
+  /* Typography Colors */
+  --v-text-primary: #ffffff;
+  --v-text-secondary: #b3b3b3;
+  --v-text-muted: #a7a7a7;
+  --v-text-disabled: #6a6a6a;
+
+  /* Borders & Hairlines */
+  --v-border: rgba(255, 255, 255, 0.08);
+  --v-border-strong: rgba(255, 255, 255, 0.18);
+  --v-divider: rgba(255, 255, 255, 0.07);
+
+  /* Elevated & Translucent Layers */
+  --v-glass-bg: rgba(18, 18, 18, 0.92);
+  --v-glass-strong: rgba(24, 24, 24, 0.96);
+  --v-glass-pill: rgba(255, 255, 255, 0.08);
+  --v-glass-border: rgba(255, 255, 255, 0.1);
+  --v-glass-inner: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --v-glass-shadow: 0 10px 30px rgba(0, 0, 0, 0.48);
+
+  /* Subtle Top Wash */
+  --v-atmosphere: linear-gradient(180deg, rgba(40, 40, 40, 0.38) 0%, rgba(18, 18, 18, 0) 260px);
+  --v-hero-overlay: linear-gradient(180deg, rgba(18, 18, 18, 0.1) 0%, rgba(18, 18, 18, 0.72) 60%, #121212 100%);
+
+  /* Semantic Status */
+  --v-success: #1ed760;
+  --v-warning: #ffa42b;
+  --v-error: #f15e6c;
+  --v-info: #509bf5;
+
+  /* Spotify Android Spacing & Layout Tokens */
+  --sp-screen-px: 16px;
+  --sp-section-gap: 24px;
+  --sp-grid-gap: 8px;
+  --sp-card-gap: 14px;
+  --sp-bottom-nav-h: 60px;
+  --sp-mini-player-h: 58px;
+  --sp-row-h: 56px;
+  --sp-sheet-radius: 16px;
+}
+
+/* Re-assert Spotify layout tokens across alternate themes */
+[data-theme='velora-crimson'],
+[data-theme='ember-glass'] {
+  --sp-screen-px: 16px;
+  --sp-section-gap: 24px;
+  --sp-grid-gap: 8px;
+  --sp-card-gap: 14px;
+  --sp-bottom-nav-h: 60px;
+  --sp-mini-player-h: 58px;
+  --sp-row-h: 56px;
+  --sp-sheet-radius: 16px;
+}

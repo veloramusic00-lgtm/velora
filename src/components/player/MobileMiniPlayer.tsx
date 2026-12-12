@@ -1,4 +1,5 @@
-import { Loader2, Pause, Play, SkipForward } from 'lucide-react';
+import { Heart, Loader2, Pause, Play } from 'lucide-react';
+import { useRef, type TouchEvent } from 'react';
 import { usePlayer } from '../../context/PlayerContext';
 import { ArtworkImage } from '../ui/ArtworkImage';
 
@@ -12,44 +13,53 @@ export function MobileMiniPlayer() {
     playbackError,
     positionSec,
     durationSec,
+    isLiked,
+    toggleLike,
     togglePlayPause,
     nextTrack,
+    prevTrack,
     openNowPlaying,
   } = usePlayer();
+
+  const touchStartX = useRef<number | null>(null);
 
   if (!currentTrack || !hasActiveSession) return null;
 
   const pct = durationSec > 0 ? Math.min(100, (positionSec / durationSec) * 100) : 0;
   const busy = isLoadingAudio || isBuffering;
+  const liked = isLiked(currentTrack.id);
+
+  const onTouchStart = (e: TouchEvent<HTMLDivElement>) => {
+    const t = e.touches[0];
+    if (t) touchStartX.current = t.clientX;
+  };
+
+  const onTouchEnd = (e: TouchEvent<HTMLDivElement>) => {
+    const startX = touchStartX.current;
+    touchStartX.current = null;
+    const t = e.changedTouches[0];
+    if (startX === null || !t) return;
+    const dx = t.clientX - startX;
+    if (dx < -54) nextTrack();
+    else if (dx > 54) prevTrack();
+  };
 
   return (
     <div
-      className="v-mobile-mini-player v-glass"
-      style={{
-        position: 'fixed',
-        left: 16,
-        right: 16,
-        bottom: 'calc(84px + env(safe-area-inset-bottom, 0px))',
-        zIndex: 85,
-        borderRadius: 999,
-        padding: '6px 8px',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: 10,
-        overflow: 'hidden',
-      }}
+      className="sp-mini-player"
+      onTouchStart={onTouchStart}
+      onTouchEnd={onTouchEnd}
     >
-      {/* Thin progress line along bottom edge */}
+      {/* Thin 2px progress bar along bottom edge */}
       <span
         aria-hidden="true"
         style={{
           position: 'absolute',
-          left: 18,
-          right: 18,
+          left: 10,
+          right: 10,
           bottom: 0,
           height: 2,
-          background: 'rgba(255,255,255,0.1)',
+          background: 'rgba(255,255,255,0.14)',
           borderRadius: 999,
           overflow: 'hidden',
         }}
@@ -59,7 +69,8 @@ export function MobileMiniPlayer() {
             display: 'block',
             height: '100%',
             width: `${pct}%`,
-            background: 'var(--v-accent)',
+            background: '#ffffff',
+            transition: 'width 180ms linear',
           }}
         />
       </span>
@@ -81,24 +92,24 @@ export function MobileMiniPlayer() {
           style={{
             width: 42,
             height: 42,
-            borderRadius: '50%',
+            borderRadius: 4,
             overflow: 'hidden',
-            border: '1px solid var(--v-border-strong)',
             flexShrink: 0,
+            backgroundColor: '#181818',
           }}
         >
           <ArtworkImage
             src={currentTrack.artworkUrl}
             alt={currentTrack.title}
-            circular
             style={{ width: '100%', height: '100%' }}
           />
         </div>
         <div style={{ minWidth: 0, flex: 1 }}>
           <div
             style={{
-              fontSize: 13,
+              fontSize: 13.5,
               fontWeight: 600,
+              color: '#ffffff',
               whiteSpace: 'nowrap',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
@@ -108,7 +119,7 @@ export function MobileMiniPlayer() {
           </div>
           <div
             style={{
-              fontSize: 11,
+              fontSize: 11.5,
               color: playbackError ? 'var(--v-warning)' : 'var(--v-text-secondary)',
               whiteSpace: 'nowrap',
               overflow: 'hidden',
@@ -126,30 +137,35 @@ export function MobileMiniPlayer() {
         </div>
       </button>
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
         <button
           type="button"
-          className="v-orb-btn"
-          style={{ width: 38, height: 38 }}
+          className="v-icon-btn v-icon-btn--plain"
+          style={{ width: 40, height: 40, minWidth: 40, minHeight: 40 }}
+          aria-label={liked ? 'Remove favourite' : 'Add to favourites'}
+          onClick={() => toggleLike(currentTrack.id)}
+        >
+          <Heart
+            size={18}
+            fill={liked ? 'var(--v-accent)' : 'none'}
+            color={liked ? 'var(--v-accent)' : '#b3b3b3'}
+          />
+        </button>
+
+        <button
+          type="button"
+          className="v-icon-btn v-icon-btn--plain"
+          style={{ width: 42, height: 42, minWidth: 42, minHeight: 42, color: '#ffffff' }}
           aria-label={busy ? 'Buffering' : isPlaying ? 'Pause' : 'Play'}
           onClick={togglePlayPause}
         >
           {busy ? (
-            <Loader2 size={15} className="animate-spin" />
+            <Loader2 size={20} className="animate-spin" />
           ) : isPlaying ? (
-            <Pause size={15} fill="currentColor" />
+            <Pause size={20} fill="currentColor" />
           ) : (
-            <Play size={15} fill="currentColor" style={{ marginLeft: 2 }} />
+            <Play size={20} fill="currentColor" />
           )}
-        </button>
-        <button
-          type="button"
-          className="v-icon-btn v-icon-btn--plain"
-          style={{ width: 36, height: 36, minWidth: 36, minHeight: 36 }}
-          aria-label="Next track"
-          onClick={nextTrack}
-        >
-          <SkipForward size={16} />
         </button>
       </div>
     </div>

@@ -36,21 +36,22 @@ export function FeaturedCollectionCard({ playlist }: FeaturedCollectionCardProps
           left: 14,
           right: 14,
           height: 20,
-          borderRadius: '18px 18px 0 0',
-          background: 'rgba(110, 62, 58, 0.45)',
-          border: '1px solid rgba(255,255,255,0.1)',
+          borderRadius: '14px 14px 0 0',
+          background: 'var(--v-surface-elevated)',
+          border: '1px solid var(--v-border)',
+          opacity: 0.7,
         }}
       />
 
       <article
         style={{
           position: 'relative',
-          borderRadius: 24,
+          borderRadius: 16,
           overflow: 'hidden',
           background:
-            'linear-gradient(180deg, rgba(64, 34, 34, 0.78) 0%, rgba(44, 21, 25, 0.9) 62%, rgba(28, 13, 17, 0.96) 100%)',
-          border: '1px solid var(--v-glass-border)',
-          boxShadow: '0 18px 44px rgba(0, 0, 0, 0.42)',
+            'linear-gradient(180deg, var(--v-surface-elevated) 0%, var(--v-surface-solid) 65%, var(--v-bg-deep) 100%)',
+          border: '1px solid var(--v-border)',
+          boxShadow: '0 14px 36px rgba(0, 0, 0, 0.44)',
         }}
       >
         {/* Seamless upper artwork area */}

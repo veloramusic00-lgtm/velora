@@ -1,0 +1,449 @@
+/*
+ * VELORA Phase 07 — Spotify Android Component Styles
+ */
+
+/* High-contrast black text on Spotify green primary pills & buttons */
+[data-theme='spotify-android'] .v-btn--primary,
+[data-theme='spotify-android'] .v-pill--active {
+  color: #000000;
+  font-weight: 700;
+}
+
+[data-theme='spotify-android'] .v-btn--primary:hover:not(:disabled),
+[data-theme='spotify-android'] .v-pill--active:hover {
+  color: #000000;
+}
+
+[data-theme='spotify-android'] .v-pill {
+  background-color: #2a2a2a;
+  border-color: transparent;
+  color: #ffffff;
+}
+
+[data-theme='spotify-android'] .v-pill:hover {
+  background-color: #333333;
+}
+
+[data-theme='spotify-android'] .v-pill--active {
+  background-color: var(--v-accent);
+}
+
+[data-theme='spotify-android'] .v-card {
+  background-color: var(--v-surface);
+  border-color: rgba(255, 255, 255, 0.06);
+  border-radius: 12px;
+}
+
+/* Section Headers */
+.sp-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.sp-section-head__title {
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+  color: var(--v-text-primary);
+}
+
+.sp-section-head__link {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--v-text-secondary);
+  white-space: nowrap;
+}
+
+.sp-section-head__link:hover {
+  color: var(--v-text-primary);
+  text-decoration: underline;
+}
+
+/* Spotify Android 2-Column Home Quick-Access Grid */
+.sp-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (min-width: 900px) {
+  .sp-quick-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+
+.sp-quick-tile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  padding-right: 10px;
+  border-radius: 6px;
+  background-color: #282828;
+  overflow: hidden;
+  text-align: left;
+  transition: background-color var(--v-dur-button) var(--v-ease-standard),
+    transform var(--v-dur-micro) var(--v-ease-standard);
+}
+
+.sp-quick-tile:hover {
+  background-color: #333333;
+}
+
+.sp-quick-tile:active {
+  transform: scale(0.98);
+}
+
+.sp-quick-tile__art {
+  width: 56px;
+  height: 56px;
+  flex-shrink: 0;
+  background-color: #181818;
+  overflow: hidden;
+}
+
+.sp-quick-tile__title {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--v-text-primary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Horizontal Carousels */
+.sp-carousel {
+  display: flex;
+  gap: 14px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  padding-bottom: 4px;
+}
+
+.sp-carousel::-webkit-scrollbar {
+  display: none;
+}
+
+.sp-carousel__item {
+  flex: 0 0 148px;
+  scroll-snap-align: start;
+}
+
+@media (min-width: 768px) {
+  .sp-carousel__item {
+    flex: 0 0 168px;
+  }
+}
+
+/* Spotify Media Card */
+.sp-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+  transition: transform var(--v-dur-micro) var(--v-ease-standard);
+}
+
+.sp-card:active {
+  transform: scale(0.97);
+}
+
+.sp-card__art {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 6px;
+  overflow: hidden;
+  background-color: #181818;
+}
+
+.sp-card__art--circle {
+  border-radius: 50%;
+}
+
+.sp-card__title {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--v-text-primary);
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.sp-card__subtitle {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--v-text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Spotify Search Landing Input & Genre Cards */
+.sp-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 14px;
+  border-radius: 8px;
+  background-color: #ffffff;
+  color: #121212;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+}
+
+.sp-search-bar input {
+  width: 100%;
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  color: #121212;
+  font-size: 15px;
+  font-weight: 500;
+  outline: none;
+}
+
+.sp-search-bar input::placeholder {
+  color: #535353;
+}
+
+.sp-genre-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (min-width: 768px) {
+  .sp-genre-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1100px) {
+  .sp-genre-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.sp-genre-tile {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  height: 98px;
+  padding: 14px;
+  border-radius: 8px;
+  overflow: hidden;
+  text-align: left;
+  transition: transform var(--v-dur-micro) var(--v-ease-standard);
+}
+
+.sp-genre-tile:active {
+  transform: scale(0.97);
+}
+
+.sp-genre-tile__title {
+  position: relative;
+  z-index: 1;
+  font-size: 15.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #ffffff;
+  max-width: 68%;
+  word-break: break-word;
+}
+
+.sp-genre-tile__art {
+  position: absolute;
+  right: -12px;
+  bottom: -6px;
+  width: 68px;
+  height: 68px;
+  border-radius: 6px;
+  overflow: hidden;
+  transform: rotate(24deg);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.36);
+}
+
+/* Spotify Track Row */
+.sp-track-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: var(--sp-row-h);
+  padding: 6px 8px;
+  border-radius: 8px;
+  transition: background-color var(--v-dur-button) var(--v-ease-standard);
+}
+
+.sp-track-row:hover {
+  background-color: rgba(255, 255, 255, 0.06);
+}
+
+.sp-track-row--active {
+  background-color: rgba(29, 185, 84, 0.1);
+}
+
+/* Spotify Green Circular Play FAB */
+.sp-play-fab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background-color: var(--v-accent);
+  color: #000000;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.38);
+  transition: transform var(--v-dur-micro) var(--v-ease-standard),
+    background-color var(--v-dur-button) var(--v-ease-standard);
+}
+
+.sp-play-fab:hover {
+  background-color: var(--v-accent-hover);
+  transform: scale(1.03);
+}
+
+.sp-play-fab:active {
+  transform: scale(0.96);
+}
+
+/* Bottom Sheet */
+.sp-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(0, 0, 0, 0.64);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+@media (min-width: 768px) {
+  .sp-sheet-backdrop {
+    align-items: center;
+    padding: 24px;
+  }
+}
+
+.sp-sheet {
+  width: 100%;
+  max-width: 520px;
+  max-height: 86dvh;
+  background-color: #282828;
+  color: var(--v-text-primary);
+  border-top-left-radius: var(--sp-sheet-radius);
+  border-top-right-radius: var(--sp-sheet-radius);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@media (min-width: 768px) {
+  .sp-sheet {
+    border-radius: 16px;
+    padding-bottom: 0;
+  }
+}
+
+.sp-sheet__handle {
+  width: 36px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.28);
+  margin: 10px auto 4px;
+  flex-shrink: 0;
+}
+
+.sp-sheet__item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 18px;
+  text-align: left;
+  font-size: 14.5px;
+  font-weight: 500;
+  color: var(--v-text-primary);
+}
+
+.sp-sheet__item:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+/* Progress Slider */
+.sp-slider {
+  position: relative;
+  width: 100%;
+  height: 24px;
+  display: flex;
+  align-items: center;
+}
+
+.sp-slider__track {
+  position: relative;
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  overflow: hidden;
+}
+
+.sp-slider__fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #ffffff;
+}
+
+.sp-slider input[type='range'] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+/* Settings Grouped Rows */
+.sp-settings-list {
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  overflow: hidden;
+  background-color: var(--v-surface);
+  border: 1px solid var(--v-border);
+}
+
+.sp-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 16px;
+  min-height: 56px;
+  border-bottom: 1px solid var(--v-divider);
+}
+
+.sp-settings-row:last-child {
+  border-bottom: 0;
+}

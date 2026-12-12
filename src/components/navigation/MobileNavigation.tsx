@@ -1,68 +1,46 @@
-import { Compass, Heart, Home, Search } from 'lucide-react';
+import { Home, Library, Search } from 'lucide-react';
 import { NavLink, useLocation } from 'react-router-dom';
 
 const NAV_ITEMS = [
   { to: '/home', label: 'Home', icon: Home, matchPrefix: '/home' },
   { to: '/search', label: 'Search', icon: Search, matchPrefix: '/search' },
-  { to: '/explore', label: 'Explore', icon: Compass, matchPrefix: '/explore' },
-  { to: '/library', label: 'Library', icon: Heart, matchPrefix: '/library' },
+  { to: '/library', label: 'Your Library', icon: Library, matchPrefix: '/library' },
 ];
 
 export function MobileNavigation() {
   const location = useLocation();
 
   return (
-    <nav
-      aria-label="Mobile navigation"
-      className="v-mobile-nav v-glass v-glass--pill"
-      style={{
-        position: 'fixed',
-        left: '50%',
-        transform: 'translateX(-50%)',
-        bottom: 'calc(14px + env(safe-area-inset-bottom, 0px))',
-        zIndex: 90,
-        display: 'flex',
-        alignItems: 'center',
-        gap: 8,
-        padding: 6,
-        maxWidth: 'calc(100vw - 24px)',
-      }}
-    >
+    <nav aria-label="Mobile navigation" className="sp-bottom-nav">
       {NAV_ITEMS.map((item) => {
         const Icon = item.icon;
         const active =
           location.pathname === item.to ||
+          (item.matchPrefix === '/home' &&
+            (location.pathname === '/' ||
+              location.pathname.startsWith('/explore') ||
+              location.pathname.startsWith('/genre') ||
+              location.pathname === '/trending' ||
+              location.pathname === '/new-releases')) ||
           (item.matchPrefix === '/library' &&
             (location.pathname.startsWith('/library') ||
+              location.pathname.startsWith('/playlist') ||
+              location.pathname.startsWith('/album') ||
+              location.pathname.startsWith('/artist') ||
               location.pathname === '/downloads' ||
               location.pathname === '/acquire' ||
-              location.pathname === '/local-music')) ||
-          (item.matchPrefix === '/explore' &&
-            (location.pathname.startsWith('/genre') ||
-              location.pathname === '/trending' ||
-              location.pathname === '/new-releases'));
+              location.pathname === '/local-music' ||
+              location.pathname === '/history'));
 
         return (
           <NavLink
             key={item.to}
             to={item.to}
             aria-label={item.label}
-            className={`v-nav-pill${active ? ' v-nav-pill--active' : ''}`}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 8,
-              height: 46,
-              minWidth: active ? 104 : 46,
-              padding: active ? '0 18px' : '0 12px',
-              borderRadius: 999,
-              fontSize: 13,
-              fontWeight: active ? 600 : 500,
-            }}
+            className={`sp-bottom-nav__item${active ? ' sp-bottom-nav__item--active' : ''}`}
           >
-            <Icon size={18} aria-hidden="true" />
-            {active && <span>{item.label}</span>}
+            <Icon size={22} strokeWidth={active ? 2.4 : 1.8} aria-hidden="true" />
+            <span>{item.label}</span>
           </NavLink>
         );
       })}
