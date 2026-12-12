@@ -13,3 +13,18 @@ export {
   useCapacitorHardwareBackListener,
 } from './navigationBridge';
 export { copyTextToClipboard, shareContent } from './shareBridge';
+export {
+  isNativeAndroidPlaybackAvailable,
+  nativeLoadTrack,
+  nativeSetQueue,
+  nativePlay,
+  nativePause,
+  nativeStop,
+  nativeSeek,
+  nativeSetPlaybackRate,
+  nativeSetVolume,
+  nativeNext,
+  nativePrevious,
+  nativeGetState,
+  addNativePlaybackListener,
+} from './nativePlaybackBridge';

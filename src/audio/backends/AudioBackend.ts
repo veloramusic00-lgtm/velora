@@ -1,4 +1,5 @@
 import type { AudioBackendId, AudioBackendInfo } from '../types/dsp.types';
+import { isNativeAndroidPlaybackAvailable } from '../../platform/nativePlaybackBridge';
 
 export interface NativeAudioBridge {
   isAvailable: () => boolean;
@@ -50,6 +51,16 @@ export function detectAvailableBackends(): AudioBackendInfo[] {
       reason: hasWebAudio
         ? '32-bit float Web Audio API processing graph (10-band + Parametric EQ, Preamp, ReplayGain, Spectrum). Routed through OS audio mixer.'
         : 'Web Audio API unavailable in current runtime.',
+    },
+    {
+      id: 'native-media3',
+      label: 'Android Media3 / ExoPlayer',
+      available: isNativeAndroidPlaybackAvailable(),
+      exclusiveSupported: false,
+      bitPerfectVerified: false,
+      reason: isNativeAndroidPlaybackAvailable()
+        ? 'Native AndroidX Media3 player backed by the foreground MediaSessionService.'
+        : 'Unavailable outside the Capacitor Android application.',
     },
     {
       id: 'native-tauri-bridge',

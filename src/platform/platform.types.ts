@@ -77,3 +77,28 @@ export interface ShareOutcome {
   ok: boolean;
   cancelled?: boolean;
 }
+
+export interface NativeTrackPayload {
+  id: string;
+  title: string;
+  artist: string;
+  album: string;
+  artworkUrl?: string | null;
+  streamUrl: string;
+  durationSec?: number;
+  mimeType?: string;
+}
+
+export interface NativePlaybackState {
+  status: 'idle' | 'loading' | 'buffering' | 'ready' | 'playing' | 'paused' | 'ended' | 'error';
+  trackId: string | null;
+  currentTimeSec: number;
+  durationSec: number;
+  bufferedEndSec: number;
+  playbackRate: number;
+  isPlaying: boolean;
+  isLoading: boolean;
+  isBuffering: boolean;
+  errorCode: string | null;
+  errorMessage: string | null;
+}

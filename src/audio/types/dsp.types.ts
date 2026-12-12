@@ -66,6 +66,7 @@ export interface VisualizationConfig {
 export type AudioBackendId =
   | 'browser-standard'
   | 'browser-webaudio'
+  | 'native-media3'
   | 'native-tauri-bridge';
 
 export interface AudioBackendInfo {
@@ -79,6 +80,7 @@ export interface AudioBackendInfo {
 
 export interface DspRuntimeConfig {
   dspEnabled: boolean;
+  puristMode: boolean;
   preampDb: number; // -12 .. +12
   limiterEnabled: boolean;
   parametricEnabled: boolean;

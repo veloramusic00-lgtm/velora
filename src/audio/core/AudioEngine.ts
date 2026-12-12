@@ -499,24 +499,31 @@ export class AudioEngine {
     this.updateState({ playbackRate: clamped });
   }
 
-  public applyEqualizer(enabled: boolean, gains: number[]): void {
-    this.graph.applyEqualizer(enabled, gains);
+  public applyEqualizer(
+    enabled: boolean,
+    gains: number[],
+    puristMode = false
+  ): void {
+    const effectiveEnabled = enabled && !puristMode;
+    this.graph.applyEqualizer(effectiveEnabled, puristMode ? Array(gains.length).fill(0) : gains);
     if (this.state.audioProperties) {
       this.updateState({
         audioProperties: {
           ...this.state.audioProperties,
-          isProcessedThroughEq: enabled || this.graph.isParametricEnabled(),
+          isProcessedThroughEq: effectiveEnabled || this.graph.isParametricEnabled(),
         },
       });
     }
   }
 
   public applyDspConfig(config: DspRuntimeConfig): void {
-    const active = config.dspEnabled;
+    const active = config.dspEnabled && !config.puristMode;
     this.graph.applyPreamp(active ? config.preampDb : 0);
     this.graph.setLimiterEnabled(active ? config.limiterEnabled : false);
     this.graph.applyParametricEq(active && config.parametricEnabled, config.parametricBands);
-    this.replayGainConfig = config.replayGain;
+    this.replayGainConfig = config.puristMode
+      ? { ...config.replayGain, mode: 'off' }
+      : config.replayGain;
     this.applyReplayGainForTrack(
       this.state.trackId ?? 'none',
       this.currentReplayGainMeta

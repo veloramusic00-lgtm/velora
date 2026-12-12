@@ -6,8 +6,13 @@ import { audiusAudioProvider } from '../providers/AudiusAudioProvider';
 import { internetArchiveAudioProvider } from '../providers/InternetArchiveAudioProvider';
 import { jamendoAudioProvider } from '../providers/JamendoAudioProvider';
 import { localAudioProvider } from '../providers/LocalAudioProvider';
+import { qobuzProvider } from '../providers/QobuzProvider';
+import { bandcampProvider } from '../providers/BandcampProvider';
+import { soundCloudProvider } from '../providers/SoundCloudProvider';
 import { supabaseAudioProvider } from '../providers/SupabaseAudioProvider';
 import type { AudioProvider, AudioSourceCandidate } from '../types/source.types';
+import { ProviderSearchCoordinator } from './ProviderSearchCoordinator';
+import type { ProviderSearchResults } from './ProviderSearchCoordinator';
 
 export interface ResolvedSourceOutcome {
   candidate: AudioSourceCandidate | null;
@@ -17,8 +22,9 @@ export interface ResolvedSourceOutcome {
 
 export class AudioSourceResolver {
   private readonly providers: AudioProvider[];
+  private readonly searchCoordinator: ProviderSearchCoordinator;
 
-  constructor(providers?: AudioProvider[]) {
+  constructor(providers?: AudioProvider[], searchProviders?: AudioProvider[]) {
     this.providers = providers ?? [
       localAudioProvider,
       supabaseAudioProvider,
@@ -26,6 +32,16 @@ export class AudioSourceResolver {
       internetArchiveAudioProvider,
       jamendoAudioProvider,
     ];
+    this.searchCoordinator = new ProviderSearchCoordinator(
+      searchProviders ?? [
+        audiusAudioProvider,
+        internetArchiveAudioProvider,
+        jamendoAudioProvider,
+        qobuzProvider,
+        soundCloudProvider,
+        bandcampProvider,
+      ]
+    );
   }
 
   public async resolveTrack(
@@ -165,33 +181,10 @@ export class AudioSourceResolver {
   public async searchExternalOpenAudio(
     query: string,
     limit = 6,
-    signal?: AbortSignal
-  ): Promise<{ results: AudioSourceCandidate[]; providerNotes: string[] }> {
-    const clean = query.trim();
-    if (!clean) return { results: [], providerNotes: [] };
-
-    const results: AudioSourceCandidate[] = [];
-    const notes: string[] = [];
-
-    for (const provider of [
-      audiusAudioProvider,
-      internetArchiveAudioProvider,
-      jamendoAudioProvider,
-    ]) {
-      if (!provider.isConfigured()) {
-        notes.push(`${provider.displayName}: requires API credentials before searching.`);
-        continue;
-      }
-      try {
-        const items = await provider.search(clean, limit, signal);
-        results.push(...items);
-      } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') throw err;
-        notes.push(`${provider.displayName}: unavailable (${err instanceof Error ? err.message : 'network error'})`);
-      }
-    }
-
-    return { results, providerNotes: notes };
+    signal?: AbortSignal,
+    onResults?: (results: AudioSourceCandidate[]) => void
+  ): Promise<ProviderSearchResults> {
+    return this.searchCoordinator.search(query, limit, signal, onResults);
   }
 }
 

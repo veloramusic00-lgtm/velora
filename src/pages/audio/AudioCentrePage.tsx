@@ -170,6 +170,21 @@ export function AudioCentrePage() {
         <section className="v-card" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 18 }}>
           <h2 style={{ fontSize: 17, fontWeight: 600 }}>Playback, ReplayGain &amp; Backend Configuration</h2>
 
+          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+            <input
+              type="checkbox"
+              checked={dspConfig.puristMode}
+              onChange={(e) => updateSettings('audioQuality', { puristMode: e.target.checked })}
+              aria-label="Purist Mode"
+            />
+            <span>
+              <strong style={{ display: 'block', fontSize: 14 }}>Purist Mode</strong>
+              <span style={{ fontSize: 12, color: 'var(--v-text-secondary)' }}>
+                Bypass VELORA EQ, ReplayGain, preamp, and optional DSP. The browser and operating system may still resample; this does not enable bit-perfect output.
+              </span>
+            </span>
+          </label>
+
           {/* ReplayGain / Normalization */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingBottom: 14, borderBottom: '1px solid var(--v-divider)' }}>
             <strong style={{ fontSize: 14 }}>ReplayGain &amp; Volume Normalization</strong>

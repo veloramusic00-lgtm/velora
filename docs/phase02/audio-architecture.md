@@ -65,6 +65,11 @@ UI components NEVER access internal `HTMLAudioElement`, `AudioContext`, `BiquadF
 
 ---
 
+## 2.3 Purist Mode
+`DspRuntimeConfig.puristMode` is persisted locally and in the existing user-settings JSONB preferences, and bypasses VELORA's graphic/parametric EQ, ReplayGain, preamp, limiter, and crossfade processing. It does not control the browser or Android system mixer, hardware output format, or sample-rate conversion. Therefore it is not a bit-perfect guarantee; the diagnostics screen states this limitation explicitly.
+
+---
+
 ## 3. Dual-Deck Processing & Signal Flow
 
 ```text

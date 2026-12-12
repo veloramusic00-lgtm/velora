@@ -275,6 +275,7 @@ export interface AppSettings {
   audioQuality: {
     preferLosslessBadges: boolean;
     showCodecInPlayerBar: boolean;
+    puristMode: boolean;
   };
   library: {
     defaultViewMode: 'grid' | 'list';

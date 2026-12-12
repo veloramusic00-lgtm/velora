@@ -233,7 +233,7 @@ describe('VELORA Core Application Verification', () => {
 
     expect(await screen.findByText('velora-hires-session')).toBeInTheDocument();
     expect(screen.getAllByText('WAV').length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/Local File/i).length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: /Identify Metadata/i })).toBeInTheDocument();
   });
 
   it('displays honest browser output capabilities and codec decoding matrix in Audio Control Centre', async () => {
@@ -262,14 +262,15 @@ describe('VELORA Core Application Verification', () => {
     expect(await screen.findByText(/Album not found/i)).toBeInTheDocument();
   });
 
-  it('supports Phase 03 Search MusicBrainz trigger, Offline Library view, and Local Music route', async () => {
+  it('supports automatic universal search, Offline Library view, and Local Music route', async () => {
     window.localStorage.setItem('velora_onboarding_done_v1', 'true');
     window.history.pushState({}, '', '/search');
     const searchRender = render(<App />);
 
     const searchInput = screen.getByRole('searchbox');
     fireEvent.change(searchInput, { target: { value: 'Nocturne' } });
-    expect(await screen.findByRole('button', { name: /Search MusicBrainz & Open Audio/i })).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: /All \(/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Search MusicBrainz & Open Audio/i })).not.toBeInTheDocument();
     searchRender.unmount();
 
     window.history.pushState({}, '', '/downloads');

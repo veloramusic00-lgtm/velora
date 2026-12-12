@@ -16,14 +16,15 @@ export function buildAudioDiagnosticSnapshot(params: {
 }): AudioDiagnosticSnapshot {
   const { track, engineState, qualityReport, verifiedProperties, activeBackend, dspConfig } = params;
   const meta = track?.audioMetadata;
-  const activeParametric = dspConfig.parametricEnabled
+  const activeParametric = !dspConfig.puristMode && dspConfig.parametricEnabled
     ? dspConfig.parametricBands.filter((b) => b.enabled).length
     : 0;
   const dspActive =
-    params.eqEnabled ||
-    activeParametric > 0 ||
-    Math.abs(dspConfig.preampDb) > 0.01 ||
-    Math.abs(params.replayGainAppliedDb) > 0.01;
+    !dspConfig.puristMode &&
+    (params.eqEnabled ||
+      activeParametric > 0 ||
+      Math.abs(dspConfig.preampDb) > 0.01 ||
+      Math.abs(params.replayGainAppliedDb) > 0.01);
 
   const sampleRateHz =
     verifiedProperties?.sampleRateHz ??
@@ -58,6 +59,11 @@ export function buildAudioDiagnosticSnapshot(params: {
       : 'Unverified (metadata / remote stream)';
 
   const transparencyNotes: string[] = [];
+  if (dspConfig.puristMode) {
+    transparencyNotes.push(
+      'Purist Mode bypasses VELORA EQ, ReplayGain, preamp, and optional DSP; Android/browser system mixing and resampling may still apply.'
+    );
+  }
   if (!activeBackend.bitPerfectVerified) {
     transparencyNotes.push(
       'Browser Web Audio mixes at 32-bit float and delegates hardware sample-rate control to the operating system mixer.'

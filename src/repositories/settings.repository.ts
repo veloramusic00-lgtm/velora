@@ -75,6 +75,7 @@ export async function fetchUserSettingsFromDb(userId: string): Promise<HydratedU
       audioQuality: {
         preferLosslessBadges: audio.preferLosslessBadges !== false,
         showCodecInPlayerBar: audio.showCodecInPlayerBar !== false,
+        puristMode: audio.puristMode === true,
       },
       library: {
         defaultViewMode: iface.defaultViewMode === 'list' ? 'list' : 'grid',
@@ -94,8 +95,8 @@ export async function fetchUserSettingsFromDb(userId: string): Promise<HydratedU
             : 'FLAC (Lossless)',
       },
       notifications: {
-        showActionToasts: notif.showActionToasts !== false,
-        newReleaseAlerts: notif.newReleaseAlerts !== false,
+        showActionToasts: notif.showActionToasts === true,
+        newReleaseAlerts: notif.newReleaseAlerts === true,
       },
       privacy: {
         saveListeningHistory: iface.saveListeningHistory !== false,
@@ -173,6 +174,7 @@ export async function saveUserSettingsToDb(params: {
       audio_preferences: {
         preferLosslessBadges: settings.audioQuality.preferLosslessBadges,
         showCodecInPlayerBar: settings.audioQuality.showCodecInPlayerBar,
+        puristMode: settings.audioQuality.puristMode,
         eq: {
           enabled: eqState.enabled,
           activePresetId: eqState.activePresetId,

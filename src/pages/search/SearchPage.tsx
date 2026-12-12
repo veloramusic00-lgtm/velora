@@ -1,5 +1,5 @@
-import { Disc3, Globe, Play, Search, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Disc3, Play, Search, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlbumCard, ArtistCard, GenreCard, PlaylistCard } from '../../components/music/MediaCard';
 import { TrackRow } from '../../components/music/TrackRow';
@@ -33,7 +33,7 @@ const SUGGESTED_QUERIES = [
 export function SearchPage() {
   const navigate = useNavigate();
   const { catalogBundle } = useAuthContext();
-  const { profile, settings, recentSearches, addRecentSearch, clearRecentSearches, notify } = useAppState();
+  const { profile, settings, recentSearches, addRecentSearch, clearRecentSearches } = useAppState();
   const { allTracks, playlists, history, playTrack, registerExternalTrack } = usePlayer();
 
   const [rawQuery, setRawQuery] = useState('');
@@ -110,25 +110,37 @@ export function SearchPage() {
     addRecentSearch(queryText);
   };
 
-  const handleExternalDiscovery = async () => {
+  const handleExternalDiscovery = useCallback(async () => {
     if (!q) return;
+    externalAbortRef.current?.abort();
+    setExternalError(null);
+    setOpenAudioCandidates([]);
+    setProviderNotes([]);
+    setMbRecordings([]);
+    setMbArtworkById({});
+
     if (settings.general.demoOfflineMode) {
-      setExternalError('Offline mode is enabled in Settings — reconnect to search MusicBrainz and open providers.');
+      setExternalLoading(false);
+      setExternalError('Offline mode is enabled in Settings. Reconnect to search external music sources.');
       return;
     }
-    externalAbortRef.current?.abort();
     const controller = new AbortController();
     externalAbortRef.current = controller;
 
     setExternalLoading(true);
-    setExternalError(null);
-    setMbArtworkById({});
 
     try {
       const [mbRes, tadbRes, audioRes] = await Promise.allSettled([
         musicBrainzProvider.searchRecordings({ title: q, limit: 6, signal: controller.signal }),
         theAudioDBProvider.searchTracks(q.split(/\s+/)[0] ?? q, q, 6, controller.signal),
-        audioSourceResolver.searchExternalOpenAudio(q, 6, controller.signal),
+        audioSourceResolver.searchExternalOpenAudio(
+          q,
+          6,
+          controller.signal,
+          (candidates) => {
+            if (!controller.signal.aborted) setOpenAudioCandidates(candidates);
+          }
+        ),
       ]);
 
       if (controller.signal.aborted) return;
@@ -206,7 +218,24 @@ export function SearchPage() {
         setExternalLoading(false);
       }
     }
-  };
+  }, [q, settings.general.demoOfflineMode]);
+
+  useEffect(() => {
+    if (!q) {
+      externalAbortRef.current?.abort();
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      if (!cancelled) void handleExternalDiscovery();
+    }, 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      externalAbortRef.current?.abort();
+    };
+  }, [q, handleExternalDiscovery]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
@@ -380,18 +409,13 @@ export function SearchPage() {
               ))}
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-start' }}>
-              <button
-                type="button"
-                className="v-btn v-btn--secondary"
-                disabled={externalLoading}
-                onClick={() => void handleExternalDiscovery()}
-              >
-                <Globe size={15} />
-                {externalLoading ? 'Searching Providers...' : 'Search MusicBrainz & Open Audio'}
-              </button>
-            </div>
           </div>
+
+          {externalLoading && (
+            <div role="status" style={{ fontSize: 12, color: 'var(--v-text-muted)' }}>
+              Searching available music sources…
+            </div>
+          )}
 
           {externalError && (
             <div role="alert" className="v-card" style={{ padding: 14, color: 'var(--v-warning)', fontSize: 13 }}>
@@ -399,7 +423,10 @@ export function SearchPage() {
             </div>
           )}
 
-          {totalResults === 0 && mbRecordings.length === 0 && openAudioCandidates.length === 0 ? (
+          {!externalLoading &&
+          totalResults === 0 &&
+          mbRecordings.length === 0 &&
+          openAudioCandidates.length === 0 ? (
             <div className="v-card" style={{ padding: 32, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
               <div style={{ fontSize: 16, fontWeight: 600 }}>No results for "{debouncedQuery}"</div>
               <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', maxWidth: 420 }}>
@@ -578,7 +605,10 @@ export function SearchPage() {
                           <div style={{ minWidth: 0 }}>
                             <div style={{ fontSize: 14, fontWeight: 600 }}>{cand.title}</div>
                             <div style={{ fontSize: 12, color: 'var(--v-text-secondary)' }}>
-                              {cand.artistName} • {cand.providerLabel} • {cand.license.licenseName}
+                              {cand.artistName}
+                              {cand.albumTitle ? ` • ${cand.albumTitle}` : ''}
+                              {cand.durationSec ? ` • ${formatDuration(cand.durationSec)}` : ''}
+                              {` • ${cand.providerLabel} • ${cand.license.licenseName}`}
                             </div>
                           </div>
                         </div>
@@ -590,7 +620,6 @@ export function SearchPage() {
                             onClick={() => {
                               const trk = registerExternalTrack(cand);
                               playTrack(trk.id);
-                              notify(`Playing open-licensed stream "${cand.title}"`, 'success');
                             }}
                           >
                             <Play size={14} fill="currentColor" /> Play Stream

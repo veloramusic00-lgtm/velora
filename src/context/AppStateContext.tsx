@@ -115,6 +115,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   audioQuality: {
     preferLosslessBadges: true,
     showCodecInPlayerBar: true,
+    puristMode: false,
   },
   library: {
     defaultViewMode: 'grid',
@@ -128,8 +129,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     preferredFormat: 'FLAC (Lossless)',
   },
   notifications: {
-    showActionToasts: true,
-    newReleaseAlerts: true,
+    showActionToasts: false,
+    newReleaseAlerts: false,
   },
   privacy: {
     saveListeningHistory: true,

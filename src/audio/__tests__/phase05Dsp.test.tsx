@@ -222,12 +222,13 @@ describe('VELORA Phase 05 Audiophile DSP, Equalizer, ReplayGain & Visualizer Eng
       verifiedProperties: null,
       activeBackend: resolveBackendSelection('browser-webaudio'),
       dspConfig: {
-        dspEnabled: false,
+        dspEnabled: true,
+        puristMode: true,
         preampDb: 0,
         limiterEnabled: true,
-        parametricEnabled: false,
+        parametricEnabled: true,
         parametricBands: DEFAULT_PARAMETRIC_BANDS,
-        replayGain: { mode: 'off', strength: 1, preventClipping: true, fallbackGainDb: 0 },
+        replayGain: { mode: 'track', strength: 1, preventClipping: true, fallbackGainDb: 0 },
       },
       eqEnabled: false,
       replayGainAppliedDb: 0,
@@ -235,6 +236,8 @@ describe('VELORA Phase 05 Audiophile DSP, Equalizer, ReplayGain & Visualizer Eng
     });
     expect(diag.isBitPerfect).toBe(false);
     expect(diag.dspActive).toBe(false);
+    expect(diag.parametricActiveCount).toBe(0);
+    expect(diag.transparencyNotes[0]).toMatch(/Purist Mode bypasses/i);
   });
 
   it('renders Phase 05 Equalizer (Preamp & Custom Presets), Parametric EQ, Visualizer, and Playback DSP tabs cleanly', () => {

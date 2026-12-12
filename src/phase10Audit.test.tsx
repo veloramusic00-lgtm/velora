@@ -222,7 +222,7 @@ describe('VELORA Phase 10 Production Engineering & Audit Suite', () => {
     });
   });
 
-  it('displays external discovery offline error on SearchPage even when local results count is zero', async () => {
+  it('starts universal search automatically and displays its offline status inline', async () => {
     window.localStorage.setItem('velora_onboarding_done_v1', 'true');
     window.localStorage.setItem(
       'velora_settings_v1',
@@ -237,10 +237,8 @@ describe('VELORA Phase 10 Production Engineering & Audit Suite', () => {
     const searchInput = await screen.findByRole('searchbox', { name: /What do you want to listen to/i });
     fireEvent.change(searchInput, { target: { value: 'nonexistentxyz999' } });
 
-    const mbBtn = await screen.findByRole('button', { name: /Search MusicBrainz & Open Audio/i });
-    fireEvent.click(mbBtn);
-
     expect(await screen.findByRole('alert')).toHaveTextContent(/Offline mode is enabled/i);
+    expect(screen.queryByRole('button', { name: /Search MusicBrainz & Open Audio/i })).not.toBeInTheDocument();
   });
 
   it('requires confirmation before deleting a user playlist and hides edit controls for another user playlist', async () => {
