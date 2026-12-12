@@ -1,5 +1,6 @@
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createTheAudioDBProxy } from './theaudiodb.ts';
+import { searchJamendoTracks } from './jamendo.ts';
 
 const ALLOWED_ORIGINS = new Set([
   'https://velora.veloramusic00.workers.dev',
@@ -147,23 +148,14 @@ serve(async (req: Request) => {
           501
         );
       }
-      const search = (body.params?.search ?? '').trim();
-      const rawLimit = Number(body.params?.limit ?? '10');
-      const limit = String(Math.max(1, Math.min(25, Number.isFinite(rawLimit) ? rawLimit : 10)));
-      const query = new URLSearchParams({
-        client_id: clientId,
-        format: 'json',
-        limit,
-        search,
-        audioformat: 'mp32',
-        include: 'licenses',
-      });
-      const upstream = await fetch(`https://api.jamendo.com/v3.0/tracks/?${query.toString()}`, {
-        headers: { Accept: 'application/json' },
-      });
-      const text = await upstream.text();
-      return new Response(text, {
-        status: upstream.status,
+      const result = await searchJamendoTracks(
+        clientId,
+        body.params,
+        fetch,
+        AbortSignal.any([req.signal, AbortSignal.timeout(12_000)])
+      );
+      return new Response(JSON.stringify(result.body), {
+        status: result.status,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }

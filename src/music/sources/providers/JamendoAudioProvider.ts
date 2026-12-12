@@ -1,6 +1,9 @@
+import { getOptionalSupabaseClient } from '../../../lib/supabase';
 import { createMusicError } from '../../errors/musicErrors';
 import type { Track } from '../../../types/velora';
 import type { AudioProvider, AudioSourceCandidate } from '../types/source.types';
+
+type JamendoFormat = 'flac' | 'mp31' | 'mp32' | 'ogg';
 
 interface JamendoTrackRaw {
   id?: string;
@@ -12,25 +15,40 @@ interface JamendoTrackRaw {
   audiodownload?: string;
   audiodownload_allowed?: boolean;
   license_ccurl?: string;
+  _veloraAudioFormat?: JamendoFormat;
+  _veloraDownloadFormat?: JamendoFormat;
+}
+
+interface JamendoSearchResponse {
+  results?: JamendoTrackRaw[];
+  error?: string;
+}
+
+const REQUEST_TIMEOUT_MS = 12_000;
+
+function formatName(format?: JamendoFormat): string {
+  if (format === 'flac') return 'FLAC';
+  if (format === 'mp31' || format === 'mp32') return 'MP3';
+  if (format === 'ogg') return 'OGG';
+  return 'Unknown';
+}
+
+function formatTier(format?: JamendoFormat): 'lossy' | 'unknown' {
+  if (format === 'mp31' || format === 'mp32' || format === 'ogg') return 'lossy';
+  return 'unknown';
 }
 
 export class JamendoAudioProvider implements AudioProvider {
   public readonly id = 'jamendo' as const;
   public readonly displayName = 'Jamendo Creative Commons API';
-  private readonly fetchFn: typeof fetch;
-  private readonly explicitClientId?: string;
+  private readonly fetchFn?: typeof fetch;
 
-  constructor(options: { clientId?: string; fetchFn?: typeof fetch } = {}) {
-    this.explicitClientId = options.clientId;
-    this.fetchFn = options.fetchFn ?? fetch.bind(globalThis);
-  }
-
-  private getClientId(): string | undefined {
-    return this.explicitClientId ?? import.meta.env.VITE_JAMENDO_CLIENT_ID;
+  constructor(options: { fetchFn?: typeof fetch } = {}) {
+    this.fetchFn = options.fetchFn;
   }
 
   public isConfigured(): boolean {
-    return Boolean(this.getClientId());
+    return Boolean(this.fetchFn || getOptionalSupabaseClient());
   }
 
   public async search(
@@ -38,107 +56,190 @@ export class JamendoAudioProvider implements AudioProvider {
     limit = 6,
     signal?: AbortSignal
   ): Promise<AudioSourceCandidate[]> {
-    const clientId = this.getClientId();
-    if (!clientId) {
+    const search = query.trim();
+    if (!search) return [];
+    if (!this.isConfigured()) {
       throw createMusicError(
         'AUDIO_SOURCE_UNAUTHORIZED',
-        'Jamendo API requires VITE_JAMENDO_CLIENT_ID (or server secret JAMENDO_CLIENT_ID).',
+        'Jamendo is unavailable because the VELORA Supabase metadata proxy is not configured.',
         { provider: this.id }
       );
     }
 
-    const params = new URLSearchParams({
-      client_id: clientId,
-      format: 'json',
+    const params = {
+      search,
       limit: String(Math.min(15, Math.max(1, limit))),
-      search: query.trim(),
-      audioformat: 'mp32',
-      include: 'licenses',
-    });
+    };
+    const timeoutSignal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+    const requestSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+    let payload: JamendoSearchResponse;
 
-    const response = await this.fetchFn(`https://api.jamendo.com/v3.0/tracks/?${params.toString()}`, {
-      signal,
-    });
-    if (!response.ok) {
+    try {
+      if (this.fetchFn) {
+        const response = await this.fetchFn('https://velora.invalid/metadata-proxy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ provider: 'jamendo', params }),
+          signal: requestSignal,
+        });
+        if (!response.ok) {
+          throw createMusicError(
+            'AUDIO_SOURCE_UNAVAILABLE',
+            `Jamendo metadata proxy returned HTTP ${response.status}.`,
+            { provider: this.id, statusCode: response.status, retryable: response.status >= 500 }
+          );
+        }
+        payload = (await response.json()) as JamendoSearchResponse;
+      } else {
+        const supabase = getOptionalSupabaseClient();
+        if (!supabase) {
+          throw createMusicError(
+            'AUDIO_SOURCE_UNAUTHORIZED',
+            'Jamendo is unavailable because the VELORA Supabase metadata proxy is not configured.',
+            { provider: this.id }
+          );
+        }
+        const { data, error } = await supabase.functions.invoke<JamendoSearchResponse>(
+          'metadata-proxy',
+          { body: { provider: 'jamendo', params }, signal: requestSignal }
+        );
+        if (error) {
+          throw createMusicError(
+            'AUDIO_SOURCE_UNAVAILABLE',
+            'Unable to reach Jamendo through the VELORA metadata proxy.',
+            {
+              provider: this.id,
+              retryable: true,
+              statusCode:
+                typeof error.context === 'object' &&
+                error.context !== null &&
+                'status' in error.context &&
+                typeof error.context.status === 'number'
+                  ? error.context.status
+                  : undefined,
+              detail: error.message,
+            }
+          );
+        }
+        if (!data) {
+          throw createMusicError(
+            'AUDIO_SOURCE_UNAVAILABLE',
+            'Jamendo metadata proxy returned an empty response.',
+            { provider: this.id, retryable: true }
+          );
+        }
+        payload = data;
+      }
+    } catch (error) {
+      if (signal?.aborted) {
+        throw signal.reason ?? new DOMException('Request cancelled.', 'AbortError');
+      }
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        throw createMusicError(
+          'AUDIO_SOURCE_UNAVAILABLE',
+          'Jamendo metadata proxy request timed out.',
+          { provider: this.id, retryable: true }
+        );
+      }
+      if (typeof error === 'object' && error !== null && 'code' in error) throw error;
       throw createMusicError(
         'AUDIO_SOURCE_UNAVAILABLE',
-        `Jamendo returned HTTP ${response.status}.`,
-        { provider: this.id, statusCode: response.status }
+        'Unable to reach the Jamendo metadata proxy.',
+        {
+          provider: this.id,
+          retryable: true,
+          detail: error instanceof Error ? error.message : undefined,
+        }
       );
     }
 
-    const payload = (await response.json()) as { results?: JamendoTrackRaw[] };
+    if (payload.error) {
+      throw createMusicError('AUDIO_SOURCE_UNAVAILABLE', payload.error, {
+        provider: this.id,
+        retryable: false,
+      });
+    }
+
     return (payload.results ?? [])
-      .filter((t) => Boolean(t.audio))
-      .map((t) => ({
-        id: `jamendo:${t.id}`,
-        trackId: `jam-${t.id}`,
-        providerId: this.id,
-        providerLabel: this.displayName,
-        sourceType: 'remote-url' as const,
-        streamUrl: t.audio ?? null,
-        downloadUrl: t.audiodownload_allowed && t.audiodownload ? t.audiodownload : null,
-        requiresCors: true,
-        title: t.name ?? 'Untitled Track',
-        artistName: t.artist_name ?? 'Independent Artist',
-        durationSec: typeof t.duration === 'number' ? t.duration : null,
-        artworkUrl: t.album_image ?? null,
-        quality: {
-          format: 'MP3',
-          codec: 'MP3 (Jamendo CC Stream)',
-          container: 'MP3',
-          isLossless: false,
-          sourceType: 'remote-url',
-          verifiedBySignature: false,
-          seekable: true,
-        },
-        availableVersions: [
-          ...(t.audiodownload_allowed && t.audiodownload
-            ? [
-                {
-                  id: `jam-dl-${t.id}`,
-                  formatLabel: 'MP3 download (provider-reported)',
-                  codec: 'MP3',
-                  sampleRateHz: null,
-                  bitDepth: null,
-                  bitrateKbps: null,
-                  fileSizeBytes: null,
-                  isLossless: false,
-                  tier: 'lossy' as const,
-                  downloadUrl: t.audiodownload,
-                  downloadEligible: true,
-                  licenseNote: 'Jamendo Creative Commons download',
-                },
-              ]
-            : []),
-          ...(t.audio
-            ? [
-                {
-                  id: `jam-stream-${t.id}`,
-                  formatLabel: 'MP3 stream (provider-reported)',
-                  codec: 'MP3',
-                  sampleRateHz: null,
-                  bitDepth: null,
-                  bitrateKbps: null,
-                  fileSizeBytes: null,
-                  isLossless: false,
-                  tier: 'lossy' as const,
-                  downloadUrl: null,
-                  downloadEligible: false,
-                  licenseNote: 'Jamendo stream only',
-                },
-              ]
-            : []),
-        ],
-        license: {
-          ownershipClass: 'licensed-stream' as const,
-          licenseName: t.license_ccurl ? `Jamendo track licence: ${t.license_ccurl}` : 'Jamendo terms; track licence unavailable',
-          licenseUrl: t.license_ccurl ?? null,
-          attribution: `${t.artist_name ?? 'Artist'} via Jamendo`,
-          downloadEligible: Boolean(t.audiodownload_allowed && t.audiodownload),
-        },
-        available: true,
-      }));
+      .filter((track) => Boolean(track.audio))
+      .map((track) => {
+        const streamFormat = track._veloraAudioFormat;
+        const downloadPermitted = track.audiodownload_allowed === true;
+        const downloadUrl = downloadPermitted ? track.audiodownload ?? null : null;
+        const downloadFormat = downloadPermitted ? track._veloraDownloadFormat : undefined;
+        const streamFormatName = formatName(streamFormat);
+        const downloadFormatName = formatName(downloadFormat);
+
+        return {
+          id: `jamendo:${track.id}`,
+          trackId: `jam-${track.id}`,
+          providerId: this.id,
+          providerLabel: this.displayName,
+          sourceType: 'remote-url' as const,
+          streamUrl: track.audio ?? null,
+          downloadUrl,
+          requiresCors: true,
+          title: track.name ?? 'Untitled Track',
+          artistName: track.artist_name ?? 'Independent Artist',
+          durationSec: typeof track.duration === 'number' ? track.duration : null,
+          artworkUrl: track.album_image ?? null,
+          quality: {
+            format: streamFormatName,
+            codec: `${streamFormatName} (Jamendo-reported; unverified)`,
+            container: streamFormatName,
+            isLossless: false,
+            sourceType: 'remote-url',
+            verifiedBySignature: false,
+            seekable: true,
+          },
+          availableVersions: [
+            ...(downloadUrl
+              ? [
+                  {
+                    id: `jam-dl-${track.id}`,
+                    formatLabel: `${downloadFormatName} download (Jamendo-reported; unverified)`,
+                    codec: downloadFormatName,
+                    sampleRateHz: null,
+                    bitDepth: null,
+                    bitrateKbps: null,
+                    fileSizeBytes: null,
+                    isLossless: false,
+                    tier: formatTier(downloadFormat),
+                    downloadUrl,
+                    downloadEligible: true,
+                    licenseNote: track.license_ccurl
+                      ? `Jamendo Creative Commons license: ${track.license_ccurl}`
+                      : 'Jamendo download permitted by provider',
+                  },
+                ]
+              : []),
+            {
+              id: `jam-stream-${track.id}`,
+              formatLabel: `${streamFormatName} stream (Jamendo-reported; unverified)`,
+              codec: streamFormatName,
+              sampleRateHz: null,
+              bitDepth: null,
+              bitrateKbps: null,
+              fileSizeBytes: null,
+              isLossless: false,
+              tier: formatTier(streamFormat),
+              downloadUrl: null,
+              downloadEligible: false,
+              licenseNote: 'Jamendo stream only',
+            },
+          ],
+          license: {
+            ownershipClass: 'licensed-stream' as const,
+            licenseName: track.license_ccurl
+              ? `Jamendo track licence: ${track.license_ccurl}`
+              : 'Jamendo terms; track licence unavailable',
+            licenseUrl: track.license_ccurl ?? null,
+            attribution: `${track.artist_name ?? 'Artist'} via Jamendo`,
+            downloadEligible: Boolean(downloadUrl),
+          },
+          available: true,
+        };
+      });
   }
 
   public async resolveForTrack(track: Track): Promise<AudioSourceCandidate | null> {

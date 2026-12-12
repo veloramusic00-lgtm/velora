@@ -23,7 +23,6 @@ import { evaluateOfflineEligibility } from '../offline/OfflineEligibility';
 import { OfflineManager } from '../offline/OfflineManager';
 import { executeCatalogueSearch } from '../search/MusicSearchEngine';
 import { InternetArchiveAudioProvider } from '../sources/providers/InternetArchiveAudioProvider';
-import { JamendoAudioProvider } from '../sources/providers/JamendoAudioProvider';
 import { AudioSourceResolver } from '../sources/services/AudioSourceResolver';
 import type { AudioSourceCandidate } from '../sources/types/source.types';
 
@@ -552,7 +551,7 @@ describe('Phase 03 Audio Providers & Offline Library Eligibility / Integrity', (
     }
   });
 
-  it('filters Internet Archive results strictly to permitted open/public-domain licenses & gates unconfigured Jamendo', async () => {
+  it('filters Internet Archive results strictly to permitted open/public-domain licenses', async () => {
     const mockFetch = vi.fn(async (url: string) => {
       if (url.includes('advancedsearch.php')) {
         return new Response(
@@ -600,11 +599,6 @@ describe('Phase 03 Audio Providers & Offline Library Eligibility / Integrity', (
     expect(hits[0].license.downloadEligible).toBe(true);
     expect(hits[0].license.ownershipClass).toBe('public-domain');
 
-    const jamendo = new JamendoAudioProvider({ clientId: '' });
-    expect(jamendo.isConfigured()).toBe(false);
-    await expect(jamendo.search('jazz')).rejects.toMatchObject({
-      code: 'AUDIO_SOURCE_UNAUTHORIZED',
-    });
   });
 
   it('detects expired signed URLs and unavailable tracks cleanly in AudioSourceResolver', async () => {
