@@ -139,6 +139,21 @@ export class OfflineManager {
         throw createMusicError('AUDIO_ASSET_CORRUPTED', 'Downloaded audio file is empty (0 bytes).');
       }
 
+      const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+      if (contentType.includes('text/html')) {
+        throw createMusicError(
+          'AUDIO_ASSET_CORRUPTED',
+          'Upstream returned an HTML page instead of an authorized audio file.'
+        );
+      }
+      const headText = await blob.slice(0, 64).text();
+      if (/^\s*<(?:!doctype\s+html|html\b)/i.test(headText)) {
+        throw createMusicError(
+          'AUDIO_ASSET_CORRUPTED',
+          'Downloaded file contains HTML markup rather than audio data.'
+        );
+      }
+
       // Check quota cleanly before saving to IndexedDB
       const estimate = await this.db.getStorageEstimate();
       if (

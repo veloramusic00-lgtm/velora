@@ -50,8 +50,12 @@ export function OnboardingPage() {
   const activeSlide = SLIDES[slideIndex];
 
   const finishOnboarding = () => {
+    const cleanName = nameInput.trim();
+    if (cleanName && cleanName !== profile.displayName) {
+      updateProfile({ displayName: cleanName });
+    }
     completeOnboarding();
-    notify(`Welcome to VELORA, ${nameInput.trim() || profile.displayName}`, 'success');
+    notify(`Welcome to VELORA, ${cleanName || profile.displayName}`, 'success');
     navigate('/home');
   };
 
@@ -89,7 +93,7 @@ export function OnboardingPage() {
       style={{
         minHeight: '100dvh',
         position: 'relative',
-        overflow: 'hidden',
+        overflowX: 'hidden',
         background:
           'radial-gradient(circle at 82% 16%, rgba(62, 24, 23, 0.82) 0%, rgba(28, 11, 16, 0.92) 45%, #0e0709 100%)',
         display: 'flex',
@@ -117,7 +121,7 @@ export function OnboardingPage() {
         <button
           type="button"
           className="v-btn v-btn--secondary"
-          style={{ minHeight: 34, padding: '0 12px', fontSize: 12 }}
+          style={{ minHeight: 36, padding: '0 14px', fontSize: 12 }}
           onClick={finishOnboarding}
         >
           Skip Intro
@@ -217,7 +221,7 @@ export function OnboardingPage() {
               </p>
 
               {/* Slide Pagination Indicator */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 2 }} role="tablist" aria-label="Introduction slides">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 2, marginTop: 2 }} role="tablist" aria-label="Introduction slides">
                 {SLIDES.map((s, idx) => {
                   const selected = idx === slideIndex;
                   return (
@@ -229,15 +233,25 @@ export function OnboardingPage() {
                       aria-label={`Slide ${idx + 1}: ${s.line1} ${s.line2}`}
                       onClick={() => setSlideIndex(idx)}
                       style={{
-                        width: selected ? 18 : 6,
-                        height: 6,
-                        minWidth: 6,
-                        minHeight: 6,
-                        borderRadius: 999,
-                        background: selected ? 'var(--v-accent-coral)' : 'rgba(255,255,255,0.75)',
-                        transition: 'width 180ms var(--v-ease-standard)',
+                        minWidth: 28,
+                        minHeight: 28,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        padding: 0,
                       }}
-                    />
+                    >
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          width: selected ? 18 : 6,
+                          height: 6,
+                          borderRadius: 999,
+                          background: selected ? 'var(--v-accent-coral)' : 'rgba(255,255,255,0.75)',
+                          transition: 'width 180ms var(--v-ease-standard)',
+                        }}
+                      />
+                    </button>
                   );
                 })}
               </div>

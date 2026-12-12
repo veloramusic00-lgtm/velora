@@ -1,5 +1,5 @@
 import { ArrowUpDown, Check, Heart, LayoutGrid, List, Pin, Plus, Search, X } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AlbumCard, ArtistCard, PlaylistCard } from '../../components/music/MediaCard';
 import { TrackRow } from '../../components/music/TrackRow';
@@ -26,6 +26,16 @@ type FilterMode =
   | 'missing-metadata'
   | 'unavailable';
 
+const VALID_LIBRARY_TABS: ReadonlySet<LibraryTab> = new Set([
+  'all',
+  'playlists',
+  'songs',
+  'albums',
+  'artists',
+  'downloads',
+  'local',
+]);
+
 export function LibraryPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -33,10 +43,14 @@ export function LibraryPage() {
   const { profile, savedAlbumIds, followedArtistIds, pinnedPlaylistIds, togglePinPlaylist, settings } = useAppState();
   const { allTracks, playlists, likedTrackIds, offlineAssets, isLoadingLibrary, createPlaylist } = usePlayer();
 
-  const tab = (searchParams.get('tab') as LibraryTab) || 'all';
+  const rawTab = searchParams.get('tab') as LibraryTab | null;
+  const tab: LibraryTab = rawTab && VALID_LIBRARY_TABS.has(rawTab) ? rawTab : 'all';
   const [sortBy, setSortBy] = useState<SortMode>('recent');
   const [filterBy, setFilterBy] = useState<FilterMode>('all');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>(settings.library.defaultViewMode);
+  useEffect(() => {
+    setViewMode(settings.library.defaultViewMode);
+  }, [settings.library.defaultViewMode]);
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [sortSheetOpen, setSortSheetOpen] = useState(false);
@@ -104,23 +118,35 @@ export function LibraryPage() {
   const albumPool = catalogBundle?.albums && catalogBundle.albums.length > 0 ? catalogBundle.albums : ALBUMS;
   const artistPool = catalogBundle?.artists && catalogBundle.artists.length > 0 ? catalogBundle.artists : ARTISTS;
 
-  const savedAlbums = albumPool.filter((a) => {
-    if (!savedAlbumIds.includes(a.id) && !q) return false;
-    if (filterBy === 'Hindi' && a.language !== 'Hindi') return false;
-    if (filterBy === 'English' && a.language !== 'English') return false;
-    if (q) {
-      return a.title.toLowerCase().includes(q) || a.artistName.toLowerCase().includes(q);
-    }
-    return true;
-  });
+  const savedAlbums = useMemo(() => {
+    const base = albumPool.filter((a) => {
+      if (!savedAlbumIds.includes(a.id) && !q) return false;
+      if (filterBy === 'Hindi' && a.language !== 'Hindi') return false;
+      if (filterBy === 'English' && a.language !== 'English') return false;
+      if (q) {
+        return a.title.toLowerCase().includes(q) || a.artistName.toLowerCase().includes(q);
+      }
+      return true;
+    });
+    if (sortBy === 'title') return [...base].sort((a, b) => a.title.localeCompare(b.title));
+    if (sortBy === 'artist') return [...base].sort((a, b) => a.artistName.localeCompare(b.artistName));
+    return base;
+  }, [albumPool, savedAlbumIds, filterBy, q, sortBy]);
 
-  const libraryArtists = artistPool.filter((a) => {
-    if (!followedArtistIds.includes(a.id) && !q) return false;
-    if (q) return a.name.toLowerCase().includes(q);
-    return true;
-  });
+  const libraryArtists = useMemo(() => {
+    const base = artistPool.filter((a) => {
+      if (!followedArtistIds.includes(a.id) && !q) return false;
+      if (q) return a.name.toLowerCase().includes(q);
+      return true;
+    });
+    if (sortBy === 'title' || sortBy === 'artist') {
+      return [...base].sort((a, b) => a.name.localeCompare(b.name));
+    }
+    return base;
+  }, [artistPool, followedArtistIds, q, sortBy]);
 
   const handleCreatePlaylist = () => {
+    if (!newTitle.trim()) return;
     const created = createPlaylist(newTitle, newDesc || 'Personal VELORA playlist');
     setNewTitle('');
     setNewDesc('');
@@ -502,7 +528,13 @@ export function LibraryPage() {
       </BottomSheet>
 
       <DialogModal open={createOpen} onClose={() => setCreateOpen(false)} title="Create Playlist" maxWidth={420}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleCreatePlaylist();
+          }}
+          style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+        >
           <label htmlFor="pl-title-input" style={{ fontSize: 13, fontWeight: 500 }}>Playlist title</label>
           <input
             id="pl-title-input"
@@ -524,9 +556,9 @@ export function LibraryPage() {
           />
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>
             <button type="button" className="v-btn v-btn--secondary" onClick={() => setCreateOpen(false)}>Cancel</button>
-            <button type="button" className="v-btn v-btn--primary" onClick={handleCreatePlaylist}>Create</button>
+            <button type="submit" className="v-btn v-btn--primary" disabled={!newTitle.trim()}>Create</button>
           </div>
-        </div>
+        </form>
       </DialogModal>
     </div>
   );

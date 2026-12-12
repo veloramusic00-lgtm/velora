@@ -13,9 +13,10 @@ export function AuthCallbackPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const nextPath = searchParams.get('next');
-  const safeNext = nextPath && nextPath.startsWith('/') ? nextPath : '/home';
+  const safeNext = nextPath && nextPath.startsWith('/') && !nextPath.startsWith('//') ? nextPath : '/home';
 
   useEffect(() => {
+    let active = true;
     const errorParam = searchParams.get('error_description') || searchParams.get('error');
     if (errorParam) {
       setErrorMsg(decodeURIComponent(errorParam.replace(/\+/g, ' ')));
@@ -24,14 +25,35 @@ export function AuthCallbackPage() {
 
     const code = searchParams.get('code');
     const supabase = getOptionalSupabaseClient();
-    if (code && supabase) {
-      void supabase.auth.exchangeCodeForSession(code).then(({ error }) => {
-        if (error) {
-          setErrorMsg(error.message || 'Authentication callback could not be completed.');
-        }
-      });
+    if (!supabase) {
+      setErrorMsg('Authentication backend is not configured.');
+      return;
     }
-  }, [searchParams]);
+
+    if (code) {
+      void supabase.auth.getSession().then(({ data }) => {
+        if (!active || data.session) return;
+        return supabase.auth.exchangeCodeForSession(code).then(({ error }) => {
+          if (active && error) {
+            setErrorMsg(error.message || 'Authentication callback could not be completed.');
+          }
+        });
+      });
+    } else if (!isLoading && !isAuthenticated) {
+      setErrorMsg('No active authentication callback code or session found. Please sign in again.');
+    }
+
+    const fallbackTimer = window.setTimeout(() => {
+      if (active && !isAuthenticated) {
+        setErrorMsg((prev) => prev ?? 'Sign-in callback timed out. Please try signing in again.');
+      }
+    }, 6000);
+
+    return () => {
+      active = false;
+      window.clearTimeout(fallbackTimer);
+    };
+  }, [searchParams, isLoading, isAuthenticated]);
 
   useEffect(() => {
     if (!errorMsg && !isLoading && isAuthenticated) {

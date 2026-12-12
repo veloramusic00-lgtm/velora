@@ -1243,6 +1243,7 @@ export type Database = {
           metadata_provenance: NonNullable<Json>
           metadata_status: string
           musicbrainz_recording_id: string | null
+          owner_user_id: string | null
           slug: string
           synth_chord_hz: NonNullable<Json>
           title: string
@@ -1274,6 +1275,7 @@ export type Database = {
           metadata_provenance?: NonNullable<Json>
           metadata_status?: string
           musicbrainz_recording_id?: string | null
+          owner_user_id?: string | null
           slug: string
           synth_chord_hz?: NonNullable<Json>
           title: string
@@ -1304,6 +1306,7 @@ export type Database = {
           metadata_provenance?: NonNullable<Json>
           metadata_status?: string
           musicbrainz_recording_id?: string | null
+          owner_user_id?: string | null
           slug?: string
           synth_chord_hz?: NonNullable<Json>
           title?: string

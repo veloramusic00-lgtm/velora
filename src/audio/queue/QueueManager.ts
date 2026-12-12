@@ -15,6 +15,7 @@ export class QueueManager {
   private shuffle: boolean;
   private repeat: RepeatMode;
   private playedInCycle: Set<string>;
+  private pendingShuffleNextId: string | null = null;
   private readonly rng: () => number;
 
   constructor(
@@ -49,9 +50,11 @@ export class QueueManager {
     this.shuffle = state.shuffle;
     this.repeat = state.repeat;
     this.playedInCycle = new Set(this.currentTrackId ? [this.currentTrackId] : []);
+    this.pendingShuffleNextId = null;
   }
 
   public playTrack(trackId: string, newQueueIds?: string[]): QueueStateSnapshot {
+    this.pendingShuffleNextId = null;
     if (this.currentTrackId && this.currentTrackId !== trackId) {
       this.pushHistory(this.currentTrackId);
     }
@@ -85,6 +88,7 @@ export class QueueManager {
   }
 
   public addNext(trackId: string): QueueStateSnapshot {
+    this.pendingShuffleNextId = null;
     if (!this.currentTrackId) {
       this.currentTrackId = trackId;
       this.playedInCycle = new Set([trackId]);
@@ -97,6 +101,7 @@ export class QueueManager {
   public removeAt(index: number): QueueStateSnapshot {
     if (index >= 0 && index < this.upNextIds.length) {
       this.upNextIds.splice(index, 1);
+      this.pendingShuffleNextId = null;
     }
     return this.getSnapshot();
   }
@@ -113,17 +118,20 @@ export class QueueManager {
     }
     const [moved] = this.upNextIds.splice(fromIndex, 1);
     this.upNextIds.splice(toIndex, 0, moved);
+    this.pendingShuffleNextId = null;
     return this.getSnapshot();
   }
 
   public clearUpNext(): QueueStateSnapshot {
     this.upNextIds = [];
     this.playedInCycle = new Set(this.currentTrackId ? [this.currentTrackId] : []);
+    this.pendingShuffleNextId = null;
     return this.getSnapshot();
   }
 
   public toggleShuffle(): QueueStateSnapshot {
     this.shuffle = !this.shuffle;
+    this.pendingShuffleNextId = null;
     if (this.shuffle) {
       this.playedInCycle = new Set(this.currentTrackId ? [this.currentTrackId] : []);
     }
@@ -142,6 +150,7 @@ export class QueueManager {
 
   public setShuffle(enabled: boolean): QueueStateSnapshot {
     this.shuffle = enabled;
+    this.pendingShuffleNextId = null;
     return this.getSnapshot();
   }
 
@@ -152,10 +161,19 @@ export class QueueManager {
       return this.repeat === 'all' ? this.currentTrackId : null;
     }
     if (this.shuffle) {
-      const candidates = this.upNextIds.filter(
+      if (this.pendingShuffleNextId && this.upNextIds.includes(this.pendingShuffleNextId)) {
+        return this.pendingShuffleNextId;
+      }
+      let candidates = this.upNextIds.filter(
         (id) => id !== this.currentTrackId && !this.playedInCycle.has(id)
       );
-      if (candidates.length > 0) return candidates[0];
+      if (candidates.length === 0) {
+        candidates = this.upNextIds.filter((id) => id !== this.currentTrackId);
+      }
+      const pool = candidates.length > 0 ? candidates : this.upNextIds;
+      const pick = Math.floor(this.rng() * pool.length);
+      this.pendingShuffleNextId = pool[Math.min(pick, pool.length - 1)] ?? null;
+      return this.pendingShuffleNextId;
     }
     return this.upNextIds[0];
   }
@@ -193,24 +211,31 @@ export class QueueManager {
 
     let chosenIndex = 0;
     if (this.shuffle) {
-      let unplayedIndices = this.upNextIds
-        .map((id, index) => ({ id, index }))
-        .filter(({ id }) => id !== current && !this.playedInCycle.has(id))
-        .map(({ index }) => index);
-
-      if (unplayedIndices.length === 0) {
-        this.playedInCycle = new Set([current]);
-        unplayedIndices = this.upNextIds
-          .map((id, index) => ({ id, index }))
-          .filter(({ id }) => id !== current)
-          .map(({ index }) => index);
-      }
-
-      if (unplayedIndices.length > 0) {
-        const pick = Math.floor(this.rng() * unplayedIndices.length);
-        chosenIndex = unplayedIndices[Math.min(pick, unplayedIndices.length - 1)];
+      const preselected = this.pendingShuffleNextId;
+      this.pendingShuffleNextId = null;
+      const preselectedIndex = preselected ? this.upNextIds.indexOf(preselected) : -1;
+      if (preselectedIndex >= 0) {
+        chosenIndex = preselectedIndex;
       } else {
-        chosenIndex = Math.floor(this.rng() * this.upNextIds.length);
+        let unplayedIndices = this.upNextIds
+          .map((id, index) => ({ id, index }))
+          .filter(({ id }) => id !== current && !this.playedInCycle.has(id))
+          .map(({ index }) => index);
+
+        if (unplayedIndices.length === 0) {
+          this.playedInCycle = new Set([current]);
+          unplayedIndices = this.upNextIds
+            .map((id, index) => ({ id, index }))
+            .filter(({ id }) => id !== current)
+            .map(({ index }) => index);
+        }
+
+        if (unplayedIndices.length > 0) {
+          const pick = Math.floor(this.rng() * unplayedIndices.length);
+          chosenIndex = unplayedIndices[Math.min(pick, unplayedIndices.length - 1)];
+        } else {
+          chosenIndex = Math.floor(this.rng() * this.upNextIds.length);
+        }
       }
     }
 
@@ -236,6 +261,7 @@ export class QueueManager {
     if (this.historyIds.length === 0) {
       return { previousTrackId: null, snapshot: this.getSnapshot() };
     }
+    this.pendingShuffleNextId = null;
     const prevId = this.historyIds.pop()!;
     if (this.currentTrackId && this.currentTrackId !== prevId) {
       this.upNextIds.unshift(this.currentTrackId);

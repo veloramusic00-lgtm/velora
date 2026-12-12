@@ -46,6 +46,7 @@ export async function fetchPlaylistsForUser(
     id: row.slug ?? row.id,
     dbId: row.id,
     slug: row.slug,
+    sourceLocalId: row.source_local_id,
     userId: row.user_id,
     visibility: (row.visibility as PlaylistVisibility) ?? 'private',
     shareToken: row.share_token,
@@ -154,6 +155,7 @@ export async function createDbPlaylist(params: {
     }));
     const { error: ptErr } = await supabase.from('playlist_tracks').insert(rows);
     if (ptErr) {
+      await supabase.from('playlists').delete().eq('id', data.id).eq('user_id', params.userId);
       throw logBackendError('playlists.insertInitialTracks', ptErr);
     }
   }

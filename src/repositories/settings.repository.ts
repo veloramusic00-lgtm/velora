@@ -66,10 +66,10 @@ export async function fetchUserSettingsFromDb(userId: string): Promise<HydratedU
         defaultQualityPreference:
           playback.defaultQualityPreference === 'Lossless (Demo)' ||
           playback.defaultQualityPreference === 'Lossless Preferred'
-            ? 'Lossless (Demo)'
+            ? 'Lossless Preferred'
             : playback.defaultQualityPreference === 'Balanced (AAC/Opus)'
               ? 'Balanced (AAC/Opus)'
-              : 'High Resolution (Demo)',
+              : 'High Quality',
         demoAudioSynthEnabled: false,
       },
       audioQuality: {
@@ -89,7 +89,9 @@ export async function fetchUserSettingsFromDb(userId: string): Promise<HydratedU
       downloads: {
         wifiOnlyPreference: iface.wifiOnlyPreference !== false,
         preferredFormat:
-          iface.preferredFormat === 'AAC 320 (Demo)' ? 'AAC 320 (Demo)' : 'FLAC (Demo)',
+          iface.preferredFormat === 'AAC 320 kbps' || iface.preferredFormat === 'AAC 320 (Demo)'
+            ? 'AAC 320 kbps'
+            : 'FLAC (Lossless)',
       },
       notifications: {
         showActionToasts: notif.showActionToasts !== false,

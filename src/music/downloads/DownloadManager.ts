@@ -181,6 +181,32 @@ export class DownloadManager {
       return duplicateActive;
     }
 
+    const existingOffline = await this.offlineDb.getAsset(input.trackId);
+    if (existingOffline && existingOffline.fileSizeBytes > 0) {
+      const existingCompleted = Array.from(this.tasksMap.values()).find(
+        (t) =>
+          t.trackId === input.trackId &&
+          t.selectedFormat === input.selectedFormat &&
+          t.state === 'completed'
+      );
+      if (existingCompleted) {
+        return existingCompleted;
+      }
+    }
+
+    const estimate = await this.offlineDb.getStorageEstimate();
+    if (
+      estimate.quotaBytes !== null &&
+      estimate.usageBytes !== null &&
+      input.expectedSizeBytes &&
+      estimate.usageBytes + input.expectedSizeBytes > estimate.quotaBytes
+    ) {
+      throw createMusicError(
+        'OFFLINE_STORAGE_FULL',
+        'Browser offline storage quota exceeded. Free space before downloading additional tracks.'
+      );
+    }
+
     const nowIso = new Date().toISOString();
     const record: DownloadTaskRecord = {
       id:
@@ -252,20 +278,27 @@ export class DownloadManager {
       existing.state === 'retrying'
     ) {
       const controller = this.controllers.get(taskId);
-      const machine = new DownloadTaskStateMachine(existing);
-      const paused = machine.transition('paused', {
-        speedBytesPerSec: 0,
-        etaSeconds: null,
-        statusNote:
-          existing.bytesReceived > 0
-            ? `Paused at ${(existing.bytesReceived / 1024).toFixed(0)} KB.`
-            : 'Paused in queue.',
-      });
-      await this.saveAndBroadcastTask(paused);
       if (controller) {
         controller.abort('paused');
         this.controllers.delete(taskId);
       }
+      const chunks = await this.persistence.getTaskChunks(taskId);
+      const flushedBytes = chunks.reduce((sum, c) => sum + c.bytes.byteLength, 0);
+      const finalBytes = Math.max(existing.bytesReceived, flushedBytes);
+      const machine = new DownloadTaskStateMachine({
+        ...existing,
+        bytesReceived: finalBytes,
+      });
+      const paused = machine.transition('paused', {
+        bytesReceived: finalBytes,
+        speedBytesPerSec: 0,
+        etaSeconds: null,
+        statusNote:
+          finalBytes > 0
+            ? `Paused at ${(finalBytes / 1024).toFixed(0)} KB.`
+            : 'Paused in queue.',
+      });
+      await this.saveAndBroadcastTask(paused);
       this.scheduler.markComplete(taskId);
       return paused;
     }
@@ -436,6 +469,19 @@ export class DownloadManager {
 
       const qr = verification.qualityReport;
       const nowIso = new Date().toISOString();
+
+      const storageEst = await this.offlineDb.getStorageEstimate();
+      if (
+        storageEst.quotaBytes !== null &&
+        storageEst.usageBytes !== null &&
+        storageEst.usageBytes + verification.actualSizeBytes > storageEst.quotaBytes
+      ) {
+        await this.persistence.deleteTaskChunks(taskId);
+        throw createMusicError(
+          'OFFLINE_STORAGE_FULL',
+          'Browser offline storage quota exceeded while storing verified file.'
+        );
+      }
 
       await this.offlineDb.putAsset({
         trackId: machine.snapshot.trackId,

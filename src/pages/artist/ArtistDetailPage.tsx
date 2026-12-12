@@ -117,14 +117,26 @@ export function ArtistDetailPage() {
         </div>
       </header>
 
-      <section>
-        <h2 className="sp-section-head__title" style={{ fontSize: 18, marginBottom: 10 }}>Popular</h2>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          {popularTracks.map((t, i) => (
-            <TrackRow key={t.id} track={t} index={i} queueIds={popularTracks.map((x) => x.id)} />
-          ))}
+      {popularTracks.length > 0 && (
+        <section>
+          <h2 className="sp-section-head__title" style={{ fontSize: 18, marginBottom: 10 }}>Popular</h2>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            {popularTracks.map((t, i) => (
+              <TrackRow key={t.id} track={t} index={i} queueIds={popularTracks.map((x) => x.id)} />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {popularTracks.length === 0 && albums.length === 0 && singles.length === 0 && collabTracks.length === 0 && (
+        <div className="v-card" style={{ padding: 24, fontSize: 13, color: 'var(--v-text-secondary)' }}>
+          No catalogue tracks or releases loaded for {artist.name} yet. Search open discovery providers in{' '}
+          <Link to={`/acquire?q=${encodeURIComponent(artist.name)}`} style={{ color: 'var(--v-accent-soft)' }}>
+            Acquire Music
+          </Link>
+          .
         </div>
-      </section>
+      )}
 
       {albums.length > 0 && (
         <section>

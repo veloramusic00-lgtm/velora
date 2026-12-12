@@ -234,7 +234,7 @@ export function executeCatalogueSearch(
       albumTitle: track.albumTitle,
       language: track.language,
       codec: `${track.audioMetadata.codec} ${track.audioMetadata.badges.join(' ')}`,
-      isrc: null,
+      isrc: track.isrc ?? null,
       playCount: historyCounts.get(track.id) ?? 0,
     });
     if (score >= 22) {

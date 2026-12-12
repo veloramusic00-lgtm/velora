@@ -1,6 +1,8 @@
 import { History, Trash2 } from 'lucide-react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { TrackRow } from '../../components/music/TrackRow';
+import { DialogModal } from '../../components/ui/DialogModal';
 import { TrackListSkeleton } from '../../components/ui/Skeletons';
 import { useAuthContext } from '../../context/AuthContext';
 import { usePlayer } from '../../context/PlayerContext';
@@ -9,6 +11,7 @@ export function HistoryPage() {
   const { isAuthenticated } = useAuthContext();
   const { history, historyHasMore, isLoadingLibrary, getTrackById, clearListeningHistory, loadMoreHistory } =
     usePlayer();
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
 
   const items = history
     .map((entry) => ({ entry, track: getTrackById(entry.trackId) }))
@@ -28,7 +31,7 @@ export function HistoryPage() {
           </p>
         </div>
         {items.length > 0 && (
-          <button type="button" className="v-btn v-btn--secondary" onClick={clearListeningHistory}>
+          <button type="button" className="v-btn v-btn--secondary" onClick={() => setConfirmClearOpen(true)}>
             <Trash2 size={15} /> Clear History
           </button>
         )}
@@ -71,6 +74,35 @@ export function HistoryPage() {
           )}
         </div>
       )}
+
+      <DialogModal
+        open={confirmClearOpen}
+        onClose={() => setConfirmClearOpen(false)}
+        title="Clear Listening History"
+        maxWidth={400}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', lineHeight: 1.5 }}>
+            Remove all listening history entries{isAuthenticated ? ' from your cloud account and this device' : ' from this browser session'}?
+          </p>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <button type="button" className="v-btn v-btn--secondary" onClick={() => setConfirmClearOpen(false)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="v-btn v-btn--primary"
+              style={{ backgroundColor: 'var(--v-error)' }}
+              onClick={() => {
+                clearListeningHistory();
+                setConfirmClearOpen(false);
+              }}
+            >
+              Clear History
+            </button>
+          </div>
+        </div>
+      </DialogModal>
     </div>
   );
 }

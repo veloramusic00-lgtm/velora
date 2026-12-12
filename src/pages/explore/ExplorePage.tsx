@@ -131,12 +131,15 @@ export function GenreDetailPage() {
 
   const [liveTracks, setLiveTracks] = useState<Track[]>([]);
   const [loading, setLoading] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const [retryToken, setRetryToken] = useState(0);
 
   useEffect(() => {
     if (!genre) return;
     const querySpec = GENRE_DISCOVERY_QUERIES[genre.id] ?? { searchQuery: genre.name };
     let cancelled = false;
     setLoading(true);
+    setFetchError(null);
     void openMusicDiscoveryService
       .fetchGenreTracks({
         audiusGenre: querySpec.audiusGenre,
@@ -149,13 +152,17 @@ export function GenreDetailPage() {
         res.candidates.forEach((cand) => registerExternalTrack(cand));
         setLiveTracks(res.tracks);
       })
+      .catch((err) => {
+        if (cancelled) return;
+        setFetchError(err instanceof Error ? err.message : 'Unable to reach open-audio discovery providers.');
+      })
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [genre, settings.general.demoOfflineMode, registerExternalTrack]);
+  }, [genre, settings.general.demoOfflineMode, registerExternalTrack, retryToken]);
 
   if (!genre) {
     return (
@@ -193,6 +200,13 @@ export function GenreDetailPage() {
         <h2 className="v-section-head__title" style={{ marginBottom: 12 }}>Tracks ({combinedTracks.length})</h2>
         {loading && combinedTracks.length === 0 ? (
           <TrackListSkeleton rows={5} />
+        ) : fetchError && combinedTracks.length === 0 ? (
+          <div className="v-card" style={{ padding: 20, display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+            <span style={{ fontSize: 13, color: 'var(--v-warning)' }}>{fetchError}</span>
+            <button type="button" className="v-btn v-btn--secondary" onClick={() => setRetryToken((t) => t + 1)}>
+              Retry
+            </button>
+          </div>
         ) : combinedTracks.length === 0 ? (
           <div className="v-card" style={{ padding: 24, fontSize: 13, color: 'var(--v-text-secondary)' }}>
             No tracks loaded for {genre.name} right now. Try searching in <Link to="/search" style={{ color: 'var(--v-accent-soft)' }}>Search</Link> or <Link to="/acquire" style={{ color: 'var(--v-accent-soft)' }}>Acquire Music</Link>.
@@ -222,14 +236,19 @@ export function GenreDetailPage() {
 
 export function CollectionListPage({ kind }: { kind: 'trending' | 'new-releases' }) {
   const { catalogBundle } = useAuthContext();
-  const { allTracks, discoveredTracks, isLoadingDiscovery } = usePlayer();
+  const { allTracks, localTracks, discoveredTracks, isLoadingDiscovery, discoveryError, refreshDiscoveryFeed } = usePlayer();
   const albums = (catalogBundle?.albums ?? ALBUMS).filter((a) =>
     kind === 'trending' ? a.isTrending : a.isNewRelease
   );
+  const matchingCatalog = allTracks.filter((t) => (kind === 'trending' ? t.isTrending : t.isNewRelease));
   const tracks =
-    discoveredTracks.length > 0
-      ? discoveredTracks
-      : allTracks.filter((t) => (kind === 'trending' ? t.isTrending : t.isNewRelease));
+    kind === 'new-releases'
+      ? [...localTracks, ...matchingCatalog, ...discoveredTracks.slice().reverse()].filter(
+          (t, i, arr) => arr.findIndex((x) => x.id === t.id) === i
+        )
+      : discoveredTracks.length > 0
+        ? discoveredTracks
+        : matchingCatalog;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24, paddingTop: 'calc(12px + env(safe-area-inset-top, 0px))' }}>
@@ -245,6 +264,13 @@ export function CollectionListPage({ kind }: { kind: 'trending' | 'new-releases'
       )}
       {isLoadingDiscovery && tracks.length === 0 ? (
         <TrackListSkeleton rows={6} />
+      ) : discoveryError && tracks.length === 0 ? (
+        <div className="v-card" style={{ padding: 24, display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+          <span style={{ fontSize: 13, color: 'var(--v-warning)' }}>{discoveryError}</span>
+          <button type="button" className="v-btn v-btn--primary" onClick={() => void refreshDiscoveryFeed()}>
+            Retry Feed
+          </button>
+        </div>
       ) : tracks.length === 0 ? (
         <div className="v-card" style={{ padding: 24, fontSize: 13, color: 'var(--v-text-secondary)' }}>
           No tracks loaded right now. Search open providers in <Link to="/acquire" style={{ color: 'var(--v-accent-soft)' }}>Acquire Music</Link>.

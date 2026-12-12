@@ -62,6 +62,7 @@ export function isSafeHttpImageOrApiUrl(raw: unknown): raw is string {
   if (typeof raw !== 'string') return false;
   const trimmed = raw.trim();
   if (!trimmed) return false;
+  if (trimmed.startsWith('//')) return false;
   if (trimmed.startsWith('/')) return true;
   try {
     const parsed = new URL(trimmed);

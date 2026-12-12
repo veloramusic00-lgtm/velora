@@ -143,9 +143,13 @@ export function AlbumDetailPage() {
             {album.title}
           </h1>
           <div style={{ fontSize: 13.5, color: 'var(--v-text-secondary)' }}>
-            <Link to={`/artist/${album.artistId}`} style={{ fontWeight: 700, color: 'var(--v-text-primary)' }}>
-              {album.artistName}
-            </Link>
+            {album.artistId && !album.artistId.startsWith('artist-unknown') && !album.artistId.startsWith('ext') && !album.artistId.startsWith('local') ? (
+              <Link to={`/artist/${album.artistId}`} style={{ fontWeight: 700, color: 'var(--v-text-primary)' }}>
+                {album.artistName}
+              </Link>
+            ) : (
+              <span style={{ fontWeight: 700, color: 'var(--v-text-primary)' }}>{album.artistName}</span>
+            )}
             <span> • {album.albumType} • {album.releaseYear} • {tracks.length} songs</span>
           </div>
           <div style={{ fontSize: 12, color: 'var(--v-text-muted)' }}>

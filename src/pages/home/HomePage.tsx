@@ -87,6 +87,15 @@ export function HomePage() {
     }
   }
 
+  const showTracks = filter === 'all' || filter === 'popular' || filter === 'trending' || filter === 'new-releases';
+  const filteredDiscovered = discoveredTracks.filter((t) => {
+    if (filter === 'popular') return t.isPopular || t.sourceKind === 'remote-url';
+    if (filter === 'trending') return t.isTrending || t.sourceKind === 'remote-url';
+    if (filter === 'new-releases') return t.isNewRelease || t.sourceKind === 'local-file';
+    return true;
+  });
+  const orderedDiscovered =
+    filter === 'new-releases' ? [...localTracks, ...filteredDiscovered] : filteredDiscovered;
   const showPlaylists = filter === 'all' || filter === 'playlists' || filter === 'popular' || filter === 'trending' || filter === 'new-releases';
   const showAlbums = filter === 'all' || filter === 'albums' || filter === 'popular' || filter === 'trending' || filter === 'new-releases';
   const showArtists = filter === 'all' || filter === 'artists' || filter === 'popular';
@@ -172,8 +181,12 @@ export function HomePage() {
           </section>
 
           {/* Live Open-License Trending Tracks (Audius Protocol) */}
+          {showTracks && (
           <section aria-label="Trending Open Music">
-            <SectionHeader title="Trending Open Music" to="/trending" />
+            <SectionHeader
+              title={filter === 'new-releases' ? 'New Releases & Local Imports' : 'Trending Open Music'}
+              to={filter === 'new-releases' ? '/new-releases' : '/trending'}
+            />
             {discoveryError && discoveredTracks.length === 0 ? (
               <div className="v-card" style={{ padding: 20, display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
                 <div>
@@ -195,9 +208,11 @@ export function HomePage() {
                   </Link>
                 </div>
               </div>
-            ) : discoveredTracks.length === 0 ? (
+            ) : orderedDiscovered.length === 0 ? (
               <div className="v-card" style={{ padding: 24, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 10 }}>
-                <div style={{ fontSize: 16, fontWeight: 600 }}>Start Listening with Real Audio</div>
+                <div style={{ fontSize: 16, fontWeight: 600 }}>
+                  {discoveredTracks.length > 0 ? `No matches for "${filter}" filter` : 'Start Listening with Real Audio'}
+                </div>
                 <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', maxWidth: 520 }}>
                   Import lossless FLAC/WAV/MP3 tracks from your device or discover open-license streams via Audius and Internet Archive.
                 </p>
@@ -212,17 +227,45 @@ export function HomePage() {
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                {discoveredTracks.slice(0, 6).map((trk, i) => (
+                {orderedDiscovered.slice(0, 6).map((trk, i) => (
                   <TrackRow
                     key={trk.id}
                     track={trk}
                     index={i}
-                    queueIds={discoveredTracks.map((x) => x.id)}
+                    queueIds={orderedDiscovered.map((x) => x.id)}
                   />
                 ))}
               </div>
             )}
           </section>
+          )}
+
+          {filter === 'artists' && catalogArtists.length === 0 && (
+            <section aria-label="Artists empty state">
+              <SectionHeader title="Artists" to="/search" />
+              <div className="v-card" style={{ padding: 20, fontSize: 13, color: 'var(--v-text-secondary)' }}>
+                No saved artists yet. Search for any artist in <Link to="/search" style={{ color: 'var(--v-accent-soft)' }}>Search</Link> or <Link to="/explore" style={{ color: 'var(--v-accent-soft)' }}>Explore</Link>.
+              </div>
+            </section>
+          )}
+
+          {filter === 'albums' && catalogAlbums.length === 0 && recentTracks.length === 0 && (
+            <section aria-label="Albums empty state">
+              <SectionHeader title="Albums" to="/explore" />
+              <div className="v-card" style={{ padding: 20, fontSize: 13, color: 'var(--v-text-secondary)' }}>
+                No saved albums yet. Explore releases or import local albums under <Link to="/local-music" style={{ color: 'var(--v-accent-soft)' }}>Local Music</Link>.
+              </div>
+            </section>
+          )}
+
+          {filter === 'playlists' && playlists.length === 0 && (
+            <section aria-label="Playlists empty state">
+              <SectionHeader title="Your Playlists" to="/library?tab=playlists" />
+              <div className="v-card" style={{ padding: 20, fontSize: 13, color: 'var(--v-text-secondary)' }}>
+                No playlists yet. Create your first playlist inside <Link to="/library?tab=playlists" style={{ color: 'var(--v-accent-soft)' }}>Your Library</Link>.
+              </div>
+            </section>
+          )}
 
           {/* Local Imported Files */}
           {localTracks.length > 0 && (

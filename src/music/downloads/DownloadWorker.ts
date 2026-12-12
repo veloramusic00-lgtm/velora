@@ -102,6 +102,25 @@ export class DownloadWorker {
 
     const existingChunks = await this.persistence.getTaskChunks(task.id);
     const savedBytes = existingChunks.reduce((sum, c) => sum + c.bytes.byteLength, 0);
+
+    // Avoid sending Range: bytes=<total>- (HTTP 416) if full payload chunks were already persisted
+    if (task.totalBytes && task.totalBytes > 0 && savedBytes >= task.totalBytes) {
+      const assembled = await this.persistence.assembleTaskBlob(
+        task.id,
+        'application/octet-stream'
+      );
+      if (assembled.size >= task.totalBytes) {
+        return {
+          completedBlob: assembled,
+          mimeType: assembled.type || 'application/octet-stream',
+          totalBytes: assembled.size,
+          etag: task.etag ?? null,
+          lastModified: task.lastModified ?? null,
+          supportsRange: task.supportsRange,
+        };
+      }
+    }
+
     const canAttemptResume = savedBytes > 0 && task.supportsRange;
 
     const headers = new Headers();

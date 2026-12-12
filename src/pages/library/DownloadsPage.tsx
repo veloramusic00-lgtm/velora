@@ -24,7 +24,7 @@ import { formatFileSize } from '../../utils/format';
 type DownloadsTab = 'queue' | 'history' | 'storage';
 
 export function DownloadsSection({ searchQuery = '' }: { searchQuery?: string }) {
-  const { notify } = useAppState();
+  const { notify, settings } = useAppState();
   const {
     downloads,
     downloadSnapshot,
@@ -44,6 +44,12 @@ export function DownloadsSection({ searchQuery = '' }: { searchQuery?: string })
     clearDownloadHistory,
     setDownloadConcurrency,
   } = usePlayer();
+
+  const totalLocalUsedBytes = offlineStorageUsage.storedBytes + downloadSnapshot.tempCacheBytes;
+  const cacheWarnThresholdBytes = settings.storage.maxDemoCacheMb * 1024 * 1024;
+  const isOverCacheThreshold = totalLocalUsedBytes > cacheWarnThresholdBytes;
+  const netConn = (navigator as Navigator & { connection?: { type?: string } }).connection;
+  const isCellular = netConn?.type === 'cellular';
 
   const q = searchQuery.trim().toLowerCase();
   const filteredTasks = q
@@ -95,6 +101,26 @@ export function DownloadsSection({ searchQuery = '' }: { searchQuery?: string })
         </div>
       </div>
 
+      {isOverCacheThreshold && (
+        <div
+          role="alert"
+          className="v-card"
+          style={{ padding: 12, borderColor: 'rgba(255, 164, 43, 0.45)', fontSize: 12.5, color: 'var(--v-warning)' }}
+        >
+          Offline cache ({formatFileSize(totalLocalUsedBytes)}) exceeds your configured warning threshold ({settings.storage.maxDemoCacheMb} MB in Settings &gt; Storage).
+        </div>
+      )}
+
+      {settings.downloads.wifiOnlyPreference && isCellular && (
+        <div
+          role="status"
+          className="v-card"
+          style={{ padding: 12, borderColor: 'rgba(255, 164, 43, 0.45)', fontSize: 12.5, color: 'var(--v-warning)' }}
+        >
+          Cellular connection detected while Wi-Fi only download preference is active. Review downloads before transferring large lossless files.
+        </div>
+      )}
+
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button
@@ -130,7 +156,7 @@ export function DownloadsSection({ searchQuery = '' }: { searchQuery?: string })
                 key={limit}
                 type="button"
                 className={`v-pill${downloadSnapshot.maxConcurrent === limit ? ' v-pill--active' : ''}`}
-                style={{ minHeight: 28, padding: '0 10px', fontSize: 12 }}
+                style={{ minHeight: 36, padding: '0 12px', fontSize: 12 }}
                 onClick={() => setDownloadConcurrency(limit)}
               >
                 {limit}x

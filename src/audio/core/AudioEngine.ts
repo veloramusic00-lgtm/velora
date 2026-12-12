@@ -34,6 +34,7 @@ export interface LoadTrackOptions {
   positionSec?: number;
   autoplay?: boolean;
   onTrackEnded?: () => void;
+  onCrossfadeTransition?: (nextTrack: Track) => void;
 }
 
 type StateListener = (state: PlaybackEngineState) => void;
@@ -46,11 +47,15 @@ export class AudioEngine {
   private activeDeck: DeckId = 'A';
   private standbyDeck: DeckId = 'B';
   private preloadedTrackId: string | null = null;
+  private preloadedTrackObj: Track | null = null;
   private preloadedSourceType: PlaybackEngineState['sourceType'] = 'local-file';
   private crossfadeSec = 0;
   private gaplessEnabled = true;
   private crossfadeTriggeredForTrackId: string | null = null;
+  private crossfadeCleanupTimer: number | null = null;
+  private loadGeneration = 0;
   private onTrackEndedCallback: (() => void) | null = null;
+  private onCrossfadeTransitionCallback: ((nextTrack: Track) => void) | null = null;
   private trackEndNotifiedForId: string | null = null;
   private pendingStartPositionSec = 0;
   private attachedDecks = new Set<DeckId>();
@@ -137,9 +142,19 @@ export class AudioEngine {
     );
   }
 
+  private clearCrossfadeTimer(): void {
+    if (this.crossfadeCleanupTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(this.crossfadeCleanupTimer);
+      this.crossfadeCleanupTimer = null;
+    }
+  }
+
   public async loadTrack(track: Track, options: LoadTrackOptions = {}): Promise<boolean> {
+    const myGen = ++this.loadGeneration;
+    this.clearCrossfadeTimer();
     const positionSec = Math.max(0, options.positionSec ?? 0);
     this.onTrackEndedCallback = options.onTrackEnded ?? null;
+    this.onCrossfadeTransitionCallback = options.onCrossfadeTransition ?? null;
     this.trackEndNotifiedForId = null;
     this.crossfadeTriggeredForTrackId = null;
     this.abLoop = clearAbLoop();
@@ -151,10 +166,12 @@ export class AudioEngine {
         .slice(0, 65536)
         .arrayBuffer()
         .then((buf) => {
+          if (myGen !== this.loadGeneration || this.state.trackId !== track.id) return;
           const rgMeta = extractReplayGainFromHeader(buf);
           this.applyReplayGainForTrack(track.id, rgMeta);
         })
         .catch(() => {
+          if (myGen !== this.loadGeneration || this.state.trackId !== track.id) return;
           this.applyReplayGainForTrack(track.id, { source: 'none' });
         });
     } else {
@@ -177,6 +194,7 @@ export class AudioEngine {
       this.standbyDeck = oldActive;
       const handedOffSourceType = this.preloadedSourceType;
       this.preloadedTrackId = null;
+      this.preloadedTrackObj = null;
 
       this.graph.setDeckGain(this.activeDeck, 1);
       const newEl = this.graph.ensureDeckElement(this.activeDeck);
@@ -215,6 +233,9 @@ export class AudioEngine {
     }
 
     const { resolved, error } = await this.sourceManager.resolveTrackSource(track);
+    if (myGen !== this.loadGeneration) {
+      return false;
+    }
     if (error || !resolved.url || resolved.sourceType === 'unavailable') {
       if (activeEl && !activeEl.paused) {
         activeEl.pause();
@@ -309,6 +330,7 @@ export class AudioEngine {
     }
 
     if (options.autoplay) {
+      if (myGen !== this.loadGeneration) return false;
       return this.play();
     }
     return true;
@@ -339,6 +361,7 @@ export class AudioEngine {
     this.graph.connectDeckToGraph(this.standbyDeck);
     this.graph.setDeckGain(this.standbyDeck, 0);
     this.preloadedTrackId = track.id;
+    this.preloadedTrackObj = track;
     this.preloadedSourceType = resolved.sourceType;
   }
 
@@ -585,11 +608,13 @@ export class AudioEngine {
   }
 
   public destroy(): void {
+    this.clearCrossfadeTimer();
     this.sourceManager.revokeAll();
     this.graph.destroy();
     this.attachedDecks.clear();
     this.listeners.clear();
     this.onTrackEndedCallback = null;
+    this.onCrossfadeTransitionCallback = null;
   }
 
   private bindDeckEvents(deckId: DeckId): void {
@@ -703,10 +728,11 @@ export class AudioEngine {
         }
       }
 
-      // Smooth equal-power crossfade handoff if standby deck is preloaded & crossfade > 0
+      // Smooth equal-power crossfade handoff with atomic deck swap when standby deck is preloaded & crossfade > 0
       if (
         this.crossfadeSec > 0 &&
         this.preloadedTrackId &&
+        this.preloadedTrackObj &&
         this.state.trackId &&
         this.crossfadeTriggeredForTrackId !== this.state.trackId &&
         duration > this.crossfadeSec + 2 &&
@@ -714,10 +740,59 @@ export class AudioEngine {
       ) {
         const standbyEl = this.graph.ensureDeckElement(this.standbyDeck);
         if (standbyEl && standbyEl.src && standbyEl.readyState >= 2) {
+          const oldDeck = this.activeDeck;
+          const newDeck = this.standbyDeck;
+          const nextTrk = this.preloadedTrackObj;
+          const handedOffSourceType = this.preloadedSourceType;
+
           this.crossfadeTriggeredForTrackId = this.state.trackId;
-          this.graph.setDeckGain(this.standbyDeck, 0);
+          this.graph.setDeckGain(newDeck, 0);
+          standbyEl.playbackRate = this.state.playbackRate;
           void standbyEl.play().catch(() => {});
-          this.graph.crossfadeDecksEqualPower(this.activeDeck, this.standbyDeck, this.crossfadeSec);
+          this.graph.crossfadeDecksEqualPower(oldDeck, newDeck, this.crossfadeSec);
+
+          this.activeDeck = newDeck;
+          this.standbyDeck = oldDeck;
+          this.preloadedTrackId = null;
+          this.preloadedTrackObj = null;
+          this.trackEndNotifiedForId = null;
+          this.bindDeckEvents(this.activeDeck);
+
+          const fadeMs = Math.max(150, Math.round(this.crossfadeSec * 1000));
+          this.clearCrossfadeTimer();
+          if (typeof window !== 'undefined') {
+            this.crossfadeCleanupTimer = window.setTimeout(() => {
+              this.crossfadeCleanupTimer = null;
+              if (this.standbyDeck === oldDeck) {
+                const fadingEl = this.graph.ensureDeckElement(oldDeck);
+                if (fadingEl && !fadingEl.paused) {
+                  fadingEl.pause();
+                }
+                this.graph.setDeckGain(oldDeck, 0);
+              }
+            }, fadeMs);
+          }
+
+          const nextProps = this.buildAudioProperties(nextTrk, handedOffSourceType, true);
+          this.updateState({
+            status: 'playing',
+            trackId: nextTrk.id,
+            currentTimeSec: 0,
+            durationSec:
+              Number.isFinite(standbyEl.duration) && standbyEl.duration > 0
+                ? standbyEl.duration
+                : nextTrk.durationSec,
+            bufferedEndSec: 0,
+            sourceType: handedOffSourceType,
+            isPlaying: true,
+            isLoading: false,
+            isBuffering: false,
+            isSeekable: Boolean(standbyEl.seekable && standbyEl.seekable.length > 0),
+            audioProperties: nextProps,
+            error: null,
+          });
+          this.onCrossfadeTransitionCallback?.(nextTrk);
+          return;
         }
       }
 

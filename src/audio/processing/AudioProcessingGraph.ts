@@ -44,9 +44,13 @@ export class AudioProcessingGraph {
   private replayGainDb = 0;
   private preampDb = 0;
   private limiterEnabled = true;
+  private eqEnabled = false;
+  private eqGains: number[] = Array(10).fill(0);
   private parametricEnabled = false;
   private parametricBands: ParametricBand[] = DEFAULT_PARAMETRIC_BANDS;
   private activeBackendId: AudioBackendId = 'browser-webaudio';
+  private energyBuffer: Uint8Array<ArrayBuffer> | null = null;
+  private htmlFadeTimer: number | null = null;
 
   public getAudioContextSampleRate(): number | null {
     return this.ctx?.sampleRate ?? null;
@@ -57,11 +61,13 @@ export class AudioProcessingGraph {
   }
 
   public isEqEnabled(): boolean {
-    return this.eqProcessor?.isEnabled() ?? false;
+    if (this.activeBackendId === 'browser-standard') return false;
+    return this.eqProcessor ? this.eqProcessor.isEnabled() : this.eqEnabled;
   }
 
   public isParametricEnabled(): boolean {
-    return this.parametricProcessor?.isEnabled() ?? false;
+    if (this.activeBackendId === 'browser-standard') return false;
+    return this.parametricProcessor ? this.parametricProcessor.isEnabled() : this.parametricEnabled;
   }
 
   public getActiveBackendInfo(): AudioBackendInfo {
@@ -81,6 +87,7 @@ export class AudioProcessingGraph {
         this.replayGainNode.gain.setTargetAtTime(1, this.ctx.currentTime, 0.02);
       }
     } else {
+      this.eqProcessor?.apply(this.eqEnabled, this.eqGains);
       this.parametricProcessor?.apply(this.parametricEnabled, this.parametricBands);
       this.preampProcessor?.applyPreamp(this.preampDb);
       this.preampProcessor?.setLimiterEnabled(this.limiterEnabled);
@@ -219,6 +226,7 @@ export class AudioProcessingGraph {
     toDeck: DeckId,
     durationSec: number
   ): void {
+    this.cancelHtmlFade();
     const dur = Math.max(0.1, durationSec);
     const fromGain = this.decks[fromDeck]?.deckGain;
     const toGain = this.decks[toDeck]?.deckGain;
@@ -242,8 +250,34 @@ export class AudioProcessingGraph {
       return;
     }
 
+    const fromEl = this.decks[fromDeck]?.element;
+    const toEl = this.decks[toDeck]?.element;
+    if (typeof window !== 'undefined' && fromEl && toEl) {
+      const startMs = Date.now();
+      const totalMs = Math.max(100, Math.round(dur * 1000));
+      const master = this.isMuted ? 0 : this.masterVolume;
+      toEl.volume = 0;
+      this.htmlFadeTimer = window.setInterval(() => {
+        const progress = Math.min(1, (Date.now() - startMs) / totalMs);
+        const theta = progress * (Math.PI / 2);
+        fromEl.volume = Math.max(0, Math.min(1, Math.cos(theta) * master));
+        toEl.volume = Math.max(0, Math.min(1, Math.sin(theta) * master));
+        if (progress >= 1) {
+          this.cancelHtmlFade();
+        }
+      }, 45);
+      return;
+    }
+
     this.setDeckGain(fromDeck, 0, dur);
     this.setDeckGain(toDeck, 1, dur);
+  }
+
+  private cancelHtmlFade(): void {
+    if (this.htmlFadeTimer !== null && typeof window !== 'undefined') {
+      window.clearInterval(this.htmlFadeTimer);
+      this.htmlFadeTimer = null;
+    }
   }
 
   public applyReplayGainDb(db: number): void {
@@ -296,12 +330,18 @@ export class AudioProcessingGraph {
   }
 
   public applyEqualizer(enabled: boolean, gains: number[]): void {
+    this.eqEnabled = Boolean(enabled);
+    this.eqGains = [...gains];
+    if (this.activeBackendId === 'browser-standard') {
+      this.eqProcessor?.apply(false, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+      return;
+    }
     if (!this.eqProcessor) {
       if (enabled || gains.some((g) => g !== 0)) {
         this.ensureContext();
       }
     }
-    this.eqProcessor?.apply(enabled, gains);
+    this.eqProcessor?.apply(this.eqEnabled, this.eqGains);
   }
 
   public async setOutputDevice(deviceId: string): Promise<{ applied: boolean; reason?: string }> {
@@ -344,14 +384,18 @@ export class AudioProcessingGraph {
 
   public getEnergyLevel(): number {
     if (!this.analyser) return 0;
-    const data = new Uint8Array(this.analyser.frequencyBinCount);
-    this.analyser.getByteFrequencyData(data);
+    const binCount = this.analyser.frequencyBinCount;
+    if (!this.energyBuffer || this.energyBuffer.length !== binCount) {
+      this.energyBuffer = new Uint8Array(new ArrayBuffer(binCount));
+    }
+    this.analyser.getByteFrequencyData(this.energyBuffer);
     let sum = 0;
-    for (let i = 0; i < data.length; i++) sum += data[i];
-    return sum / (data.length * 255);
+    for (let i = 0; i < this.energyBuffer.length; i++) sum += this.energyBuffer[i];
+    return sum / (this.energyBuffer.length * 255);
   }
 
   public destroy(): void {
+    this.cancelHtmlFade();
     (['A', 'B'] as DeckId[]).forEach((id) => {
       const deck = this.decks[id];
       if (!deck) return;

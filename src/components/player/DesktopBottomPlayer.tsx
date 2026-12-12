@@ -56,8 +56,8 @@ export function DesktopBottomPlayer() {
     toggleLike,
     openNowPlaying,
     setQueueOpen,
-    setLyricsOpen,
-    setAudioInfoOpen,
+    openLyricsForTrack,
+    openAudioInfoForTrack,
     activeOutputDevice,
   } = usePlayer();
 
@@ -279,7 +279,7 @@ export function DesktopBottomPlayer() {
           <button
             type="button"
             className="v-hide-tablet"
-            onClick={() => setAudioInfoOpen(true)}
+            onClick={() => openAudioInfoForTrack(currentTrack.id)}
             aria-label="Open technical audio information"
             style={{ display: 'inline-flex' }}
           >
@@ -291,7 +291,7 @@ export function DesktopBottomPlayer() {
           className="v-icon-btn v-icon-btn--plain"
           style={{ width: 34, height: 34, minWidth: 34, minHeight: 34 }}
           aria-label="Technical audio information"
-          onClick={() => setAudioInfoOpen(true)}
+          onClick={() => openAudioInfoForTrack(currentTrack.id)}
         >
           <Info size={16} />
         </button>
@@ -300,7 +300,7 @@ export function DesktopBottomPlayer() {
           className="v-icon-btn v-icon-btn--plain"
           style={{ width: 34, height: 34, minWidth: 34, minHeight: 34 }}
           aria-label="Lyrics"
-          onClick={() => setLyricsOpen(true)}
+          onClick={() => openLyricsForTrack(currentTrack.id)}
         >
           <Mic2 size={16} />
         </button>

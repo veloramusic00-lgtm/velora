@@ -121,6 +121,7 @@ export function SearchPage() {
 
     setExternalLoading(true);
     setExternalError(null);
+    setMbArtworkById({});
 
     try {
       const [mbRes, audioRes] = await Promise.allSettled([
@@ -161,6 +162,15 @@ export function SearchPage() {
         setProviderNotes(audioRes.value.providerNotes);
       } else {
         setOpenAudioCandidates([]);
+        setProviderNotes([]);
+      }
+
+      if (mbRes.status === 'rejected' && audioRes.status === 'rejected') {
+        setExternalError('External metadata and open-audio providers could not be reached right now.');
+      } else if (audioRes.status === 'rejected') {
+        setExternalError('Open-audio search failed; showing MusicBrainz metadata matches only.');
+      } else if (mbRes.status === 'rejected') {
+        setExternalError('MusicBrainz metadata lookup unavailable; showing open-audio results.');
       }
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -248,9 +258,11 @@ export function SearchPage() {
                   setRawQuery('');
                   setDebouncedQuery('');
                   setMbRecordings([]);
+                  setMbArtworkById({});
                   setOpenAudioCandidates([]);
+                  setExternalError(null);
                 }}
-                style={{ width: 34, height: 34, minWidth: 34, minHeight: 34, color: '#121212' }}
+                style={{ width: 36, height: 36, minWidth: 36, minHeight: 36, color: '#121212' }}
               >
                 <X size={18} />
               </button>
@@ -317,8 +329,8 @@ export function SearchPage() {
       {/* Results State */}
       {q && !isDebouncing && (
         <>
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-            <div className="v-hscroll" role="tablist" aria-label="Filter search results" style={{ gap: 8, flex: '1 1 280px', minWidth: 0 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div className="v-hscroll" role="tablist" aria-label="Filter search results" style={{ gap: 8, width: '100%' }}>
               {(
                 [
                   ['all', `All (${totalResults})`],
@@ -342,17 +354,24 @@ export function SearchPage() {
               ))}
             </div>
 
-            <button
-              type="button"
-              className="v-btn v-btn--secondary"
-              disabled={externalLoading}
-              onClick={() => void handleExternalDiscovery()}
-              style={{ flexShrink: 0 }}
-            >
-              <Globe size={15} />
-              {externalLoading ? 'Searching Providers...' : 'Search MusicBrainz & Open Audio'}
-            </button>
+            <div style={{ display: 'flex', justifyContent: 'flex-start' }}>
+              <button
+                type="button"
+                className="v-btn v-btn--secondary"
+                disabled={externalLoading}
+                onClick={() => void handleExternalDiscovery()}
+              >
+                <Globe size={15} />
+                {externalLoading ? 'Searching Providers...' : 'Search MusicBrainz & Open Audio'}
+              </button>
+            </div>
           </div>
+
+          {externalError && (
+            <div role="alert" className="v-card" style={{ padding: 14, color: 'var(--v-warning)', fontSize: 13 }}>
+              {externalError}
+            </div>
+          )}
 
           {totalResults === 0 && mbRecordings.length === 0 && openAudioCandidates.length === 0 ? (
             <div className="v-card" style={{ padding: 32, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
@@ -394,10 +413,10 @@ export function SearchPage() {
                       onClick={() => navigate(`/track/${topResultTrack.id}`)}
                       style={{ display: 'flex', alignItems: 'center', gap: 14, textAlign: 'left', minWidth: 0, flex: 1 }}
                     >
-                      <img
+                      <ArtworkImage
                         src={topResultTrack.artworkUrl}
                         alt={topResultTrack.title}
-                        style={{ width: 68, height: 68, borderRadius: 14, objectFit: 'cover', flexShrink: 0 }}
+                        style={{ width: 68, height: 68, borderRadius: 14, flexShrink: 0 }}
                       />
                       <div style={{ minWidth: 0 }}>
                         <div style={{ fontSize: 17, fontWeight: 600 }}>{topResultTrack.title}</div>
@@ -510,12 +529,6 @@ export function SearchPage() {
                 </section>
               )}
 
-              {externalError && (
-                <div className="v-card" style={{ padding: 14, color: 'var(--v-warning)', fontSize: 13 }}>
-                  {externalError}
-                </div>
-              )}
-
               {openAudioCandidates.length > 0 && (
                 <section aria-label="Open licensed playable audio">
                   <h2 className="v-section-head__title" style={{ marginBottom: 12 }}>
@@ -577,10 +590,10 @@ export function SearchPage() {
                       >
                         <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 220, flex: 1 }}>
                           {rec.mbid && mbArtworkById[rec.mbid] ? (
-                            <img
+                            <ArtworkImage
                               src={mbArtworkById[rec.mbid]}
                               alt={rec.title}
-                              style={{ width: 44, height: 44, borderRadius: 8, objectFit: 'cover' }}
+                              style={{ width: 44, height: 44, borderRadius: 8, flexShrink: 0 }}
                             />
                           ) : (
                             <div

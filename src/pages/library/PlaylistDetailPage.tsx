@@ -93,6 +93,7 @@ export function PlaylistDetailPage() {
   const [artworkOpen, setArtworkOpen] = useState(false);
   const [addSongsOpen, setAddSongsOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [uploadingArtwork, setUploadingArtwork] = useState(false);
   const artworkFileRef = useRef<HTMLInputElement | null>(null);
 
@@ -125,7 +126,7 @@ export function PlaylistDetailPage() {
   const canEdit =
     !playlist.isSystem &&
     playlist.category === 'User' &&
-    (!isAuthenticated || playlist.userId === user?.id);
+    (!playlist.userId || (isAuthenticated && playlist.userId === user?.id));
 
   const tracks = playlist.trackIds
     .map((tid) => getTrackById(tid))
@@ -215,10 +216,7 @@ export function PlaylistDetailPage() {
                   type="button"
                   className="v-btn v-btn--ghost"
                   style={{ minHeight: 36, padding: '0 10px', fontSize: 12.5, color: 'var(--v-error)' }}
-                  onClick={() => {
-                    deletePlaylist(playlist.id);
-                    navigate('/library?tab=playlists');
-                  }}
+                  onClick={() => setDeleteConfirmOpen(true)}
                 >
                   <Trash2 size={14} /> Delete
                 </button>
@@ -287,7 +285,7 @@ export function PlaylistDetailPage() {
                   <button
                     type="button"
                     className="v-btn v-btn--ghost"
-                    style={{ minHeight: 30, padding: '0 8px', fontSize: 11.5 }}
+                    style={{ minHeight: 34, padding: '0 10px', fontSize: 12 }}
                     aria-label={`Move ${track.title} up`}
                     disabled={idx === 0}
                     onClick={() => reorderPlaylistTracks(playlist.id, idx, idx - 1)}
@@ -297,7 +295,7 @@ export function PlaylistDetailPage() {
                   <button
                     type="button"
                     className="v-btn v-btn--ghost"
-                    style={{ minHeight: 30, padding: '0 8px', fontSize: 11.5 }}
+                    style={{ minHeight: 34, padding: '0 10px', fontSize: 12 }}
                     aria-label={`Move ${track.title} down`}
                     disabled={idx === tracks.length - 1}
                     onClick={() => reorderPlaylistTracks(playlist.id, idx, idx + 1)}
@@ -307,7 +305,7 @@ export function PlaylistDetailPage() {
                   <button
                     type="button"
                     className="v-btn v-btn--ghost"
-                    style={{ minHeight: 30, padding: '0 8px', fontSize: 11.5, color: 'var(--v-error)' }}
+                    style={{ minHeight: 34, padding: '0 10px', fontSize: 12, color: 'var(--v-error)' }}
                     aria-label={`Remove ${track.title} from playlist`}
                     onClick={() => removeTrackFromPlaylist(playlist.id, track.id)}
                   >
@@ -321,7 +319,19 @@ export function PlaylistDetailPage() {
       )}
 
       <DialogModal open={renameOpen} onClose={() => setRenameOpen(false)} title="Edit Playlist Details" maxWidth={440}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (titleInput.trim() && titleInput.trim() !== playlist.title) {
+              renamePlaylist(playlist.id, titleInput);
+            }
+            if (descInput.trim() !== playlist.description) {
+              updatePlaylistDescription(playlist.id, descInput);
+            }
+            setRenameOpen(false);
+          }}
+          style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+        >
           <label htmlFor="pl-edit-title" style={{ fontSize: 12, color: 'var(--v-text-secondary)' }}>Title</label>
           <input
             id="pl-edit-title"
@@ -343,20 +353,33 @@ export function PlaylistDetailPage() {
           />
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
             <button type="button" className="v-btn v-btn--secondary" onClick={() => setRenameOpen(false)}>Cancel</button>
+            <button type="submit" className="v-btn v-btn--primary" disabled={!titleInput.trim()}>
+              Save
+            </button>
+          </div>
+        </form>
+      </DialogModal>
+
+      <DialogModal open={deleteConfirmOpen} onClose={() => setDeleteConfirmOpen(false)} title="Delete Playlist" maxWidth={400}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', lineHeight: 1.5 }}>
+            Delete <strong>{playlist.title}</strong> permanently? This removes the playlist and cannot be undone.
+          </p>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <button type="button" className="v-btn v-btn--secondary" onClick={() => setDeleteConfirmOpen(false)}>
+              Cancel
+            </button>
             <button
               type="button"
               className="v-btn v-btn--primary"
+              style={{ backgroundColor: 'var(--v-error)' }}
               onClick={() => {
-                if (titleInput.trim() && titleInput.trim() !== playlist.title) {
-                  renamePlaylist(playlist.id, titleInput);
-                }
-                if (descInput.trim() !== playlist.description) {
-                  updatePlaylistDescription(playlist.id, descInput);
-                }
-                setRenameOpen(false);
+                deletePlaylist(playlist.id);
+                setDeleteConfirmOpen(false);
+                navigate('/library?tab=playlists');
               }}
             >
-              Save
+              Delete Playlist
             </button>
           </div>
         </div>
@@ -420,6 +443,14 @@ export function PlaylistDetailPage() {
       </DialogModal>
 
       <DialogModal open={addSongsOpen} onClose={() => setAddSongsOpen(false)} title="Add Tracks to Playlist" maxWidth={520}>
+        {allTracks.length === 0 ? (
+          <div style={{ padding: '16px 4px', fontSize: 13, color: 'var(--v-text-secondary)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <span>No tracks loaded in this session yet. Import local files or discover open-license streams first.</span>
+            <Link to="/acquire" className="v-btn v-btn--primary" onClick={() => setAddSongsOpen(false)} style={{ alignSelf: 'flex-start' }}>
+              Acquire Open Audio
+            </Link>
+          </div>
+        ) : (
         <ul style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: '55dvh', overflowY: 'auto' }}>
           {allTracks.map((trk) => {
             const exists = playlist.trackIds.includes(trk.id);
@@ -446,6 +477,7 @@ export function PlaylistDetailPage() {
             );
           })}
         </ul>
+        )}
       </DialogModal>
 
       <SharePlaylistModal

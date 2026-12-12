@@ -74,7 +74,8 @@ export async function signInWithEmail(
 export async function signInWithGoogleOAuth(redirectPath = '/home'): Promise<AuthActionResult> {
   try {
     const supabase = getSupabaseClient();
-    const safeNext = redirectPath.startsWith('/') ? redirectPath : '/home';
+    const safeNext =
+      redirectPath.startsWith('/') && !redirectPath.startsWith('//') ? redirectPath : '/home';
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {

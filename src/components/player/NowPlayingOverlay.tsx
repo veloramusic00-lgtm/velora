@@ -56,8 +56,8 @@ export function NowPlayingOverlay() {
     isLiked,
     toggleLike,
     setQueueOpen,
-    setLyricsOpen,
-    setAudioInfoOpen,
+    openLyricsForTrack,
+    openAudioInfoForTrack,
     activeOutputDevice,
     visualizationConfig,
     abLoop,
@@ -289,7 +289,7 @@ export function NowPlayingOverlay() {
                   style={{ minHeight: 40, padding: '8px 12px', fontSize: 13.5, borderRadius: 8 }}
                   onClick={() => {
                     setMoreMenuOpen(false);
-                    setAudioInfoOpen(true);
+                    openAudioInfoForTrack(currentTrack.id);
                   }}
                 >
                   <Info size={16} /> Audio Quality Details
@@ -472,7 +472,7 @@ export function NowPlayingOverlay() {
                 {currentTrack.audioMetadata.badges[0] && (
                   <button
                     type="button"
-                    onClick={() => setAudioInfoOpen(true)}
+                    onClick={() => openAudioInfoForTrack(currentTrack.id)}
                     aria-label="View audio quality details"
                   >
                     <QualityBadge badge={currentTrack.audioMetadata.badges[0]} />
@@ -679,7 +679,7 @@ export function NowPlayingOverlay() {
                 type="button"
                 className="v-icon-btn v-icon-btn--plain"
                 aria-label="Open lyrics"
-                onClick={() => setLyricsOpen(true)}
+                onClick={() => openLyricsForTrack(currentTrack.id)}
                 style={{ width: 40, height: 40, color: '#ffffff' }}
               >
                 <Mic2 size={18} />

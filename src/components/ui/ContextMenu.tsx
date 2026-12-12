@@ -5,6 +5,7 @@ import {
   Info,
   ListMusic,
   ListPlus,
+  Mic2,
   Play,
   Share2,
   SkipForward,
@@ -35,8 +36,35 @@ export function ContextMenu() {
   useEffect(() => {
     if (!contextMenu) return;
 
+    const frameId = window.requestAnimationFrame(() => {
+      const firstItem = menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]');
+      firstItem?.focus();
+    });
+
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeContextMenu();
+      if (e.key === 'Escape') {
+        closeContextMenu();
+        return;
+      }
+      if (!menuRef.current) return;
+      const items = Array.from(
+        menuRef.current.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+      );
+      if (items.length === 0) return;
+      const currentIdx = items.indexOf(document.activeElement as HTMLButtonElement);
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        items[(currentIdx + 1) % items.length].focus();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        items[(currentIdx <= 0 ? items.length - 1 : currentIdx - 1)].focus();
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        items[0].focus();
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        items[items.length - 1].focus();
+      }
     };
     const handleOutside = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
@@ -46,6 +74,7 @@ export function ContextMenu() {
     window.addEventListener('keydown', handleKey);
     window.addEventListener('mousedown', handleOutside);
     return () => {
+      window.cancelAnimationFrame(frameId);
       window.removeEventListener('keydown', handleKey);
       window.removeEventListener('mousedown', handleOutside);
     };
@@ -106,7 +135,7 @@ export function ContextMenu() {
     },
     {
       label: 'Lyrics',
-      icon: ListMusic,
+      icon: Mic2,
       onClick: () => openLyricsForTrack(track.id),
     },
     {

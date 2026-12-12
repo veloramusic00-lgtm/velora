@@ -173,7 +173,11 @@ export class AudioSourceResolver {
     const results: AudioSourceCandidate[] = [];
     const notes: string[] = [];
 
-    for (const provider of [internetArchiveAudioProvider, jamendoAudioProvider]) {
+    for (const provider of [
+      audiusAudioProvider,
+      internetArchiveAudioProvider,
+      jamendoAudioProvider,
+    ]) {
       if (!provider.isConfigured()) {
         notes.push(`${provider.displayName}: requires API credentials before searching.`);
         continue;

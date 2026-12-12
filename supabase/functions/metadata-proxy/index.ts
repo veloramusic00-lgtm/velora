@@ -1,28 +1,63 @@
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
+const ALLOWED_ORIGINS = new Set([
+  'https://velora.veloramusic00.workers.dev',
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  'http://localhost:4173',
+  'http://127.0.0.1:4173',
+  'capacitor://localhost',
+  'https://localhost',
+]);
+
+function getCorsHeaders(req: Request): Record<string, string> {
+  const origin = req.headers.get('origin') ?? '';
+  const allowOrigin = ALLOWED_ORIGINS.has(origin) ? origin : 'https://velora.veloramusic00.workers.dev';
+  return {
+    'Access-Control-Allow-Origin': allowOrigin,
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    Vary: 'Origin',
+  };
+}
 
 const MB_USER_AGENT = 'VELORA/1.0 (https://velora.audio)';
+let mbQueue: Promise<void> = Promise.resolve();
 let lastMbCallMs = 0;
 
-function jsonResponse(payload: unknown, status = 200): Response {
+async function waitMusicBrainzTurn(): Promise<void> {
+  const nextTurn = mbQueue.then(async () => {
+    const elapsed = Date.now() - lastMbCallMs;
+    if (lastMbCallMs > 0 && elapsed < 1050) {
+      await new Promise((r) => setTimeout(r, 1050 - elapsed));
+    }
+    lastMbCallMs = Date.now();
+  });
+  mbQueue = nextTurn.catch(() => {});
+  await nextTurn;
+}
+
+function jsonResponse(req: Request, payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), {
     status,
-    headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+    headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' },
   });
 }
 
 serve(async (req: Request) => {
+  const origin = req.headers.get('origin');
+  const corsHeaders = getCorsHeaders(req);
+
+  if (origin && !ALLOWED_ORIGINS.has(origin)) {
+    return jsonResponse(req, { error: 'Origin not allowed' }, 403);
+  }
+
   if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: CORS_HEADERS });
+    return new Response('ok', { headers: corsHeaders });
   }
 
   if (req.method !== 'POST') {
-    return jsonResponse({ error: 'Method not allowed' }, 405);
+    return jsonResponse(req, { error: 'Method not allowed' }, 405);
   }
 
   try {
@@ -43,14 +78,10 @@ serve(async (req: Request) => {
         path.includes('@') ||
         path.includes('#')
       ) {
-        return jsonResponse({ error: 'Invalid or disallowed MusicBrainz API path' }, 400);
+        return jsonResponse(req, { error: 'Invalid or disallowed MusicBrainz API path' }, 400);
       }
 
-      const elapsed = Date.now() - lastMbCallMs;
-      if (lastMbCallMs > 0 && elapsed < 1050) {
-        await new Promise((r) => setTimeout(r, 1050 - elapsed));
-      }
-      lastMbCallMs = Date.now();
+      await waitMusicBrainzTurn();
 
       const targetUrl = `https://musicbrainz.org/ws/2${path}`;
       const upstream = await fetch(targetUrl, {
@@ -62,7 +93,7 @@ serve(async (req: Request) => {
       const text = await upstream.text();
       return new Response(text, {
         status: upstream.status,
-        headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
 
@@ -70,6 +101,7 @@ serve(async (req: Request) => {
       const clientKey = Deno.env.get('ACOUSTID_CLIENT_KEY');
       if (!clientKey) {
         return jsonResponse(
+          req,
           { error: 'ACOUSTID_CLIENT_KEY secret is not configured on the Supabase Edge Function.' },
           501
         );
@@ -77,7 +109,7 @@ serve(async (req: Request) => {
       const fp = body.params?.fingerprint ?? '';
       const duration = body.params?.duration ?? '';
       if (!fp || !duration) {
-        return jsonResponse({ error: 'fingerprint and duration are required' }, 400);
+        return jsonResponse(req, { error: 'fingerprint and duration are required' }, 400);
       }
       const query = new URLSearchParams({
         client: clientKey,
@@ -92,7 +124,7 @@ serve(async (req: Request) => {
       const text = await upstream.text();
       return new Response(text, {
         status: upstream.status,
-        headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
 
@@ -100,6 +132,7 @@ serve(async (req: Request) => {
       const clientId = Deno.env.get('JAMENDO_CLIENT_ID');
       if (!clientId) {
         return jsonResponse(
+          req,
           { error: 'JAMENDO_CLIENT_ID secret is not configured on the Supabase Edge Function.' },
           501
         );
@@ -121,13 +154,14 @@ serve(async (req: Request) => {
       const text = await upstream.text();
       return new Response(text, {
         status: upstream.status,
-        headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
 
-    return jsonResponse({ error: 'Unsupported provider' }, 400);
+    return jsonResponse(req, { error: 'Unsupported provider' }, 400);
   } catch (err) {
     return jsonResponse(
+      req,
       { error: err instanceof Error ? err.message : 'Unexpected metadata proxy failure' },
       500
     );

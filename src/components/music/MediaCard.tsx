@@ -137,10 +137,10 @@ export function PlaylistCard({ playlist, compact = false }: { playlist: Playlist
             position: 'absolute',
             top: 8,
             right: 8,
-            width: 30,
-            height: 30,
-            minWidth: 30,
-            minHeight: 30,
+            width: 36,
+            height: 36,
+            minWidth: 36,
+            minHeight: 36,
             backgroundColor: 'rgba(0,0,0,0.62)',
             borderColor: 'rgba(255,255,255,0.16)',
           }}
@@ -171,12 +171,14 @@ export function PlaylistCard({ playlist, compact = false }: { playlist: Playlist
         </span>
       </button>
 
-      <SharePlaylistModal
-        open={shareOpen}
-        onClose={() => setShareOpen(false)}
-        playlist={playlist}
-        tracks={tracks}
-      />
+      {shareOpen && (
+        <SharePlaylistModal
+          open={shareOpen}
+          onClose={() => setShareOpen(false)}
+          playlist={playlist}
+          tracks={tracks}
+        />
+      )}
     </article>
   );
 }

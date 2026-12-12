@@ -6,7 +6,6 @@ import { ArtworkImage } from '../ui/ArtworkImage';
 export function MobileMiniPlayer() {
   const {
     currentTrack,
-    hasActiveSession,
     isPlaying,
     isLoadingAudio,
     isBuffering,
@@ -23,7 +22,7 @@ export function MobileMiniPlayer() {
 
   const touchStartX = useRef<number | null>(null);
 
-  if (!currentTrack || !hasActiveSession) return null;
+  if (!currentTrack) return null;
 
   const pct = durationSec > 0 ? Math.min(100, (positionSec / durationSec) * 100) : 0;
   const busy = isLoadingAudio || isBuffering;

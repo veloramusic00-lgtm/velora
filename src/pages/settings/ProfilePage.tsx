@@ -187,8 +187,11 @@ export function ProfilePage() {
                   text: `Listening profile on VELORA (${likedTrackIds.length} liked tracks, ${playlists.length} playlists).`,
                   url: window.location.href,
                 }).then((outcome) => {
+                  if (outcome.cancelled) return;
                   if (outcome.ok && outcome.method === 'clipboard') {
                     notify('Profile link copied to clipboard', 'success');
+                  } else if (!outcome.ok) {
+                    notify('Unable to share profile right now', 'warning');
                   }
                 });
               }}
@@ -299,7 +302,7 @@ export function ProfilePage() {
             disabled={saving}
             onClick={() => void handleSaveProfile()}
           >
-            <Check size={15} /> {saving ? 'Saving...' : 'Save Name'}
+            <Check size={15} /> {saving ? 'Saving...' : 'Save Profile'}
           </button>
 
           {isAuthenticated && (
@@ -340,11 +343,17 @@ export function ProfilePage() {
 
       <section>
         <h2 className="v-section-head__title" style={{ marginBottom: 12 }}>Playlists</h2>
-        <div className="v-media-grid">
-          {playlists.slice(0, 4).map((pl) => (
-            <PlaylistCard key={pl.id} playlist={pl} />
-          ))}
-        </div>
+        {playlists.length === 0 ? (
+          <div className="v-card" style={{ padding: 20, fontSize: 13, color: 'var(--v-text-secondary)' }}>
+            No playlists saved yet. Visit <Link to="/library?tab=playlists" style={{ color: 'var(--v-accent-soft)' }}>Your Library</Link> to create one.
+          </div>
+        ) : (
+          <div className="v-media-grid">
+            {playlists.slice(0, 4).map((pl) => (
+              <PlaylistCard key={pl.id} playlist={pl} />
+            ))}
+          </div>
+        )}
       </section>
 
       <DialogModal

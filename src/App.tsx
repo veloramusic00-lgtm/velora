@@ -174,10 +174,12 @@ function AppShell({ children }: { children: ReactNode }) {
 }
 
 function NowPlayingRouteTrigger() {
-  const { openNowPlaying } = usePlayer();
+  const { currentTrack, openNowPlaying } = usePlayer();
   useEffect(() => {
-    openNowPlaying();
-  }, [openNowPlaying]);
+    if (currentTrack) {
+      openNowPlaying();
+    }
+  }, [currentTrack, openNowPlaying]);
   return <HomePage />;
 }
 

@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { DacInfoPanel } from '../../components/audio/DacInfoPanel';
 import { EqualizerPanel } from '../../components/audio/EqualizerPanel';
 import { OutputDevicesPanel } from '../../components/audio/OutputDevicesPanel';
+import { DialogModal } from '../../components/ui/DialogModal';
 import { useAppState } from '../../context/AppStateContext';
 import { useAuthContext } from '../../context/AuthContext';
 import { usePlayer } from '../../context/PlayerContext';
@@ -33,6 +34,7 @@ export function SettingsPage() {
   const { settings, updateSettings, resetSettings, resetOnboarding, clearRecentSearches, notify } = useAppState();
   const { clearListeningHistory, localTracks } = usePlayer();
   const [activeCat, setActiveCat] = useState<SettingsCategory>('General');
+  const [confirmClearType, setConfirmClearType] = useState<'history' | 'search' | null>(null);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20, paddingTop: 'calc(12px + env(safe-area-inset-top, 0px))' }}>
@@ -69,11 +71,11 @@ export function SettingsPage() {
 
         {activeCat === 'General' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
               <span>Display Language</span>
               <span className="v-badge">English</span>
             </div>
-            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
               <span>Default Start Screen</span>
               <select
                 className="v-input"
@@ -89,7 +91,7 @@ export function SettingsPage() {
                 <option value="Library">Library</option>
               </select>
             </label>
-            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
               <span>Offline Mode (Pause Online Streams &amp; Searches)</span>
               <input
                 type="checkbox"
@@ -267,7 +269,7 @@ export function SettingsPage() {
 
         {activeCat === 'Library' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
               <span>Default Library View</span>
               <select
                 className="v-input"
@@ -296,14 +298,14 @@ export function SettingsPage() {
               aria-label="Offline cache limit in MB"
               value={settings.storage.maxDemoCacheMb}
               onChange={(e) => updateSettings('storage', { maxDemoCacheMb: Number(e.target.value) })}
-              style={{ width: 220, accentColor: 'var(--v-accent)' }}
+              style={{ width: 'min(260px, 100%)', accentColor: 'var(--v-accent)' }}
             />
           </div>
         )}
 
         {activeCat === 'Downloads' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
               <span>Wi-Fi only download preference</span>
               <input
                 type="checkbox"
@@ -316,7 +318,7 @@ export function SettingsPage() {
 
         {activeCat === 'Notifications' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
               <span>Action toast notifications</span>
               <input
                 type="checkbox"
@@ -329,8 +331,8 @@ export function SettingsPage() {
 
         {activeCat === 'Privacy' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>Save listening history locally</span>
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+              <span>Save listening history {isAuthenticated ? '(synced & local)' : 'locally'}</span>
               <input
                 type="checkbox"
                 checked={settings.privacy.saveListeningHistory}
@@ -338,10 +340,10 @@ export function SettingsPage() {
               />
             </label>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-              <button type="button" className="v-btn v-btn--secondary" onClick={clearListeningHistory}>
+              <button type="button" className="v-btn v-btn--secondary" onClick={() => setConfirmClearType('history')}>
                 Clear Listening History
               </button>
-              <button type="button" className="v-btn v-btn--secondary" onClick={clearRecentSearches}>
+              <button type="button" className="v-btn v-btn--secondary" onClick={() => setConfirmClearType('search')}>
                 Clear Search History
               </button>
             </div>
@@ -362,6 +364,38 @@ export function SettingsPage() {
           </div>
         )}
       </section>
+
+      <DialogModal
+        open={confirmClearType !== null}
+        onClose={() => setConfirmClearType(null)}
+        title={confirmClearType === 'history' ? 'Clear Listening History' : 'Clear Search History'}
+        maxWidth={400}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', lineHeight: 1.5 }}>
+            {confirmClearType === 'history'
+              ? 'Remove all recently played track records?'
+              : 'Remove all saved recent search queries?'}
+          </p>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <button type="button" className="v-btn v-btn--secondary" onClick={() => setConfirmClearType(null)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="v-btn v-btn--primary"
+              style={{ backgroundColor: 'var(--v-error)' }}
+              onClick={() => {
+                if (confirmClearType === 'history') clearListeningHistory();
+                else clearRecentSearches();
+                setConfirmClearType(null);
+              }}
+            >
+              Confirm Clear
+            </button>
+          </div>
+        </div>
+      </DialogModal>
     </div>
   );
 }

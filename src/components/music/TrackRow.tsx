@@ -27,12 +27,17 @@ export function TrackRow({
   const { currentTrack, isPlaying, playTrack, togglePlayPause, isLiked, toggleLike } = usePlayer();
   const { openContextMenu } = useAppState();
   const longPressTimer = useRef<number | null>(null);
+  const suppressNextClickRef = useRef(false);
 
   const isCurrent = currentTrack?.id === track.id;
   const activePlaying = isCurrent && isPlaying;
   const liked = isLiked(track.id);
 
   const handlePlayRow = () => {
+    if (suppressNextClickRef.current) {
+      suppressNextClickRef.current = false;
+      return;
+    }
     if (isCurrent) {
       togglePlayPause();
     } else {
@@ -58,7 +63,9 @@ export function TrackRow({
         if (!touch) return;
         const x = touch.clientX;
         const y = touch.clientY;
+        suppressNextClickRef.current = false;
         longPressTimer.current = window.setTimeout(() => {
+          suppressNextClickRef.current = true;
           openContextMenu(track, x, y);
         }, 520);
       }}
@@ -126,7 +133,13 @@ export function TrackRow({
         <div style={{ minWidth: 0, flex: 1 }}>
           <button
             type="button"
-            onClick={() => navigate(`/track/${track.id}`)}
+            onClick={() => {
+              if (suppressNextClickRef.current) {
+                suppressNextClickRef.current = false;
+                return;
+              }
+              navigate(`/track/${track.id}`);
+            }}
             style={{
               display: 'block',
               maxWidth: '100%',

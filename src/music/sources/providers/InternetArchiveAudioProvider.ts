@@ -146,8 +146,11 @@ export class InternetArchiveAudioProvider implements AudioProvider {
     const clean = query.trim();
     if (!clean) return [];
 
+    const escaped = clean.replace(/([+\-&|!(){}[\]^"~*?:\\/])/g, '\\$1').trim();
+    if (!escaped) return [];
+
     // Restrict explicitly to open-licensed / Creative Commons / Public Domain audio items
-    const q = `(${clean}) AND mediatype:audio AND licenseurl:(creativecommons.org OR publicdomain)`;
+    const q = `(${escaped}) AND mediatype:audio AND licenseurl:(creativecommons.org OR publicdomain)`;
     const url =
       `https://archive.org/advancedsearch.php?q=${encodeURIComponent(q)}` +
       `&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=licenseurl&rows=${Math.min(12, Math.max(1, limit))}&output=json`;

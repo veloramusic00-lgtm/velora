@@ -202,6 +202,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const playbackLatestRef = useRef<Partial<CloudPlaybackSnapshot> | undefined>(undefined);
   const settingsTimerRef = useRef<number | null>(null);
   const hydratedUidRef = useRef<string | null>(null);
+  const suppressGuestPersistRef = useRef(false);
+  const hydratingCloudRef = useRef(false);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const themeRef = useRef(theme);
@@ -225,23 +227,29 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     };
     setActivityNotices((prev) => {
       const next = [entry, ...prev].slice(0, 25);
-      writeStorage('velora_activity_v1', next);
+      if (!isAuthenticated && hydratedUidRef.current === null && !suppressGuestPersistRef.current) {
+        writeStorage('velora_activity_v1', next);
+      }
       return next;
     });
-  }, []);
+  }, [isAuthenticated]);
 
   const markAllActivitiesRead = useCallback(() => {
     setActivityNotices((prev) => {
       const next = prev.map((a) => ({ ...a, read: true }));
-      writeStorage('velora_activity_v1', next);
+      if (!isAuthenticated && hydratedUidRef.current === null && !suppressGuestPersistRef.current) {
+        writeStorage('velora_activity_v1', next);
+      }
       return next;
     });
-  }, []);
+  }, [isAuthenticated]);
 
   const clearActivities = useCallback(() => {
     setActivityNotices([]);
-    writeStorage('velora_activity_v1', []);
-  }, []);
+    if (!isAuthenticated && hydratedUidRef.current === null && !suppressGuestPersistRef.current) {
+      writeStorage('velora_activity_v1', []);
+    }
+  }, [isAuthenticated]);
 
   const unreadActivityCount = activityNotices.filter((a) => !a.read).length;
 
@@ -261,46 +269,18 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     []
   );
 
-  // Persist guest local storage only when not logged in so multi-account state never pollutes guest cache
-  useEffect(() => {
-    if (!isAuthenticated) writeStorage('velora_onboarding_done_v1', onboardingCompleted);
-  }, [onboardingCompleted, isAuthenticated]);
-
-  useEffect(() => {
-    if (!isAuthenticated) writeStorage('velora_profile_v1', profile);
-  }, [profile, isAuthenticated]);
-
-  useEffect(() => {
-    if (!isAuthenticated) writeStorage('velora_settings_v1', settings);
-    document.documentElement.setAttribute(
-      'data-reduced-motion',
-      settings.appearance.reducedMotionOverride ? 'true' : 'false'
-    );
-  }, [settings, isAuthenticated]);
-
-  useEffect(() => {
-    if (!isAuthenticated) writeStorage('velora_followed_artists_v1', followedArtistIds);
-  }, [followedArtistIds, isAuthenticated]);
-
-  useEffect(() => {
-    if (!isAuthenticated) writeStorage('velora_saved_albums_v1', savedAlbumIds);
-  }, [savedAlbumIds, isAuthenticated]);
-
-  useEffect(() => {
-    if (!isAuthenticated) writeStorage('velora_pinned_playlists_v1', pinnedPlaylistIds);
-  }, [pinnedPlaylistIds, isAuthenticated]);
-
-  useEffect(() => {
-    if (!isAuthenticated) writeStorage('velora_recent_searches_v1', recentSearches);
-  }, [recentSearches, isAuthenticated]);
-
-  // Hydrate or purge account state whenever auth user changes
+  // Hydrate or purge account state BEFORE guest localStorage effects run to prevent sign-out PII/library leakage
   useEffect(() => {
     const uid = user?.id ?? null;
 
     if (!uid || !isAuthenticated) {
       if (hydratedUidRef.current !== null) {
         hydratedUidRef.current = null;
+        suppressGuestPersistRef.current = true;
+        if (settingsTimerRef.current) {
+          window.clearTimeout(settingsTimerRef.current);
+          settingsTimerRef.current = null;
+        }
         setCurrentDeviceId(null);
         setRemoteEqState(null);
         setRemotePlaybackSnapshot(null);
@@ -312,20 +292,22 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         setSavedAlbumIds(readStorage<string[]>('velora_saved_albums_v1', []));
         setPinnedPlaylistIds(readStorage<string[]>('velora_pinned_playlists_v1', []));
         setRecentSearches(readStorage<string[]>('velora_recent_searches_v1', []));
+        setActivityNotices(readStorage<ActivityNotice[]>('velora_activity_v1', []));
       }
       return;
     }
 
     if (hydratedUidRef.current === uid) return;
     hydratedUidRef.current = uid;
+    hydratingCloudRef.current = true;
     let cancelled = false;
     setIsProfileLoading(true);
-    // Clear prior user display immediately on switch
     const email = user?.email ?? '';
     setFollowedArtistIds([]);
     setSavedAlbumIds([]);
     setPinnedPlaylistIds([]);
     setRecentSearches([]);
+    setActivityNotices([]);
     setProfile({
       id: uid,
       displayName: (user?.user_metadata?.full_name as string | undefined) || email.split('@')[0] || 'Listener',
@@ -379,13 +361,70 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         notify(normalized.message, 'error');
       })
       .finally(() => {
-        if (!cancelled) setIsProfileLoading(false);
+        if (!cancelled) {
+          setIsProfileLoading(false);
+          window.setTimeout(() => {
+            hydratingCloudRef.current = false;
+          }, 0);
+        }
       });
 
     return () => {
       cancelled = true;
+      hydratingCloudRef.current = false;
     };
   }, [user, isAuthenticated, notify, setTheme]);
+
+  // Persist guest local storage ONLY when genuinely running in guest mode (never during sign-out cleanup)
+  useEffect(() => {
+    if (!isAuthenticated && hydratedUidRef.current === null && !suppressGuestPersistRef.current) {
+      writeStorage('velora_onboarding_done_v1', onboardingCompleted);
+    }
+  }, [onboardingCompleted, isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated && hydratedUidRef.current === null && !suppressGuestPersistRef.current) {
+      writeStorage('velora_profile_v1', profile);
+    }
+  }, [profile, isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated && hydratedUidRef.current === null && !suppressGuestPersistRef.current) {
+      writeStorage('velora_settings_v1', settings);
+    }
+    document.documentElement.setAttribute(
+      'data-reduced-motion',
+      settings.appearance.reducedMotionOverride ? 'true' : 'false'
+    );
+  }, [settings, isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated && hydratedUidRef.current === null && !suppressGuestPersistRef.current) {
+      writeStorage('velora_followed_artists_v1', followedArtistIds);
+    }
+  }, [followedArtistIds, isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated && hydratedUidRef.current === null && !suppressGuestPersistRef.current) {
+      writeStorage('velora_saved_albums_v1', savedAlbumIds);
+    }
+  }, [savedAlbumIds, isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated && hydratedUidRef.current === null && !suppressGuestPersistRef.current) {
+      writeStorage('velora_pinned_playlists_v1', pinnedPlaylistIds);
+    }
+  }, [pinnedPlaylistIds, isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated && hydratedUidRef.current === null && !suppressGuestPersistRef.current) {
+      writeStorage('velora_recent_searches_v1', recentSearches);
+    }
+  }, [recentSearches, isAuthenticated]);
+
+  useEffect(() => {
+    suppressGuestPersistRef.current = false;
+  });
 
   const scheduleCloudSettingsSync = useCallback(
     (
@@ -397,7 +436,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       nextAlbums = savedAlbumsRef.current,
       nextPinned = pinnedPlaylistsRef.current
     ) => {
-      if (!isAuthenticated || !user?.id) return;
+      if (!isAuthenticated || !user?.id || hydratingCloudRef.current) return;
       if (settingsTimerRef.current) window.clearTimeout(settingsTimerRef.current);
       const targetUserId = user.id;
       const playbackSnap = playbackLatestRef.current;

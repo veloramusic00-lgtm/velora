@@ -31,8 +31,11 @@ function isIndexedDbAvailable(): boolean {
   return typeof indexedDB !== 'undefined';
 }
 
+let cachedOfflineDbPromise: Promise<IDBDatabase> | null = null;
+
 function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (cachedOfflineDbPromise) return cachedOfflineDbPromise;
+  cachedOfflineDbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -40,9 +43,23 @@ function openDb(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_NAME, { keyPath: 'trackId' });
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error('Unable to open IndexedDB offline store.'));
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => {
+        db.close();
+        cachedOfflineDbPromise = null;
+      };
+      db.onclose = () => {
+        cachedOfflineDbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      cachedOfflineDbPromise = null;
+      reject(req.error ?? new Error('Unable to open IndexedDB offline store.'));
+    };
   });
+  return cachedOfflineDbPromise;
 }
 
 export class OfflineDatabase {
@@ -81,11 +98,9 @@ export class OfflineDatabase {
       const store = tx.objectStore(STORE_NAME);
       store.put(record);
       tx.oncomplete = () => {
-        db.close();
         resolve();
       };
       tx.onerror = () => {
-        db.close();
         reject(tx.error ?? new Error('Failed saving offline audio asset.'));
       };
     });
@@ -101,11 +116,9 @@ export class OfflineDatabase {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const req = tx.objectStore(STORE_NAME).get(trackId);
       req.onsuccess = () => {
-        db.close();
         resolve((req.result as OfflineStoredAssetRecord | undefined) ?? null);
       };
       req.onerror = () => {
-        db.close();
         reject(req.error ?? new Error('Failed reading offline audio asset.'));
       };
     });
@@ -121,11 +134,9 @@ export class OfflineDatabase {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const req = tx.objectStore(STORE_NAME).getAll();
       req.onsuccess = () => {
-        db.close();
         resolve((req.result as OfflineStoredAssetRecord[]) ?? []);
       };
       req.onerror = () => {
-        db.close();
         reject(req.error ?? new Error('Failed listing offline audio assets.'));
       };
     });
@@ -140,11 +151,9 @@ export class OfflineDatabase {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       tx.objectStore(STORE_NAME).delete(trackId);
       tx.oncomplete = () => {
-        db.close();
         resolve();
       };
       tx.onerror = () => {
-        db.close();
         reject(tx.error ?? new Error('Failed deleting offline audio asset.'));
       };
     });

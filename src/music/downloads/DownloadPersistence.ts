@@ -14,8 +14,11 @@ function hasIndexedDb(): boolean {
   return typeof indexedDB !== 'undefined';
 }
 
+let cachedDownloadsDbPromise: Promise<IDBDatabase> | null = null;
+
 function openDownloadsDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (cachedDownloadsDbPromise) return cachedDownloadsDbPromise;
+  cachedDownloadsDbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -30,9 +33,23 @@ function openDownloadsDb(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_HISTORY, { keyPath: 'id' });
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error('Failed to open VELORA downloads database.'));
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => {
+        db.close();
+        cachedDownloadsDbPromise = null;
+      };
+      db.onclose = () => {
+        cachedDownloadsDbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      cachedDownloadsDbPromise = null;
+      reject(req.error ?? new Error('Failed to open VELORA downloads database.'));
+    };
   });
+  return cachedDownloadsDbPromise;
 }
 
 export class DownloadPersistence {
@@ -50,11 +67,9 @@ export class DownloadPersistence {
       const tx = db.transaction(STORE_TASKS, 'readwrite');
       tx.objectStore(STORE_TASKS).put(task);
       tx.oncomplete = () => {
-        db.close();
         resolve();
       };
       tx.onerror = () => {
-        db.close();
         reject(tx.error ?? new Error('Failed to persist download task.'));
       };
     });
@@ -72,11 +87,9 @@ export class DownloadPersistence {
       const req = tx.objectStore(STORE_TASKS).getAll();
       req.onsuccess = () => {
         const rows = (req.result as DownloadTaskRecord[]) ?? [];
-        db.close();
         resolve(rows.sort((a, b) => b.createdAtIso.localeCompare(a.createdAtIso)));
       };
       req.onerror = () => {
-        db.close();
         reject(req.error ?? new Error('Failed to read persisted download tasks.'));
       };
     });
@@ -93,11 +106,9 @@ export class DownloadPersistence {
       const tx = db.transaction(STORE_TASKS, 'readwrite');
       tx.objectStore(STORE_TASKS).delete(taskId);
       tx.oncomplete = () => {
-        db.close();
         resolve();
       };
       tx.onerror = () => {
-        db.close();
         reject(tx.error ?? new Error('Failed to delete download task.'));
       };
     });
@@ -113,11 +124,9 @@ export class DownloadPersistence {
       const tx = db.transaction(STORE_CHUNKS, 'readwrite');
       tx.objectStore(STORE_CHUNKS).put(record);
       tx.oncomplete = () => {
-        db.close();
         resolve();
       };
       tx.onerror = () => {
-        db.close();
         reject(tx.error ?? new Error('Failed to persist partial download chunk.'));
       };
     });
@@ -136,11 +145,9 @@ export class DownloadPersistence {
       const req = index.getAll(taskId);
       req.onsuccess = () => {
         const chunks = (req.result as PartialChunkRecord[]) ?? [];
-        db.close();
         resolve(chunks.sort((a, b) => a.sequence - b.sequence));
       };
       req.onerror = () => {
-        db.close();
         reject(req.error ?? new Error('Failed to read partial chunks.'));
       };
     });
@@ -164,11 +171,9 @@ export class DownloadPersistence {
         store.delete(chunk.key);
       }
       tx.oncomplete = () => {
-        db.close();
         resolve();
       };
       tx.onerror = () => {
-        db.close();
         reject(tx.error ?? new Error('Failed to remove partial chunks.'));
       };
     });
@@ -199,11 +204,9 @@ export class DownloadPersistence {
       req.onsuccess = () => {
         const rows = (req.result as PartialChunkRecord[]) ?? [];
         const total = rows.reduce((sum, item) => sum + (item.bytes?.byteLength ?? 0), 0);
-        db.close();
         resolve(total);
       };
       req.onerror = () => {
-        db.close();
         reject(req.error ?? new Error('Failed to measure temporary download cache.'));
       };
     });
@@ -219,11 +222,9 @@ export class DownloadPersistence {
       const tx = db.transaction(STORE_CHUNKS, 'readwrite');
       tx.objectStore(STORE_CHUNKS).clear();
       tx.oncomplete = () => {
-        db.close();
         resolve();
       };
       tx.onerror = () => {
-        db.close();
         reject(tx.error ?? new Error('Failed to clear temporary download cache.'));
       };
     });
@@ -239,11 +240,9 @@ export class DownloadPersistence {
       const tx = db.transaction(STORE_HISTORY, 'readwrite');
       tx.objectStore(STORE_HISTORY).put(entry);
       tx.oncomplete = () => {
-        db.close();
         resolve();
       };
       tx.onerror = () => {
-        db.close();
         reject(tx.error ?? new Error('Failed to store download history record.'));
       };
     });
@@ -261,11 +260,9 @@ export class DownloadPersistence {
       const req = tx.objectStore(STORE_HISTORY).getAll();
       req.onsuccess = () => {
         const rows = (req.result as DownloadHistoryEntry[]) ?? [];
-        db.close();
         resolve(rows.sort((a, b) => b.recordedAtIso.localeCompare(a.recordedAtIso)));
       };
       req.onerror = () => {
-        db.close();
         reject(req.error ?? new Error('Failed to read download history.'));
       };
     });
@@ -281,11 +278,9 @@ export class DownloadPersistence {
       const tx = db.transaction(STORE_HISTORY, 'readwrite');
       tx.objectStore(STORE_HISTORY).clear();
       tx.oncomplete = () => {
-        db.close();
         resolve();
       };
       tx.onerror = () => {
-        db.close();
         reject(tx.error ?? new Error('Failed to clear download history.'));
       };
     });

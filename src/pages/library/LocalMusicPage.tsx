@@ -11,11 +11,13 @@ import {
 } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { TrackRow } from '../../components/music/TrackRow';
+import { useAppState } from '../../context/AppStateContext';
 import { useAuthContext } from '../../context/AuthContext';
 import { usePlayer } from '../../context/PlayerContext';
 import { trackIdentifier, type IdentificationOutcome } from '../../music/identification/TrackIdentifier';
 
 export function LocalMusicSection({ searchQuery = '' }: { searchQuery?: string }) {
+  const { notify } = useAppState();
   const { isAuthenticated } = useAuthContext();
   const {
     localTracks,
@@ -41,6 +43,8 @@ export function LocalMusicSection({ searchQuery = '' }: { searchQuery?: string }
         overrideArtist: artistHint === 'Local File' ? undefined : artistHint,
       });
       setReviewMap((prev) => ({ ...prev, [trackId]: outcome }));
+    } catch {
+      notify('Unable to identify track metadata right now.', 'warning');
     } finally {
       setIdentifyingId(null);
     }
@@ -74,6 +78,7 @@ export function LocalMusicSection({ searchQuery = '' }: { searchQuery?: string }
             multiple
             className="visually-hidden"
             id="velora-local-audio-input"
+            aria-label="Choose audio files from device"
             onChange={(e) => {
               if (e.target.files) {
                 void importLocalFiles(e.target.files);
@@ -87,6 +92,7 @@ export function LocalMusicSection({ searchQuery = '' }: { searchQuery?: string }
             multiple
             className="visually-hidden"
             id="velora-local-folder-input"
+            aria-label="Choose audio folder from device"
             {...({ webkitdirectory: '' } as Record<string, string>)}
             onChange={(e) => {
               if (e.target.files) {

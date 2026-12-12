@@ -49,6 +49,10 @@ export async function attachAccessibleAudioAssetsToTracks(
           best.storageProvider === 'supabase-storage' ? 'supabase-storage' : 'remote-url',
         audioUrl: resolvedUrl,
         signedUrlExpiresAt: signedExpiresAt,
+        storageBucket: best.storageBucket ?? 'user-audio',
+        storagePath: best.storagePath ?? null,
+        downloadEligible: best.downloadEligible,
+        licenseName: best.attribution || best.ownershipClass,
         audioMetadata: {
           ...track.audioMetadata,
           codec: best.codec,
@@ -99,6 +103,11 @@ export async function ensureOpenTrackInSupabase(track: Track): Promise<string | 
       bitDepth: track.audioMetadata.bitDepth,
       audioSource: track.audioMetadata.audioSource,
       badges: track.audioMetadata.badges,
+      downloadEligible: Boolean(track.downloadEligible),
+      ownershipClass:
+        track.sourceKind === 'local-file' || track.sourceKind === 'supabase-storage'
+          ? 'user-owned'
+          : undefined,
       isDemonstration: false,
     },
     p_isrc: track.isrc ?? undefined,

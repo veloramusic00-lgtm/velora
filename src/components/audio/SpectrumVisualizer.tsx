@@ -24,6 +24,23 @@ export function SpectrumVisualizer({
     if (!ctx) return;
 
     let rafId = 0;
+    const readAccentColors = () => {
+      const rootStyles = getComputedStyle(document.documentElement);
+      return {
+        accent: rootStyles.getPropertyValue('--v-accent').trim() || '#e6645a',
+        accentSoft: rootStyles.getPropertyValue('--v-accent-soft').trim() || '#f2a488',
+      };
+    };
+    let { accent, accentSoft } = readAccentColors();
+    const themeObserver = new MutationObserver(() => {
+      const next = readAccentColors();
+      accent = next.accent;
+      accentSoft = next.accentSoft;
+    });
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme', 'class', 'style'],
+    });
 
     const renderFrame = () => {
       const width = canvas.width;
@@ -31,9 +48,6 @@ export function SpectrumVisualizer({
       ctx.clearRect(0, 0, width, h);
 
       const frame = audioEngine.getSpectrumFrame(config, barCount);
-      const rootStyles = getComputedStyle(document.documentElement);
-      const accent = rootStyles.getPropertyValue('--v-accent').trim() || '#e6645a';
-      const accentSoft = rootStyles.getPropertyValue('--v-accent-soft').trim() || '#f2a488';
 
       if (config.mode === 'minimal') {
         const y = h - Math.max(4, frame.energy * (h - 8));
@@ -107,6 +121,7 @@ export function SpectrumVisualizer({
     renderFrame();
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
+      themeObserver.disconnect();
     };
   }, [barCount, config, isPlaying]);
 

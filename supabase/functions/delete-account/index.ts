@@ -58,14 +58,16 @@ Deno.serve(async (req: Request) => {
     auth: { autoRefreshToken: false, persistSession: false },
   });
 
-  // Best-effort cleanup of ALL user storage objects (including private user-audio) before deleting user/cascade rows
+  // Best-effort paginated cleanup of ALL user storage objects (including private user-audio) before deleting user/cascade rows
   const buckets = ["avatars", "playlist-artwork", "user-assets", "user-audio"];
   for (const bucket of buckets) {
     try {
-      const { data: files } = await adminClient.storage.from(bucket).list(user.id, { limit: 200 });
-      if (files && files.length > 0) {
+      while (true) {
+        const { data: files } = await adminClient.storage.from(bucket).list(user.id, { limit: 100, offset: 0 });
+        if (!files || files.length === 0) break;
         const paths = files.map((f) => `${user.id}/${f.name}`);
         await adminClient.storage.from(bucket).remove(paths);
+        if (files.length < 100) break;
       }
     } catch {
       // Do not fail account deletion if storage cleanup encounters empty folder

@@ -13,6 +13,7 @@ const ALLOWED_REMOTE_PROTOCOLS = new Set(['https:', 'blob:']);
 export function isSafeAudioUrl(rawUrl: string): boolean {
   const trimmed = rawUrl.trim();
   if (!trimmed) return false;
+  if (trimmed.startsWith('//')) return false;
   if (trimmed.startsWith('/')) return true;
   if (trimmed.startsWith('blob:')) return true;
 

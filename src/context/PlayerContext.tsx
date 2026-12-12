@@ -95,7 +95,10 @@ import {
 import { uploadUserImageAsset } from '../repositories/storage.repository';
 import { getMigrationRecord, runLocalToSupabaseMigration } from '../services/migration.service';
 import { openMusicDiscoveryService } from '../music/discovery/OpenMusicDiscoveryService';
-import { ensureOpenTrackInSupabase } from '../repositories/musicCatalogue.repository';
+import {
+  ensureOpenTrackInSupabase,
+  recordUserLibraryAssociation,
+} from '../repositories/musicCatalogue.repository';
 import {
   clearMediaSession,
   registerMediaSessionHandlers,
@@ -444,6 +447,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }
 
   const syncedUidRef = useRef<string | null>(null);
+  const suppressGuestPersistRef = useRef(false);
+  const hydratingCloudRef = useRef(false);
   const lastHistoryWriteRef = useRef<{ trackId: string; ts: number }>({ trackId: '', ts: 0 });
   const listenAccumRef = useRef<{ trackId: string; lastSampleMs: number; listenedSec: number; thresholdRecorded: boolean }>({
     trackId: '',
@@ -630,8 +635,125 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     [outputDevices, activeOutputDeviceId]
   );
 
-  // Sync local playback & guest-only library caches cleanly (excluding temporary blob/local-* URLs)
+  // Hydrate or purge account-specific playlists, likes, and history BEFORE guest localStorage effects run
   useEffect(() => {
+    const uid = user?.id ?? null;
+
+    if (!uid || !isAuthenticated) {
+      if (syncedUidRef.current !== null) {
+        syncedUidRef.current = null;
+        suppressGuestPersistRef.current = true;
+        extraTrackUuidRef.current.clear();
+        audioEngine.stop();
+        setCurrentTrackId(() => {
+          const stored = readStorage<string | null>('velora_current_track_v1', null);
+          return stored && !stored.startsWith('local-') && !LEGACY_DEMO_TRACK_IDS.has(stored) ? stored : null;
+        });
+        setHasActiveSession(false);
+        setPositionSec(readStorage<number>('velora_position_v1', 0));
+        setUpNextIds(
+          readStorage<string[]>('velora_queue_v1', []).filter(
+            (id) => !id.startsWith('local-') && !LEGACY_DEMO_TRACK_IDS.has(id)
+          )
+        );
+        setDownloads([]);
+        setEqState(readStorage<EqualizerState>('velora_eq_v1', DEFAULT_EQ));
+        setHistory(
+          readStorage<ListeningHistoryEntry[]>('velora_history_v1', []).filter(
+            (h) => !LEGACY_DEMO_TRACK_IDS.has(h.trackId) && !['hist-1', 'hist-2', 'hist-3'].includes(h.id)
+          )
+        );
+        setLikedTrackIds(
+          readStorage<string[]>('velora_liked_v1', []).filter((id) => !LEGACY_DEMO_TRACK_IDS.has(id))
+        );
+        setPlaylists(
+          readStorage<Playlist[]>('velora_playlists_v1', INITIAL_PLAYLISTS).filter(
+            (p) => !LEGACY_DEMO_PLAYLIST_IDS.has(p.id)
+          )
+        );
+        setHistoryHasMore(false);
+      }
+      return;
+    }
+
+    if (!catalogBundle) return;
+    if (syncedUidRef.current === uid) return;
+    syncedUidRef.current = uid;
+    hydratingCloudRef.current = true;
+
+    let cancelled = false;
+    setIsLoadingLibrary(true);
+    setPlaylists(catalogBundle.systemPlaylists);
+    setLikedTrackIds([]);
+    setHistory([]);
+    setHistoryHasMore(false);
+
+    const hydrateAccountData = async () => {
+      try {
+        const existingPlaylists = await fetchPlaylistsForUser(uid, catalogBundle.trackSlugByUuid);
+        const existingSourceIds = new Set(
+          existingPlaylists
+            .map((p) => p.sourceLocalId)
+            .filter((s): s is string => Boolean(s))
+        );
+        const migrationBefore = getMigrationRecord(uid);
+
+        if (!migrationBefore || migrationBefore.status !== 'completed') {
+          const migrationResult = await runLocalToSupabaseMigration({
+            userId: uid,
+            email: user?.email ?? '',
+            trackUuidBySlug: catalogBundle.trackUuidBySlug,
+            existingDbSourceLocalIds: existingSourceIds,
+          });
+          if (!cancelled && migrationResult.status === 'completed') {
+            const importedTotal = migrationResult.playlistsImported + migrationResult.likesImported;
+            if (importedTotal > 0) {
+              notify(
+                `Synced ${migrationResult.playlistsImported} playlists and ${migrationResult.likesImported} liked songs to your account`,
+                'success'
+              );
+            }
+          }
+        }
+
+        const [plRes, likesRes, histRes] = await Promise.all([
+          existingPlaylists.length > 0 && migrationBefore?.status === 'completed'
+            ? Promise.resolve(existingPlaylists)
+            : fetchPlaylistsForUser(uid, catalogBundle.trackSlugByUuid),
+          fetchLikedTrackSlugs(uid, catalogBundle.trackSlugByUuid),
+          fetchHistoryPage(uid, catalogBundle.trackSlugByUuid, 0, HISTORY_PAGE_SIZE),
+        ]);
+
+        if (cancelled) return;
+        setPlaylists(plRes);
+        setLikedTrackIds(likesRes);
+        setHistory(histRes.entries);
+        setHistoryHasMore(histRes.hasMore);
+      } catch (err) {
+        if (cancelled) return;
+        const normalized = logBackendError('playerContext.hydrateAccount', err);
+        notify(normalized.message, 'error');
+      } finally {
+        if (!cancelled) {
+          setIsLoadingLibrary(false);
+          window.setTimeout(() => {
+            hydratingCloudRef.current = false;
+          }, 0);
+        }
+      }
+    };
+
+    void hydrateAccountData();
+
+    return () => {
+      cancelled = true;
+      hydratingCloudRef.current = false;
+    };
+  }, [user?.id, user?.email, isAuthenticated, catalogBundle, notify]);
+
+  // Persist local playback & guest-only library caches ONLY when running cleanly in guest mode
+  useEffect(() => {
+    if (isAuthenticated || syncedUidRef.current !== null || suppressGuestPersistRef.current) return;
     const persisted = sanitizeQueueForPersistence(
       { currentTrackId, upNextIds, historyIds: [] },
       { shuffle, repeat, positionSec, volume, muted, playbackRate }
@@ -644,34 +766,47 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     writeStorage('velora_repeat_v1', persisted.repeat);
     writeStorage('velora_playback_rate_v1', persisted.playbackRate);
     writeStorage('velora_queue_v1', persisted.upNextIds);
-  }, [currentTrackId, upNextIds, shuffle, repeat, positionSec, volume, muted, playbackRate]);
-
-  useEffect(() => writeStorage('velora_output_device_v1', activeOutputDeviceId), [activeOutputDeviceId]);
-  useEffect(() => writeStorage('velora_downloads_v1', downloads), [downloads]);
+  }, [isAuthenticated, currentTrackId, upNextIds, shuffle, repeat, positionSec, volume, muted, playbackRate]);
 
   useEffect(() => {
-    if (!isAuthenticated) {
+    if (!isAuthenticated && syncedUidRef.current === null && !suppressGuestPersistRef.current) {
+      writeStorage('velora_output_device_v1', activeOutputDeviceId);
+    }
+  }, [activeOutputDeviceId, isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated && syncedUidRef.current === null && !suppressGuestPersistRef.current) {
+      writeStorage('velora_downloads_v1', downloads);
+    }
+  }, [downloads, isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated && syncedUidRef.current === null && !suppressGuestPersistRef.current) {
       writeStorage('velora_history_v1', history);
     }
   }, [history, isAuthenticated]);
 
   useEffect(() => {
-    if (!isAuthenticated) {
+    if (!isAuthenticated && syncedUidRef.current === null && !suppressGuestPersistRef.current) {
       writeStorage('velora_liked_v1', likedTrackIds);
     }
   }, [likedTrackIds, isAuthenticated]);
 
   useEffect(() => {
-    if (!isAuthenticated) {
+    if (!isAuthenticated && syncedUidRef.current === null && !suppressGuestPersistRef.current) {
       writeStorage('velora_playlists_v1', playlists);
     }
   }, [playlists, isAuthenticated]);
 
   useEffect(() => {
-    if (!isAuthenticated) {
+    if (!isAuthenticated && syncedUidRef.current === null && !suppressGuestPersistRef.current) {
       writeStorage('velora_eq_v1', eqState);
     }
   }, [eqState, isAuthenticated]);
+
+  useEffect(() => {
+    suppressGuestPersistRef.current = false;
+  });
 
   // Apply remote cloud EQ & sanitized playback snapshot when hydrated for an authenticated user
   useEffect(() => {
@@ -810,13 +945,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     return () => window.clearInterval(timer);
   }, [isPlaying]);
 
-  // Persist cloud playback snapshot lazily on meaningful transport/preference changes (never on every tick)
+  // Persist cloud playback snapshot lazily on meaningful transport/preference changes (never on initial hydration or every tick)
   const cloudSyncBootedRef = useRef(false);
   useEffect(() => {
     if (!isAuthenticated) {
       cloudSyncBootedRef.current = false;
       return;
     }
+    if (hydratingCloudRef.current) return;
     if (!cloudSyncBootedRef.current) {
       cloudSyncBootedRef.current = true;
       return;
@@ -842,98 +978,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     activeOutputDeviceId,
     isPlaying,
   ]);
-
-  // Hydrate or purge account-specific playlists, likes, and history on session/account switch
-  useEffect(() => {
-    const uid = user?.id ?? null;
-
-    if (!uid || !isAuthenticated) {
-      if (syncedUidRef.current !== null) {
-        syncedUidRef.current = null;
-        extraTrackUuidRef.current.clear();
-        setHistory(
-          readStorage<ListeningHistoryEntry[]>('velora_history_v1', []).filter(
-            (h) => !LEGACY_DEMO_TRACK_IDS.has(h.trackId) && !['hist-1', 'hist-2', 'hist-3'].includes(h.id)
-          )
-        );
-        setLikedTrackIds(
-          readStorage<string[]>('velora_liked_v1', []).filter((id) => !LEGACY_DEMO_TRACK_IDS.has(id))
-        );
-        setPlaylists(
-          readStorage<Playlist[]>('velora_playlists_v1', INITIAL_PLAYLISTS).filter(
-            (p) => !LEGACY_DEMO_PLAYLIST_IDS.has(p.id)
-          )
-        );
-        setHistoryHasMore(false);
-      }
-      return;
-    }
-
-    if (!catalogBundle) return;
-    if (syncedUidRef.current === uid) return;
-    syncedUidRef.current = uid;
-
-    let cancelled = false;
-    setIsLoadingLibrary(true);
-    // Immediately clear prior account data to prevent cross-account visibility
-    setPlaylists(catalogBundle.systemPlaylists);
-    setLikedTrackIds([]);
-    setHistory([]);
-    setHistoryHasMore(false);
-
-    const hydrateAccountData = async () => {
-      try {
-        const existingPlaylists = await fetchPlaylistsForUser(uid, catalogBundle.trackSlugByUuid);
-        const existingSourceIds = new Set<string>();
-        const migrationBefore = getMigrationRecord(uid);
-
-        if (!migrationBefore || migrationBefore.status !== 'completed') {
-          // Run safe one-time migration from legacy browser storage
-          const migrationResult = await runLocalToSupabaseMigration({
-            userId: uid,
-            email: user?.email ?? '',
-            trackUuidBySlug: catalogBundle.trackUuidBySlug,
-            existingDbSourceLocalIds: existingSourceIds,
-          });
-          if (!cancelled && migrationResult.status === 'completed') {
-            const importedTotal = migrationResult.playlistsImported + migrationResult.likesImported;
-            if (importedTotal > 0) {
-              notify(
-                `Synced ${migrationResult.playlistsImported} playlists and ${migrationResult.likesImported} liked songs to your account`,
-                'success'
-              );
-            }
-          }
-        }
-
-        const [plRes, likesRes, histRes] = await Promise.all([
-          existingPlaylists.length > 0 && migrationBefore?.status === 'completed'
-            ? Promise.resolve(existingPlaylists)
-            : fetchPlaylistsForUser(uid, catalogBundle.trackSlugByUuid),
-          fetchLikedTrackSlugs(uid, catalogBundle.trackSlugByUuid),
-          fetchHistoryPage(uid, catalogBundle.trackSlugByUuid, 0, HISTORY_PAGE_SIZE),
-        ]);
-
-        if (cancelled) return;
-        setPlaylists(plRes);
-        setLikedTrackIds(likesRes);
-        setHistory(histRes.entries);
-        setHistoryHasMore(histRes.hasMore);
-      } catch (err) {
-        if (cancelled) return;
-        const normalized = logBackendError('playerContext.hydrateAccount', err);
-        notify(normalized.message, 'error');
-      } finally {
-        if (!cancelled) setIsLoadingLibrary(false);
-      }
-    };
-
-    void hydrateAccountData();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [user?.id, user?.email, isAuthenticated, catalogBundle, notify]);
 
   // Sync audio volume, muted, playback rate, and EQ
   useEffect(() => {
@@ -1104,7 +1148,26 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         listenedSec: 0,
         thresholdRecorded: false,
       };
-      audioEngine.applyEqualizer(eqState.enabled, eqState.gains);
+      if (backendId !== 'browser-standard') {
+        audioEngine.applyEqualizer(eqState.enabled, eqState.gains);
+      }
+
+      const handleCrossfadeTransition = (nextTrk: Track) => {
+        recordHistoryRef.current(track, true, track.durationSec);
+        const manager = queueManagerRef.current;
+        if (manager) {
+          const advance = manager.advanceNext(false);
+          setUpNextIds(advance.snapshot.queue.upNextIds);
+          const upcomingId = manager.peekNextTrackId();
+          if (upcomingId && upcomingId !== nextTrk.id) {
+            const upcoming = getTrackById(upcomingId) ?? null;
+            void audioEngine.preloadTrack(upcoming);
+          }
+        }
+        setCurrentTrackId(nextTrk.id);
+        setPositionSec(0);
+        setHasActiveSession(true);
+      };
 
       const remoteRequired =
         track.sourceKind === 'remote-url' ||
@@ -1121,7 +1184,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
                   sourceKind: res.candidate.sourceType,
                   localObjectUrl: res.candidate.streamUrl ?? track.localObjectUrl,
                 },
-                { positionSec: startSec, autoplay, onTrackEnded: () => { recordHistoryRef.current(track, true, track.durationSec); nextTrackRef.current(); } }
+                {
+                  positionSec: startSec,
+                  autoplay,
+                  onTrackEnded: () => {
+                    recordHistoryRef.current(track, true, track.durationSec);
+                    nextTrackRef.current();
+                  },
+                  onCrossfadeTransition: handleCrossfadeTransition,
+                }
               );
             }
             notify(`Offline mode active — "${track.title}" requires network access unless saved offline.`, 'warning');
@@ -1135,8 +1206,42 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
       void audioSourceResolver
         .resolveTrack(track)
-        .then((resolvedOutcome) => {
-          const candidate = resolvedOutcome.candidate;
+        .then(async (resolvedOutcome) => {
+          let candidate = resolvedOutcome.candidate;
+
+          // Automatically re-sign expired Supabase private audio URLs when path is known
+          if (
+            !candidate &&
+            resolvedOutcome.error?.code === 'AUDIO_SOURCE_EXPIRED' &&
+            track.storagePath &&
+            track.storageBucket
+          ) {
+            try {
+              const signed = await createSignedAudioUrl(track.storagePath, track.storageBucket, 1800);
+              candidate = {
+                id: `supabase:${track.id}`,
+                trackId: track.id,
+                providerId: 'supabase-storage',
+                providerLabel: 'Supabase Private Storage',
+                sourceType: 'supabase-storage',
+                streamUrl: signed.signedUrl,
+                available: true,
+                requiresCors: true,
+                title: track.title,
+                artistName: track.artistName,
+                expiresAtMs: signed.expiresAtMs,
+                license: {
+                  ownershipClass: 'user-owned',
+                  licenseName: 'Owner Private Cloud Audio',
+                  downloadEligible: true,
+                  offlinePermitted: true,
+                },
+              };
+            } catch {
+              // Preserve expiration error if re-signing fails
+            }
+          }
+
           const hydratedTrack: Track = candidate?.streamUrl
             ? {
                 ...track,
@@ -1160,6 +1265,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
               recordHistoryRef.current(track, true, track.durationSec);
               nextTrackRef.current();
             },
+            onCrossfadeTransition: handleCrossfadeTransition,
           });
         })
         .then((ok) => {
@@ -1183,7 +1289,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           notify(msg, 'error');
         });
     },
-    [eqState.enabled, eqState.gains, getTrackById, notify, settings.general.demoOfflineMode]
+    [backendId, eqState.enabled, eqState.gains, getTrackById, notify, settings.general.demoOfflineMode]
   );
 
   const playTrack = useCallback(
@@ -1227,55 +1333,59 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     startTrackInEngine(currentTrack, positionSec, true);
   }, [currentTrack, localTracks, catalogTracks, playTrack, positionSec, startTrackInEngine]);
 
-  const nextTrack = useCallback(() => {
-    if (!currentTrack) return;
-    const manager = queueManagerRef.current!;
+  const advanceQueue = useCallback(
+    (manualSkip: boolean) => {
+      if (!currentTrack) return;
+      const manager = queueManagerRef.current!;
 
-    if (manager.getSnapshot().queue.upNextIds.length === 0 && (repeat === 'all' || settings.playback.autoplay)) {
-      const pool = localTracks.length > 0 && currentTrack.sourceKind === 'local-file'
-        ? localTracks
-        : allTracks;
-      if (pool.length > 1) {
-        const ids = pool.map((t) => t.id);
-        manager.playTrack(currentTrack.id, ids);
+      if (manager.getSnapshot().queue.upNextIds.length === 0 && (repeat === 'all' || settings.playback.autoplay)) {
+        const pool =
+          localTracks.length > 0 && currentTrack.sourceKind === 'local-file' ? localTracks : allTracks;
+        if (pool.length > 1) {
+          const ids = pool.map((t) => t.id);
+          manager.playTrack(currentTrack.id, ids);
+        }
       }
-    }
 
-    const result = manager.advanceNext(false);
-    setUpNextIds(result.snapshot.queue.upNextIds);
+      const result = manager.advanceNext(manualSkip);
+      setUpNextIds(result.snapshot.queue.upNextIds);
 
-    if (result.restartedCurrent) {
-      audioEngine.seek(0);
-      setPositionSec(0);
-      void audioEngine.play();
-      return;
-    }
-
-    if (result.nextTrackId) {
-      const target = getTrackById(result.nextTrackId);
-      if (target) {
-        setCurrentTrackId(target.id);
+      if (result.restartedCurrent) {
+        audioEngine.seek(0);
         setPositionSec(0);
-        setHasActiveSession(true);
-        startTrackInEngine(target, 0, true);
+        void audioEngine.play();
         return;
       }
-    }
 
-    audioEngine.pause();
-  }, [
-    allTracks,
-    currentTrack,
-    getTrackById,
-    localTracks,
-    repeat,
-    settings.playback.autoplay,
-    startTrackInEngine,
-  ]);
+      if (result.nextTrackId) {
+        const target = getTrackById(result.nextTrackId);
+        if (target) {
+          setCurrentTrackId(target.id);
+          setPositionSec(0);
+          setHasActiveSession(true);
+          startTrackInEngine(target, 0, true);
+          return;
+        }
+      }
+
+      audioEngine.pause();
+    },
+    [
+      allTracks,
+      currentTrack,
+      getTrackById,
+      localTracks,
+      repeat,
+      settings.playback.autoplay,
+      startTrackInEngine,
+    ]
+  );
+
+  const nextTrack = useCallback(() => advanceQueue(true), [advanceQueue]);
 
   useEffect(() => {
-    nextTrackRef.current = nextTrack;
-  }, [nextTrack]);
+    nextTrackRef.current = () => advanceQueue(false);
+  }, [advanceQueue]);
 
   // Synchronize OS / Android lock-screen MediaSession metadata & playback progress
   const activeTrackId = currentTrack?.id ?? null;
@@ -1318,9 +1428,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const prevTrack = useCallback(() => {
     if (!currentTrack) return;
-    if (audioEngine.getCurrentTime() > 4 || positionSec > 4) {
+    if (audioEngine.getCurrentTime() > 3 || positionSec > 3) {
       audioEngine.seek(0);
       setPositionSec(0);
+      if (!isPlaying) {
+        void audioEngine.play();
+      }
       return;
     }
 
@@ -1337,17 +1450,23 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       }
     }
 
-    const idx = allTracks.findIndex((t) => t.id === currentTrack.id);
-    const prevIdx = idx <= 0 ? allTracks.length - 1 : idx - 1;
-    const prevTarget = allTracks[prevIdx];
+    const pool =
+      localTracks.length > 0 && currentTrack.sourceKind === 'local-file' ? localTracks : allTracks;
+    const idx = pool.findIndex((t) => t.id === currentTrack.id);
+    const prevIdx = idx <= 0 ? pool.length - 1 : idx - 1;
+    const prevTarget = pool[prevIdx];
     if (prevTarget) {
-      playTrack(prevTarget.id);
+      playTrack(
+        prevTarget.id,
+        pool.map((t) => t.id)
+      );
     }
-  }, [allTracks, currentTrack, getTrackById, playTrack, positionSec, startTrackInEngine]);
+  }, [allTracks, currentTrack, getTrackById, isPlaying, localTracks, playTrack, positionSec, startTrackInEngine]);
 
   const seekTo = useCallback(
     (seconds: number) => {
-      const clamped = Math.max(0, Math.min(durationSec || seconds, seconds));
+      const maxDur = durationSec > 0 ? durationSec : audioEngine.getDuration();
+      const clamped = Math.max(0, maxDur > 0 ? Math.min(maxDur, seconds) : seconds);
       setPositionSec(clamped);
       audioEngine.seek(clamped);
     },
@@ -1754,17 +1873,26 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
       if (isAuthenticated && user?.id) {
         const dbId = resolvePlaylistUuid(playlistId);
-        const trackUuid = trackUuidBySlug.get(trackId) ?? getTrackById(trackId)?.dbId;
-        if (dbId && trackUuid) {
-          void removeTrackFromDbPlaylist(dbId, trackUuid).catch((err) => {
-            setPlaylists(prevSnapshot);
-            const normalized = logBackendError('playlists.removeTrack', err);
-            notify(normalized.message, 'error');
-          });
+        const immediateUuid =
+          trackUuidBySlug.get(trackId) ??
+          extraTrackUuidRef.current.get(trackId) ??
+          getTrackById(trackId)?.dbId ??
+          null;
+        if (dbId) {
+          void (immediateUuid ? Promise.resolve(immediateUuid) : resolveOrEnsureTrackUuid(trackId))
+            .then((trackUuid) => {
+              if (!trackUuid) return;
+              return removeTrackFromDbPlaylist(dbId, trackUuid);
+            })
+            .catch((err) => {
+              setPlaylists(prevSnapshot);
+              const normalized = logBackendError('playlists.removeTrack', err);
+              notify(normalized.message, 'error');
+            });
         }
       }
     },
-    [notify, isAuthenticated, user?.id, getTrackById, trackUuidBySlug]
+    [notify, isAuthenticated, user?.id, getTrackById, trackUuidBySlug, resolveOrEnsureTrackUuid]
   );
 
   const reorderPlaylistTracks = useCallback(
@@ -2062,8 +2190,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     notify('Cleared A–B loop', 'info');
   }, [notify]);
 
-  const availableBackends = detectAvailableBackends();
-  const activeBackendInfo = resolveBackendSelection(backendId);
+  const availableBackends = useMemo(() => detectAvailableBackends(), []);
+  const activeBackendInfo = useMemo(() => resolveBackendSelection(backendId), [backendId]);
 
   const selectAudioBackend = useCallback(
     (id: AudioBackendId) => {
@@ -2150,6 +2278,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       let upsampleCount = 0;
 
       for (const item of imported) {
+        if (item.track.localObjectUrl) {
+          try {
+            URL.revokeObjectURL(item.track.localObjectUrl);
+          } catch {
+            // Ignore cleanup failure in non-DOM test runtimes
+          }
+        }
         const reg = await audioEngine
           .getSourceManager()
           .registerLocalFile(item.track.id, item.file);
@@ -2400,17 +2535,27 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
       try {
         const header = await inspectAudioFile(target.localFile);
+        const trackUuid = target.dbId ?? (await resolveOrEnsureTrackUuid(target.id));
         const asset = await uploadPrivateUserAudioAsset({
           userId: user.id,
           file: target.localFile,
           headerMetadata: header,
-          trackUuid: target.dbId ?? null,
+          trackUuid,
         });
+        await recordUserLibraryAssociation({
+          userId: user.id,
+          trackUuid,
+          audioAssetId: asset.id,
+          titleOverride: target.title,
+          artistOverride: target.artistName,
+          albumOverride: target.albumTitle,
+        }).catch(() => {});
         setLocalTracks((prev) =>
           prev.map((t) =>
             t.id === trackId
               ? {
                   ...t,
+                  dbId: trackUuid ?? t.dbId,
                   storageBucket: asset.storageBucket,
                   storagePath: asset.storagePath,
                   audioMetadata: {
@@ -2429,7 +2574,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         return false;
       }
     },
-    [isAuthenticated, user?.id, localTracks, notify]
+    [isAuthenticated, user?.id, localTracks, notify, resolveOrEnsureTrackUuid]
   );
 
   const downloadTrackOffline = useCallback(

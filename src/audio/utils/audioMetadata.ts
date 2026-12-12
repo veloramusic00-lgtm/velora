@@ -202,9 +202,43 @@ function parseOgg(view: DataView, byteSize: number): ParsedAudioHeaderMetadata |
   };
 }
 
-function parseMp3OrAdts(view: DataView, byteSize: number): ParsedAudioHeaderMetadata | null {
+function parseWebmEbml(view: DataView): ParsedAudioHeaderMetadata | null {
+  if (view.byteLength < 16) return null;
+  // EBML magic: 0x1A 0x45 0xDF 0xA3
+  if (
+    view.getUint8(0) !== 0x1a ||
+    view.getUint8(1) !== 0x45 ||
+    view.getUint8(2) !== 0xdf ||
+    view.getUint8(3) !== 0xa3
+  ) {
+    return null;
+  }
+  const headText = readAscii(view, 4, Math.min(96, view.byteLength - 4)).toLowerCase();
+  const isWebm = headText.includes('webm') || headText.includes('matroska');
+  if (!isWebm) return null;
+  return {
+    format: 'Opus',
+    codec: 'WebM / Opus',
+    container: 'WebM (EBML)',
+    sampleRateHz: 48000,
+    bitDepth: null,
+    channels: 2,
+    bitrateKbps: null,
+    durationSec: null,
+    isLossless: false,
+    verifiedBySignature: true,
+    badges: buildBadges('Opus', false, 48000, null),
+    notes: 'Parsed from EBML WebM container signature.',
+  };
+}
+
+function parseMp3OrAdts(
+  view: DataView,
+  byteSize: number,
+  skipId3Tag = false
+): ParsedAudioHeaderMetadata | null {
   let startOffset = 0;
-  if (readAscii(view, 0, 3) === 'ID3' && view.byteLength >= 10) {
+  if (!skipId3Tag && readAscii(view, 0, 3) === 'ID3' && view.byteLength >= 10) {
     // Synchsafe 28-bit ID3v2 tag length
     const tagSize =
       ((view.getUint8(6) & 0x7f) << 21) |
@@ -376,6 +410,24 @@ export async function inspectAudioFile(file: File): Promise<ParsedAudioHeaderMet
 
     const iso = parseIsoBmff(view);
     if (iso) return iso;
+
+    const webm = parseWebmEbml(view);
+    if (webm) return webm;
+
+    // Handle MP3/ADTS files whose embedded ID3v2 cover artwork exceeds 256 KB
+    if (readAscii(view, 0, 3) === 'ID3' && view.byteLength >= 10) {
+      const id3Size =
+        ((view.getUint8(6) & 0x7f) << 21) |
+        ((view.getUint8(7) & 0x7f) << 14) |
+        ((view.getUint8(8) & 0x7f) << 7) |
+        (view.getUint8(9) & 0x7f);
+      const audioStart = 10 + id3Size;
+      if (audioStart >= view.byteLength - 64 && audioStart < file.size) {
+        const postBuf = await file.slice(audioStart, audioStart + 16384).arrayBuffer();
+        const postMp3 = parseMp3OrAdts(new DataView(postBuf), file.size, true);
+        if (postMp3) return postMp3;
+      }
+    }
 
     const mp3 = parseMp3OrAdts(view, file.size);
     if (mp3) return mp3;

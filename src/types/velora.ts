@@ -128,6 +128,7 @@ export interface Playlist {
   id: string;
   dbId?: string;
   slug?: string | null;
+  sourceLocalId?: string | null;
   userId?: string | null;
   visibility?: PlaylistVisibility;
   shareToken?: string | null;

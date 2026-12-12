@@ -8,11 +8,11 @@ import {
   Search,
   ShieldAlert,
   Sparkles,
-  X,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ArtworkImage } from '../../components/ui/ArtworkImage';
+import { DialogModal } from '../../components/ui/DialogModal';
 import { QualityBadge } from '../../components/ui/QualityBadge';
 import { useAppState } from '../../context/AppStateContext';
 import { usePlayer } from '../../context/PlayerContext';
@@ -50,6 +50,7 @@ export function AcquisitionPage() {
   const [query, setQuery] = useState(initialQuery);
   const [selectedProvider, setSelectedProvider] = useState<'all' | AudioProviderId>('all');
   const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [results, setResults] = useState<AcquisitionSearchResponse | null>(null);
   const [inspectCandidate, setInspectCandidate] = useState<AudioSourceCandidate | null>(null);
   const [chosenVersionId, setChosenVersionId] = useState<string | null>(null);
@@ -70,6 +71,7 @@ export function AcquisitionPage() {
     }
     const prov = providerOverride ?? selectedProvider;
     setSearching(true);
+    setSearchError(null);
     try {
       const response = await defaultAcquisitionManager.searchProviders({
         query: clean,
@@ -77,6 +79,10 @@ export function AcquisitionPage() {
         limitPerProvider: 8,
       });
       setResults(response);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to query acquisition providers right now.';
+      setSearchError(msg);
+      notify(msg, 'error');
     } finally {
       setSearching(false);
     }
@@ -198,6 +204,11 @@ export function AcquisitionPage() {
             );
           })}
         </div>
+        {searchError && (
+          <div role="alert" style={{ fontSize: 13, color: 'var(--v-warning)' }}>
+            {searchError}
+          </div>
+        )}
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
           <span style={{ fontSize: 12, color: 'var(--v-text-muted)' }}>Quick tries:</span>
@@ -395,44 +406,16 @@ export function AcquisitionPage() {
         </section>
       )}
 
-      {inspectCandidate && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Select quality for ${inspectCandidate.title}`}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 130,
-            backgroundColor: 'rgba(10, 6, 8, 0.72)',
-            backdropFilter: 'blur(8px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 16,
-          }}
-          onClick={() => setInspectCandidate(null)}
-        >
-          <div
-            className="v-card"
-            style={{ width: '100%', maxWidth: 520, padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
-              <div>
-                <h2 style={{ fontSize: 18, fontWeight: 600 }}>{inspectCandidate.title}</h2>
-                <div style={{ fontSize: 12, color: 'var(--v-text-secondary)', marginTop: 2 }}>
-                  {inspectCandidate.artistName} • {inspectCandidate.providerLabel}
-                </div>
-              </div>
-              <button
-                type="button"
-                className="v-icon-btn"
-                aria-label="Close quality selector"
-                onClick={() => setInspectCandidate(null)}
-              >
-                <X size={16} />
-              </button>
+      <DialogModal
+        open={Boolean(inspectCandidate)}
+        onClose={() => setInspectCandidate(null)}
+        title={inspectCandidate?.title ?? 'Available Formats'}
+        maxWidth={540}
+      >
+        {inspectCandidate && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div style={{ fontSize: 12, color: 'var(--v-text-secondary)' }}>
+              {inspectCandidate.artistName} • {inspectCandidate.providerLabel}
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -446,7 +429,7 @@ export function AcquisitionPage() {
                   <button
                     key={ver.id}
                     type="button"
-                    className={`v-card v-playlist-row`}
+                    className="v-card v-playlist-row"
                     style={{
                       padding: 12,
                       textAlign: 'left',
@@ -508,8 +491,8 @@ export function AcquisitionPage() {
               )}
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </DialogModal>
     </div>
   );
 }
