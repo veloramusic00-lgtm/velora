@@ -104,7 +104,7 @@ export function TrackRow({
             flexShrink: 0,
           }}
         >
-          <span style={{ display: 'block', width: '100%', height: '100%', pointerEvents: 'none' }}>
+          <span aria-hidden="true" style={{ display: 'block', width: '100%', height: '100%', pointerEvents: 'none' }}>
             <ArtworkImage src={track.artworkUrl} alt={track.title} style={{ width: '100%', height: '100%' }} />
           </span>
           <span
