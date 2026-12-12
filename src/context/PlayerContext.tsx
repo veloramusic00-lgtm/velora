@@ -94,6 +94,12 @@ import {
 } from '../repositories/playlist.repository';
 import { uploadUserImageAsset } from '../repositories/storage.repository';
 import { getMigrationRecord, runLocalToSupabaseMigration } from '../services/migration.service';
+import {
+  clearMediaSession,
+  registerMediaSessionHandlers,
+  syncMediaSessionMetadata,
+  syncMediaSessionPlaybackState,
+} from '../platform';
 import type {
   DownloadItem,
   EqualizerPreset,
@@ -1124,6 +1130,45 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     nextTrackRef.current = nextTrack;
   }, [nextTrack]);
 
+  // Synchronize OS / Android lock-screen MediaSession metadata & playback progress
+  const activeTrackId = currentTrack?.id ?? null;
+  const activeTrackTitle = currentTrack?.title ?? '';
+  const activeTrackArtist = currentTrack?.artistName ?? '';
+  const activeTrackAlbum = currentTrack?.albumTitle ?? '';
+  const activeTrackArtwork = currentTrack?.artworkUrl ?? null;
+
+  useEffect(() => {
+    if (!activeTrackId) {
+      clearMediaSession();
+      return;
+    }
+    syncMediaSessionMetadata({
+      id: activeTrackId,
+      title: activeTrackTitle,
+      artist: activeTrackArtist,
+      album: activeTrackAlbum,
+      artworkUrl: activeTrackArtwork,
+    });
+  }, [
+    activeTrackId,
+    activeTrackTitle,
+    activeTrackArtist,
+    activeTrackAlbum,
+    activeTrackArtwork,
+  ]);
+
+  const roundedPositionSec = Math.floor(positionSec);
+  useEffect(() => {
+    if (!currentTrack) return;
+    syncMediaSessionPlaybackState({
+      isPlaying,
+      playbackStatus,
+      durationSec,
+      positionSec: roundedPositionSec,
+      playbackRate,
+    });
+  }, [currentTrack, isPlaying, playbackStatus, durationSec, roundedPositionSec, playbackRate]);
+
   const prevTrack = useCallback(() => {
     if (!currentTrack) return;
     if (audioEngine.getCurrentTime() > 4 || positionSec > 4) {
@@ -1185,6 +1230,47 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const clearPlaybackError = useCallback(() => {
     setPlaybackError(null);
+  }, []);
+
+  const mediaHandlersRef = useRef({
+    onPlay: () => {},
+    onPause: () => {},
+    onNextTrack: () => {},
+    onPreviousTrack: () => {},
+    onSeekTo: (_seconds: number) => {},
+    onSeekForward: (_offsetSec: number) => {},
+    onSeekBackward: (_offsetSec: number) => {},
+    onStop: () => {},
+  });
+
+  mediaHandlersRef.current = {
+    onPlay: () => {
+      if (!audioEngine.getPlaybackState().isPlaying) {
+        togglePlayPause();
+      }
+    },
+    onPause: () => {
+      audioEngine.pause();
+    },
+    onNextTrack: () => nextTrack(),
+    onPreviousTrack: () => prevTrack(),
+    onSeekTo: (seconds: number) => seekTo(seconds),
+    onSeekForward: (offsetSec: number) => skipBy(offsetSec),
+    onSeekBackward: (offsetSec: number) => skipBy(-offsetSec),
+    onStop: () => audioEngine.stop(),
+  };
+
+  useEffect(() => {
+    return registerMediaSessionHandlers({
+      onPlay: () => mediaHandlersRef.current.onPlay(),
+      onPause: () => mediaHandlersRef.current.onPause(),
+      onNextTrack: () => mediaHandlersRef.current.onNextTrack(),
+      onPreviousTrack: () => mediaHandlersRef.current.onPreviousTrack(),
+      onSeekTo: (seconds) => mediaHandlersRef.current.onSeekTo(seconds),
+      onSeekForward: (offsetSec) => mediaHandlersRef.current.onSeekForward(offsetSec),
+      onSeekBackward: (offsetSec) => mediaHandlersRef.current.onSeekBackward(offsetSec),
+      onStop: () => mediaHandlersRef.current.onStop(),
+    });
   }, []);
 
   const toggleShuffle = useCallback(() => {

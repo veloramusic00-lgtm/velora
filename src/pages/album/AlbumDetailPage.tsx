@@ -11,6 +11,7 @@ import { ALBUMS } from '../../data/catalog';
 import { artworkResolver } from '../../music/artwork/services/ArtworkResolver';
 import type { ResolvedArtworkRecord } from '../../music/artwork/types/artwork.types';
 import { musicBrainzProvider } from '../../music/metadata/providers/MusicBrainzProvider';
+import { shareContent } from '../../platform';
 import { formatTotalCollectionDuration } from '../../utils/format';
 
 export function AlbumDetailPage() {
@@ -80,10 +81,20 @@ export function AlbumDetailPage() {
 
   const handleShare = async () => {
     const shareText = `${album.title} by ${album.artistName} — VELORA`;
-    try {
-      await navigator.clipboard.writeText(window.location.href);
-      notify(`Copied link for "${album.title}"`, 'success');
-    } catch {
+    const outcome = await shareContent({
+      title: shareText,
+      text: `Listen to ${album.title} by ${album.artistName} on VELORA.`,
+      url: window.location.href,
+    });
+    if (outcome.cancelled) return;
+    if (outcome.ok) {
+      notify(
+        outcome.method === 'clipboard'
+          ? `Copied link for "${album.title}"`
+          : `Shared "${album.title}"`,
+        'success'
+      );
+    } else {
       notify(shareText, 'info');
     }
   };

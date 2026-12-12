@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useAppState } from '../../context/AppStateContext';
 import { useAuthContext } from '../../context/AuthContext';
 import { usePlayer } from '../../context/PlayerContext';
+import { copyTextToClipboard, shareContent } from '../../platform';
 import type { Playlist, PlaylistVisibility, Track } from '../../types/velora';
 import { ArtworkImage } from '../ui/ArtworkImage';
 import { DialogModal } from '../ui/DialogModal';
@@ -12,32 +13,6 @@ interface SharePlaylistModalProps {
   onClose: () => void;
   playlist: Playlist;
   tracks: Track[];
-}
-
-async function copyTextSafe(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // Fall back to execCommand below when Clipboard API is restricted.
-  }
-
-  try {
-    const textarea = document.createElement('textarea');
-    textarea.value = text;
-    textarea.setAttribute('readonly', '');
-    textarea.style.position = 'fixed';
-    textarea.style.opacity = '0';
-    document.body.appendChild(textarea);
-    textarea.select();
-    const ok = document.execCommand('copy');
-    document.body.removeChild(textarea);
-    return ok;
-  } catch {
-    return false;
-  }
 }
 
 export function SharePlaylistModal({
@@ -67,7 +42,7 @@ export function SharePlaylistModal({
   };
 
   const handleCopyLink = async () => {
-    const copied = await copyTextSafe(shareUrl);
+    const copied = await copyTextToClipboard(shareUrl);
     setCopiedMode('link');
     notify(
       copied ? 'Playlist link copied to clipboard' : 'Playlist link ready to share',
@@ -83,7 +58,7 @@ export function SharePlaylistModal({
       '',
       shareUrl,
     ].join('\n');
-    const copied = await copyTextSafe(lines);
+    const copied = await copyTextToClipboard(lines);
     setCopiedMode('tracklist');
     notify(
       copied ? 'Playlist tracklist copied to clipboard' : 'Tracklist prepared to share',
@@ -97,16 +72,21 @@ export function SharePlaylistModal({
       await handleCopyLink();
       return;
     }
-    try {
-      await navigator.share({
-        title: `${playlist.title} • VELORA`,
-        text: `Listen to "${playlist.title}" curated by ${playlist.creatorName} on VELORA.`,
-        url: shareUrl,
-      });
-      notify(`Shared "${playlist.title}"`, 'success');
-      onClose();
-    } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') return;
+    const outcome = await shareContent({
+      title: `${playlist.title} • VELORA`,
+      text: `Listen to "${playlist.title}" curated by ${playlist.creatorName} on VELORA.`,
+      url: shareUrl,
+    });
+    if (outcome.cancelled) return;
+    if (outcome.ok) {
+      notify(
+        outcome.method === 'clipboard'
+          ? 'Playlist link copied to clipboard'
+          : `Shared "${playlist.title}"`,
+        'success'
+      );
+      if (outcome.method !== 'clipboard') onClose();
+    } else {
       await handleCopyLink();
     }
   };

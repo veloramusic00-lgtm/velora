@@ -15,6 +15,10 @@ import { AppStateProvider, useAppState } from './context/AppStateContext';
 import { AuthProvider } from './context/AuthContext';
 import { PlayerProvider, usePlayer } from './context/PlayerContext';
 import { ThemeProvider } from './context/ThemeContext';
+import {
+  useCapacitorHardwareBackListener,
+  useOverlayBackInterceptor,
+} from './platform';
 import { AcquisitionPage } from './pages/acquire/AcquisitionPage';
 import { AudioCentrePage } from './pages/audio/AudioCentrePage';
 import { AuthPage } from './pages/auth/AuthPage';
@@ -203,7 +207,31 @@ function NowPlayingRouteTrigger() {
 }
 
 function AppRoutes() {
-  const { onboardingCompleted } = useAppState();
+  const { onboardingCompleted, contextMenu, closeContextMenu, addToPlaylistTrack, closeAddToPlaylistModal } =
+    useAppState();
+  const {
+    isNowPlayingOpen,
+    closeNowPlaying,
+    isQueueOpen,
+    setQueueOpen,
+    isLyricsOpen,
+    setLyricsOpen,
+    isAudioInfoOpen,
+    setAudioInfoOpen,
+  } = usePlayer();
+
+  useCapacitorHardwareBackListener();
+  useOverlayBackInterceptor('context-menu', 50, Boolean(contextMenu), closeContextMenu);
+  useOverlayBackInterceptor(
+    'playlist-modal',
+    45,
+    Boolean(addToPlaylistTrack),
+    closeAddToPlaylistModal
+  );
+  useOverlayBackInterceptor('audio-info-modal', 40, isAudioInfoOpen, () => setAudioInfoOpen(false));
+  useOverlayBackInterceptor('lyrics-panel', 30, isLyricsOpen, () => setLyricsOpen(false));
+  useOverlayBackInterceptor('queue-panel', 20, isQueueOpen, () => setQueueOpen(false));
+  useOverlayBackInterceptor('now-playing-overlay', 10, isNowPlayingOpen, closeNowPlaying);
 
   return (
     <>

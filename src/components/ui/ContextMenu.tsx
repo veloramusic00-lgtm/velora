@@ -14,6 +14,7 @@ import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAppState } from '../../context/AppStateContext';
 import { usePlayer } from '../../context/PlayerContext';
+import { shareContent } from '../../platform';
 import { ArtworkImage } from './ArtworkImage';
 
 export function ContextMenu() {
@@ -74,8 +75,21 @@ export function ContextMenu() {
       label: 'Share Track',
       icon: Share2,
       onClick: () => {
-        void navigator.clipboard?.writeText(`${window.location.origin}/track/${track.id}`);
-        notify('Track link copied to clipboard');
+        void shareContent({
+          title: `${track.title} — ${track.artistName}`,
+          text: `Listen to ${track.title} by ${track.artistName} on VELORA.`,
+          url: `${window.location.origin}/track/${track.id}`,
+        }).then((outcome) => {
+          if (outcome.cancelled) return;
+          if (outcome.ok) {
+            notify(
+              outcome.method === 'clipboard' ? 'Track link copied to clipboard' : 'Shared track',
+              'success'
+            );
+          } else {
+            notify('Unable to share track right now', 'info');
+          }
+        });
       },
     },
     {

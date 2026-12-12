@@ -1,0 +1,19 @@
+{
+  "name": "VELORA — The Art of Listening",
+  "short_name": "VELORA",
+  "description": "High-resolution music discovery, 10-band equalizer, offline library, and personal audio platform.",
+  "start_url": "/home",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#121212",
+  "theme_color": "#121212",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

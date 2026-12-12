@@ -22,6 +22,7 @@ import { useNavigate } from 'react-router-dom';
 import { PLAYBACK_SPEED_STEPS } from '../../audio/playback/PlaybackEnhancements';
 import { useAppState } from '../../context/AppStateContext';
 import { usePlayer } from '../../context/PlayerContext';
+import { shareContent } from '../../platform';
 import { formatDuration } from '../../utils/format';
 import { SpectrumVisualizer } from '../audio/SpectrumVisualizer';
 import { ProgressSlider } from '../spotify-ui/ProgressSlider';
@@ -110,17 +111,15 @@ export function NowPlayingOverlay() {
 
   const handleShareTrack = async () => {
     const url = `${window.location.origin}/track/${currentTrack.id}`;
-    try {
-      if (navigator.share) {
-        await navigator.share({
-          title: `${currentTrack.title} — ${currentTrack.artistName}`,
-          url,
-        });
-        return;
-      }
-      await navigator.clipboard.writeText(url);
+    const outcome = await shareContent({
+      title: `${currentTrack.title} — ${currentTrack.artistName}`,
+      text: `Listen to ${currentTrack.title} by ${currentTrack.artistName} on VELORA.`,
+      url,
+    });
+    if (outcome.cancelled) return;
+    if (outcome.method === 'clipboard') {
       notify('Track link copied to clipboard');
-    } catch {
+    } else if (!outcome.ok) {
       notify('Unable to share track right now');
     }
   };
