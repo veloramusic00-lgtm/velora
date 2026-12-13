@@ -41,6 +41,20 @@ function formatTier(format?: JamendoFormat): 'lossy' | 'unknown' {
 export class JamendoAudioProvider implements AudioProvider {
   public readonly id = 'jamendo' as const;
   public readonly displayName = 'Jamendo Creative Commons API';
+  public readonly capabilities = {
+    metadataSearch: true,
+    catalogueSearch: true,
+    previewPlayback: true,
+    fullPlayback: true,
+    authorizedDownloads: true,
+    losslessAvailability: false,
+    hiResAvailability: false,
+    albumLookup: true,
+    artistLookup: true,
+    artwork: true,
+    lyrics: false,
+    accountAuthentication: false,
+  } as const;
   private readonly fetchFn?: typeof fetch;
 
   constructor(options: { fetchFn?: typeof fetch } = {}) {

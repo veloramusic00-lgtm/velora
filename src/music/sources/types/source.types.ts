@@ -57,9 +57,26 @@ export interface AudioSourceCandidate {
   unavailableReason?: string;
 }
 
+export interface AudioProviderCapabilities {
+  metadataSearch: boolean;
+  catalogueSearch: boolean;
+  previewPlayback: boolean;
+  fullPlayback: boolean;
+  authorizedDownloads: boolean;
+  losslessAvailability: boolean;
+  hiResAvailability: boolean;
+  albumLookup: boolean;
+  artistLookup: boolean;
+  playlistLookup: boolean;
+  artwork: boolean;
+  lyrics: boolean;
+  accountAuthentication: boolean;
+}
+
 export interface AudioProvider {
   readonly id: AudioProviderId;
   readonly displayName: string;
+  readonly capabilities?: Partial<AudioProviderCapabilities>;
   isConfigured: () => boolean;
   getConfigurationNotice?: () => string | null;
   search: (query: string, limit?: number, signal?: AbortSignal) => Promise<AudioSourceCandidate[]>;

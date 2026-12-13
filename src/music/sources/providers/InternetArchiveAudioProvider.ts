@@ -124,6 +124,20 @@ function collectAvailableVersions(cleanId: string, files: IaItemFile[]): Quality
 export class InternetArchiveAudioProvider implements AudioProvider {
   public readonly id = 'internet-archive' as const;
   public readonly displayName = 'Internet Archive Open Audio';
+  public readonly capabilities = {
+    metadataSearch: true,
+    catalogueSearch: true,
+    previewPlayback: true,
+    fullPlayback: true,
+    authorizedDownloads: true,
+    losslessAvailability: true,
+    hiResAvailability: false,
+    albumLookup: true,
+    artistLookup: true,
+    artwork: true,
+    lyrics: false,
+    accountAuthentication: false,
+  } as const;
   private readonly fetchFn: typeof fetch;
   private readonly scheduler: RateLimitedScheduler;
 

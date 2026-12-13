@@ -5,6 +5,20 @@ import type { AudioProvider, AudioSourceCandidate } from '../types/source.types'
 export class LocalAudioProvider implements AudioProvider {
   public readonly id = 'local-device' as const;
   public readonly displayName = 'Local Device Storage';
+  public readonly capabilities = {
+    metadataSearch: true,
+    catalogueSearch: true,
+    previewPlayback: true,
+    fullPlayback: true,
+    authorizedDownloads: false,
+    losslessAvailability: true,
+    hiResAvailability: true,
+    albumLookup: false,
+    artistLookup: false,
+    artwork: true,
+    lyrics: false,
+    accountAuthentication: false,
+  } as const;
 
   public isConfigured(): boolean {
     return true;

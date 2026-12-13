@@ -37,6 +37,20 @@ const AUDIUS_API_BASE = 'https://api.audius.co/v1';
 export class AudiusAudioProvider implements AudioProvider {
   public readonly id = 'audius' as const;
   public readonly displayName = 'Audius Open Protocol';
+  public readonly capabilities = {
+    metadataSearch: true,
+    catalogueSearch: true,
+    previewPlayback: true,
+    fullPlayback: true,
+    authorizedDownloads: true,
+    losslessAvailability: false,
+    hiResAvailability: false,
+    albumLookup: false,
+    artistLookup: true,
+    artwork: true,
+    lyrics: false,
+    accountAuthentication: false,
+  } as const;
   private readonly fetchFn: typeof fetch;
   private readonly scheduler: RateLimitedScheduler;
   private readonly appName: string;

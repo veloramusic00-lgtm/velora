@@ -6,6 +6,20 @@ import type { AudioProvider, AudioSourceCandidate } from '../types/source.types'
 export class SupabaseAudioProvider implements AudioProvider {
   public readonly id = 'supabase-storage' as const;
   public readonly displayName = 'VELORA Personal Cloud Storage';
+  public readonly capabilities = {
+    metadataSearch: true,
+    catalogueSearch: true,
+    previewPlayback: true,
+    fullPlayback: true,
+    authorizedDownloads: true,
+    losslessAvailability: true,
+    hiResAvailability: true,
+    albumLookup: false,
+    artistLookup: false,
+    artwork: true,
+    lyrics: false,
+    accountAuthentication: true,
+  } as const;
 
   public isConfigured(): boolean {
     return Boolean(getOptionalSupabaseClient());

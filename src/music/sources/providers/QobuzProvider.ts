@@ -11,6 +11,20 @@ import type { AudioProvider, AudioSourceCandidate } from '../types/source.types'
 export class QobuzProvider implements AudioProvider {
   public readonly id = 'qobuz' as const;
   public readonly displayName = 'Qobuz Studio / Hi-Res';
+  public readonly capabilities = {
+    metadataSearch: true,
+    catalogueSearch: true,
+    previewPlayback: true,
+    fullPlayback: true,
+    authorizedDownloads: false,
+    losslessAvailability: true,
+    hiResAvailability: true,
+    albumLookup: true,
+    artistLookup: true,
+    artwork: true,
+    lyrics: true,
+    accountAuthentication: true,
+  } as const;
   private readonly fetchFn: typeof fetch;
   private readonly explicitProxyUrl?: string;
 

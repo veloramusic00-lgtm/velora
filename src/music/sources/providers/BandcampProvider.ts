@@ -12,6 +12,20 @@ import type { AudioProvider, AudioSourceCandidate } from '../types/source.types'
 export class BandcampProvider implements AudioProvider {
   public readonly id = 'bandcamp' as const;
   public readonly displayName = 'Bandcamp Official Collection';
+  public readonly capabilities = {
+    metadataSearch: true,
+    catalogueSearch: true,
+    previewPlayback: true,
+    fullPlayback: false,
+    authorizedDownloads: true,
+    losslessAvailability: true,
+    hiResAvailability: true,
+    albumLookup: true,
+    artistLookup: true,
+    artwork: true,
+    lyrics: false,
+    accountAuthentication: true,
+  } as const;
   private readonly fetchFn: typeof fetch;
   private readonly explicitProxyUrl?: string;
 

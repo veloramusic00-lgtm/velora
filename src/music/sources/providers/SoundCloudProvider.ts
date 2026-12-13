@@ -23,6 +23,20 @@ interface SoundCloudTrackRaw {
 export class SoundCloudProvider implements AudioProvider {
   public readonly id = 'soundcloud' as const;
   public readonly displayName = 'SoundCloud Official API';
+  public readonly capabilities = {
+    metadataSearch: true,
+    catalogueSearch: true,
+    previewPlayback: true,
+    fullPlayback: true,
+    authorizedDownloads: false,
+    losslessAvailability: false,
+    hiResAvailability: false,
+    albumLookup: false,
+    artistLookup: true,
+    artwork: true,
+    lyrics: false,
+    accountAuthentication: true,
+  } as const;
   private readonly fetchFn: typeof fetch;
   private readonly explicitToken?: string;
 

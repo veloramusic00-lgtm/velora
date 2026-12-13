@@ -4,7 +4,6 @@ import { useNavigate } from 'react-router-dom';
 import { AlbumCard, ArtistCard, GenreCard, PlaylistCard } from '../../components/music/MediaCard';
 import { TrackRow } from '../../components/music/TrackRow';
 import { ArtworkImage } from '../../components/ui/ArtworkImage';
-import { TrackListSkeleton } from '../../components/ui/Skeletons';
 import { useAppState } from '../../context/AppStateContext';
 import { useAuthContext } from '../../context/AuthContext';
 import { usePlayer } from '../../context/PlayerContext';
@@ -14,11 +13,12 @@ import { musicBrainzProvider } from '../../music/metadata/providers/MusicBrainzP
 import { theAudioDBProvider } from '../../music/metadata/providers/TheAudioDBProvider';
 import type { NormalizedRecordingMetadata } from '../../music/metadata/types/metadata.types';
 import { executeCatalogueSearch } from '../../music/search/MusicSearchEngine';
+import { searchCache } from '../../music/search/SearchCache';
 import { audioSourceResolver } from '../../music/sources/services/AudioSourceResolver';
 import type { AudioSourceCandidate } from '../../music/sources/types/source.types';
 import { formatDuration } from '../../utils/format';
 
-type SearchTab = 'all' | 'songs' | 'local' | 'artists' | 'albums' | 'playlists';
+type SearchTab = 'all' | 'songs' | 'local' | 'cloud' | 'artists' | 'albums' | 'playlists';
 
 const SUGGESTED_QUERIES = [
   'Ambient',
@@ -38,7 +38,6 @@ export function SearchPage() {
 
   const [rawQuery, setRawQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
-  const [isDebouncing, setIsDebouncing] = useState(false);
   const [tab, setTab] = useState<SearchTab>('all');
   const [songPageSize, setSongPageSize] = useState(20);
 
@@ -48,7 +47,6 @@ export function SearchPage() {
   const [mbRecordings, setMbRecordings] = useState<NormalizedRecordingMetadata[]>([]);
   const [mbArtworkById, setMbArtworkById] = useState<Record<string, string>>({});
   const [openAudioCandidates, setOpenAudioCandidates] = useState<AudioSourceCandidate[]>([]);
-  const [providerNotes, setProviderNotes] = useState<string[]>([]);
   const externalAbortRef = useRef<AbortController | null>(null);
 
   const artists = useMemo(
@@ -63,19 +61,6 @@ export function SearchPage() {
     () => (catalogBundle?.genres && catalogBundle.genres.length > 0 ? catalogBundle.genres : GENRES),
     [catalogBundle]
   );
-
-  useEffect(() => {
-    const trimmed = rawQuery.trim();
-    const timer = window.setTimeout(
-      () => {
-        setDebouncedQuery(trimmed);
-        setIsDebouncing(false);
-        setSongPageSize(20);
-      },
-      trimmed === '' ? 0 : 180
-    );
-    return () => window.clearTimeout(timer);
-  }, [rawQuery]);
 
   const results = useMemo(
     () =>
@@ -92,6 +77,23 @@ export function SearchPage() {
         { page: 1, pageSize: songPageSize }
       ),
     [debouncedQuery, allTracks, artists, albums, genres, playlists, history, songPageSize]
+  );
+
+  const cloudFiles = useMemo(
+    () =>
+      executeCatalogueSearch(
+        debouncedQuery,
+        {
+          tracks: allTracks.filter((track) => track.sourceKind === 'supabase-storage'),
+          artists: [],
+          albums: [],
+          genres: [],
+          playlists: [],
+          listeningHistory: history,
+        },
+        { page: 1, pageSize: 50 }
+      ).songs.map(({ track }) => track),
+    [debouncedQuery, allTracks, history]
   );
 
   const q = debouncedQuery.trim();
@@ -115,9 +117,15 @@ export function SearchPage() {
     externalAbortRef.current?.abort();
     setExternalError(null);
     setOpenAudioCandidates([]);
-    setProviderNotes([]);
     setMbRecordings([]);
     setMbArtworkById({});
+    void searchCache.get(q).then((cached) => {
+      if (!controller.signal.aborted && cached) {
+        setOpenAudioCandidates(cached.candidates);
+        setMbRecordings(cached.recordings);
+        setMbArtworkById(cached.artworkByRecordingId);
+      }
+    });
 
     if (settings.general.demoOfflineMode) {
       setExternalLoading(false);
@@ -183,20 +191,24 @@ export function SearchPage() {
         setMbRecordings([]);
       }
 
-      if (tadbRes.status === 'fulfilled') {
-        setProviderNotes((previous) =>
-          previous.includes('TheAudioDB metadata')
-            ? previous
-            : ['TheAudioDB metadata', ...previous]
-        );
-      }
-
       if (audioRes.status === 'fulfilled') {
         setOpenAudioCandidates(audioRes.value.results);
-        setProviderNotes(audioRes.value.providerNotes);
       } else {
         setOpenAudioCandidates([]);
-        setProviderNotes([]);
+      }
+
+      if (mbRes.status === 'fulfilled' || tadbRes.status === 'fulfilled') {
+        const recordings =
+          mbRes.status === 'fulfilled' && mbRes.value.length > 0
+            ? mbRes.value
+            : tadbRes.status === 'fulfilled'
+              ? tadbRes.value
+              : [];
+        void searchCache.put(q, {
+          candidates: audioRes.status === 'fulfilled' ? audioRes.value.results : [],
+          recordings,
+          artworkByRecordingId: {},
+        });
       }
 
       if (
@@ -206,7 +218,7 @@ export function SearchPage() {
       ) {
         setExternalError('External metadata and open-audio providers could not be reached right now.');
       } else if (audioRes.status === 'rejected') {
-        setExternalError('Open-audio search failed; showing MusicBrainz metadata matches only.');
+        setExternalError('Open-audio search failed; showing catalogue metadata matches only.');
       } else if (mbRes.status === 'rejected' && tadbRes.status === 'rejected') {
         setExternalError('External metadata lookup unavailable; showing open-audio results.');
       }
@@ -229,7 +241,7 @@ export function SearchPage() {
     let cancelled = false;
     const timer = window.setTimeout(() => {
       if (!cancelled) void handleExternalDiscovery();
-    }, 0);
+    }, 80);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
@@ -300,7 +312,8 @@ export function SearchPage() {
               value={rawQuery}
               onChange={(e) => {
                 setRawQuery(e.target.value);
-                setIsDebouncing(e.target.value.trim() !== '');
+                setDebouncedQuery(e.target.value.trim());
+                setSongPageSize(20);
               }}
               placeholder="What do you want to listen to?"
             />
@@ -327,7 +340,7 @@ export function SearchPage() {
       </header>
 
       {/* Initial / Empty query state */}
-      {!q && !isDebouncing && (
+      {!q && (
         <>
           {recentSearches.length > 0 && (
             <section aria-label="Recent searches">
@@ -378,11 +391,8 @@ export function SearchPage() {
         </>
       )}
 
-      {/* Typing / Debounce Loading State */}
-      {isDebouncing && <TrackListSkeleton rows={4} />}
-
       {/* Results State */}
-      {q && !isDebouncing && (
+      {q && (
         <>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div className="v-hscroll" role="tablist" aria-label="Filter search results" style={{ gap: 8, width: '100%' }}>
@@ -391,6 +401,7 @@ export function SearchPage() {
                   ['all', `All (${totalResults})`],
                   ['songs', `Songs (${results.totalSongsCount})`],
                   ['local', `Local Files (${results.localFiles.length})`],
+                  ['cloud', `Cloud Library (${cloudFiles.length})`],
                   ['artists', `Artists (${results.artists.length})`],
                   ['albums', `Albums (${results.albums.length})`],
                   ['playlists', `Playlists (${results.playlists.length})`],
@@ -430,7 +441,7 @@ export function SearchPage() {
             <div className="v-card" style={{ padding: 32, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
               <div style={{ fontSize: 16, fontWeight: 600 }}>No results for "{debouncedQuery}"</div>
               <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', maxWidth: 420 }}>
-                Try another title, Hindi/English script, artist name, ISRC, or search MusicBrainz and open-licensed Internet Archive recordings above.
+                Try another title, Hindi/English script, artist name, ISRC, or broaden the query.
               </p>
               <button
                 type="button"
@@ -543,6 +554,29 @@ export function SearchPage() {
                 </section>
               )}
 
+              {tab === 'cloud' && (
+                <section aria-label="Matching cloud library files">
+                  <h2 className="v-section-head__title" style={{ marginBottom: 12 }}>
+                    Cloud Library
+                  </h2>
+                  {cloudFiles.length === 0 ? (
+                    <div className="v-card" style={{ padding: 20, fontSize: 13, color: 'var(--v-text-secondary)' }}>
+                      No cloud library files match &quot;{q}&quot;.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      {cloudFiles.map((track) => (
+                          <TrackRow
+                            key={track.id}
+                            track={track}
+                            queueIds={cloudFiles.map((item) => item.id)}
+                          />
+                        ))}
+                    </div>
+                  )}
+                </section>
+              )}
+
               {(tab === 'all' || tab === 'artists') && results.artists.length > 0 && (
                 <section aria-label="Matching artists">
                   <h2 className="v-section-head__title" style={{ marginBottom: 12 }}>
@@ -585,7 +619,7 @@ export function SearchPage() {
               {openAudioCandidates.length > 0 && (
                 <section aria-label="Open licensed playable audio">
                   <h2 className="v-section-head__title" style={{ marginBottom: 12 }}>
-                    Openly Licensed Playable Audio
+                    Playable Matches
                   </h2>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                     {openAudioCandidates.map((cand) => (
@@ -608,7 +642,7 @@ export function SearchPage() {
                               {cand.artistName}
                               {cand.albumTitle ? ` • ${cand.albumTitle}` : ''}
                               {cand.durationSec ? ` • ${formatDuration(cand.durationSec)}` : ''}
-                              {` • ${cand.providerLabel} • ${cand.license.licenseName}`}
+                              {cand.license.attribution ? ` • ${cand.license.attribution}` : ''}
                             </div>
                           </div>
                         </div>
@@ -632,9 +666,9 @@ export function SearchPage() {
               )}
 
               {mbRecordings.length > 0 && (
-                <section aria-label="MusicBrainz verified metadata catalogue">
+                <section aria-label="Verified metadata catalogue">
                   <h2 className="v-section-head__title" style={{ marginBottom: 12 }}>
-                    MusicBrainz Catalogue Matches (Metadata Only)
+                    Catalogue Matches (Metadata Only)
                   </h2>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     {mbRecordings.map((rec) => (
@@ -679,7 +713,7 @@ export function SearchPage() {
                         </div>
                         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                           {rec.primaryIsrc && <span className="v-badge">ISRC: {rec.primaryIsrc}</span>}
-                          <span className="v-badge">MusicBrainz Verified</span>
+                          <span className="v-badge">Verified Metadata</span>
                           <button
                             type="button"
                             className="v-btn v-btn--secondary"
@@ -693,12 +727,6 @@ export function SearchPage() {
                     ))}
                   </div>
                 </section>
-              )}
-
-              {providerNotes.length > 0 && (
-                <div style={{ fontSize: 12, color: 'var(--v-text-muted)' }}>
-                  {providerNotes.join(' | ')}
-                </div>
               )}
             </div>
           )}
