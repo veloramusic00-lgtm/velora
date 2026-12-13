@@ -1,16 +1,22 @@
 import type { NormalizedRecordingMetadata } from '../metadata/types/metadata.types';
 import type { AudioSourceCandidate } from '../sources/types/source.types';
+import { recordSearchMetric } from './SearchTelemetry';
 
 export interface ProgressiveSearchCacheEntry {
   candidates: AudioSourceCandidate[];
   recordings: NormalizedRecordingMetadata[];
   artworkByRecordingId: Record<string, string>;
   expiresAtMs: number;
+  staleUntilMs?: number;
+  isStale?: boolean;
 }
 
 const DB_NAME = 'velora_nexus_search_cache_v1';
 const STORE_NAME = 'search_results';
 const TTL_MS = 20_000;
+const STALE_TTL_MS = 120_000;
+const MEMORY_CACHE_LIMIT = 40;
+const memoryCache = new Map<string, ProgressiveSearchCacheEntry>();
 
 function isIndexedDbAvailable(): boolean {
   return typeof indexedDB !== 'undefined';
@@ -57,9 +63,20 @@ function normalizeCacheKey(query: string): string {
 
 export const searchCache = {
   async get(query: string): Promise<ProgressiveSearchCacheEntry | null> {
-    if (!isIndexedDbAvailable()) return null;
+    const startedAt = performance.now();
     const key = normalizeCacheKey(query);
     if (!key) return null;
+    const memoryEntry = memoryCache.get(key);
+    if (memoryEntry && (memoryEntry.staleUntilMs ?? memoryEntry.expiresAtMs) > Date.now()) {
+      memoryCache.delete(key);
+      memoryCache.set(key, memoryEntry);
+      recordSearchMetric('cache_lookup_ms', performance.now() - startedAt, 'memory');
+      return { ...memoryEntry, isStale: memoryEntry.expiresAtMs <= Date.now() };
+    }
+    if (!isIndexedDbAvailable()) {
+      recordSearchMetric('cache_lookup_ms', performance.now() - startedAt, 'unavailable');
+      return null;
+    }
 
     try {
       const db = await openDb();
@@ -70,16 +87,20 @@ export const searchCache = {
           const row = request.result as
             | (ProgressiveSearchCacheEntry & { key: string })
             | undefined;
-          if (!row || row.expiresAtMs <= Date.now()) {
+          if (!row || (row.staleUntilMs ?? row.expiresAtMs) <= Date.now()) {
             resolve(null);
             return;
           }
-          resolve(row);
+          const entry = { ...row, isStale: row.expiresAtMs <= Date.now() };
+          remember(key, entry);
+          recordSearchMetric('cache_lookup_ms', performance.now() - startedAt, 'indexeddb');
+          resolve(entry);
         };
         request.onerror = () =>
           reject(request.error ?? new Error('Unable to read the Nexus search cache.'));
       });
     } catch {
+      recordSearchMetric('cache_lookup_ms', performance.now() - startedAt, 'error');
       return null;
     }
   },
@@ -88,19 +109,21 @@ export const searchCache = {
     query: string,
     entry: Omit<ProgressiveSearchCacheEntry, 'expiresAtMs'>
   ): Promise<void> {
-    if (!isIndexedDbAvailable()) return;
     const key = normalizeCacheKey(query);
     if (!key) return;
+    const value = {
+      ...entry,
+      expiresAtMs: Date.now() + TTL_MS,
+      staleUntilMs: Date.now() + STALE_TTL_MS,
+    };
+    remember(key, value);
+    if (!isIndexedDbAvailable()) return;
 
     try {
       const db = await openDb();
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(STORE_NAME, 'readwrite');
-        tx.objectStore(STORE_NAME).put({
-          key,
-          ...entry,
-          expiresAtMs: Date.now() + TTL_MS,
-        });
+        tx.objectStore(STORE_NAME).put({ key, ...value });
         tx.oncomplete = () => resolve();
         tx.onerror = () =>
           reject(tx.error ?? new Error('Unable to write the Nexus search cache.'));
@@ -109,4 +132,48 @@ export const searchCache = {
       // Search remains functional when IndexedDB storage is unavailable.
     }
   },
+
+  async invalidate(query?: string): Promise<void> {
+    if (query === undefined) {
+      memoryCache.clear();
+      if (!isIndexedDbAvailable()) return;
+      try {
+        const db = await openDb();
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(STORE_NAME, 'readwrite');
+          tx.objectStore(STORE_NAME).clear();
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error ?? new Error('Unable to clear the Nexus search cache.'));
+        });
+      } catch {
+        // Search remains functional when IndexedDB storage is unavailable.
+      }
+      return;
+    }
+
+    const key = normalizeCacheKey(query);
+    memoryCache.delete(key);
+    if (!key || !isIndexedDbAvailable()) return;
+    try {
+      const db = await openDb();
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).delete(key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error ?? new Error('Unable to invalidate the Nexus search cache.'));
+      });
+    } catch {
+      // Search remains functional when IndexedDB storage is unavailable.
+    }
+  },
 };
+
+function remember(key: string, value: ProgressiveSearchCacheEntry): void {
+  memoryCache.delete(key);
+  memoryCache.set(key, value);
+  while (memoryCache.size > MEMORY_CACHE_LIMIT) {
+    const oldestKey = memoryCache.keys().next().value;
+    if (!oldestKey) break;
+    memoryCache.delete(oldestKey);
+  }
+}

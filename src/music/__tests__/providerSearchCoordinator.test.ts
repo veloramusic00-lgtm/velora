@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AudioProvider, AudioSourceCandidate } from '../sources/types/source.types';
 import { ProviderSearchCoordinator } from '../sources/services/ProviderSearchCoordinator';
+import { getSearchTelemetrySnapshot } from '../search/SearchTelemetry';
 
 function makeCandidate(
   id: string,
@@ -118,5 +119,64 @@ describe('ProviderSearchCoordinator', () => {
 
     expect(result.results).toEqual([]);
     expect(result.providerNotes).toContain('audius: timed out.');
+  });
+
+  it('starts every eligible provider concurrently and reports provider timings and health', async () => {
+    const ids: AudioProvider['id'][] = [
+      'audius',
+      'internet-archive',
+      'jamendo',
+      'bandcamp',
+    ];
+    const searches = ids.map((id) =>
+      vi.fn(async () => [makeCandidate(`${id}-result`, 'Night Drive', id)])
+    );
+    const providers = ids.map((id, index) => makeProvider(id, searches[index]!));
+    const coordinator = new ProviderSearchCoordinator(providers, {
+      globalDeadlineMs: 1_000,
+    });
+
+    const result = await coordinator.search('Night Drive');
+
+    expect(searches.every((search) => search.mock.calls.length === 1)).toBe(true);
+    expect(Object.keys(result.metrics.providerStartLatencyMs)).toHaveLength(providers.length);
+    expect(result.metrics.mergeLatencyMs).toBeGreaterThanOrEqual(0);
+    expect(coordinator.getProviderHealthSnapshot()).toHaveLength(providers.length);
+    expect(
+      coordinator.getProviderHealthSnapshot().every((health) => health.successRate === 1)
+    ).toBe(true);
+    expect(
+      getSearchTelemetrySnapshot().some((sample) => sample.name === 'provider_response_ms')
+    ).toBe(true);
+  });
+
+  it('keeps exact relevance ahead of advertised audio quality', async () => {
+    const provider = makeProvider('audius', async () => [
+      makeCandidate('exact', 'Night Drive', 'audius'),
+      makeCandidate('near-match-hires', 'Night Drive Remix', 'audius', {
+        codec: 'FLAC',
+        isLossless: true,
+        verifiedBySignature: true,
+        sampleRateHz: 192000,
+        bitDepth: 24,
+      }),
+    ]);
+    const coordinator = new ProviderSearchCoordinator([provider]);
+
+    const result = await coordinator.search('Night Drive');
+
+    expect(result.results[0]?.id).toBe('exact');
+  });
+
+  it('keeps clean and explicit recordings distinct', async () => {
+    const provider = makeProvider('audius', async () => [
+      makeCandidate('clean', 'Night Drive (Clean)', 'audius'),
+      makeCandidate('explicit', 'Night Drive (Explicit)', 'internet-archive'),
+    ]);
+    const coordinator = new ProviderSearchCoordinator([provider]);
+
+    const result = await coordinator.search('Night Drive');
+
+    expect(result.results.map((candidate) => candidate.id)).toEqual(['clean', 'explicit']);
   });
 });

@@ -93,13 +93,27 @@ export function normalizeFilenameForDisplay(fileName: string): string {
 }
 
 export function normalizeSearchKey(raw: string): string {
+  const cached = normalizedSearchKeys.get(raw);
+  if (cached !== undefined) {
+    normalizedSearchKeys.delete(raw);
+    normalizedSearchKeys.set(raw, cached);
+    return cached;
+  }
   const clean = normalizeUnicodeText(raw).toLowerCase();
   const latinized = hasDevanagari(clean) ? transliterateDevanagariToLatin(clean) : clean;
-  return latinized
+  const normalized = latinized
     .replace(/[()[\]{}'".,!?;:/\\|+_*~`]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+  normalizedSearchKeys.set(raw, normalized);
+  if (normalizedSearchKeys.size > 2_000) {
+    const oldestKey = normalizedSearchKeys.keys().next().value;
+    if (oldestKey !== undefined) normalizedSearchKeys.delete(oldestKey);
+  }
+  return normalized;
 }
+
+const normalizedSearchKeys = new Map<string, string>();
 
 export function expandTransliterationVariants(query: string): string[] {
   const norm = normalizeSearchKey(query);

@@ -12,8 +12,13 @@ import { artworkResolver } from '../../music/artwork/services/ArtworkResolver';
 import { musicBrainzProvider } from '../../music/metadata/providers/MusicBrainzProvider';
 import { theAudioDBProvider } from '../../music/metadata/providers/TheAudioDBProvider';
 import type { NormalizedRecordingMetadata } from '../../music/metadata/types/metadata.types';
-import { executeCatalogueSearch } from '../../music/search/MusicSearchEngine';
+import { normalizeSearchKey } from '../../music/metadata/utils/metadataNormalizer';
+import {
+  executeCatalogueSearch,
+  prepareCatalogueSearchIndex,
+} from '../../music/search/MusicSearchEngine';
 import { searchCache } from '../../music/search/SearchCache';
+import { recordSearchMetric } from '../../music/search/SearchTelemetry';
 import { audioSourceResolver } from '../../music/sources/services/AudioSourceResolver';
 import type { AudioSourceCandidate } from '../../music/sources/types/source.types';
 import { formatDuration } from '../../utils/format';
@@ -29,6 +34,35 @@ const SUGGESTED_QUERIES = [
   'Jazz',
   'FLAC',
 ];
+
+function measureCatalogueSearch(
+  query: string,
+  catalogue: Parameters<typeof executeCatalogueSearch>[1],
+  options: Parameters<typeof executeCatalogueSearch>[2],
+  metricName: string
+) {
+  const startedAt = performance.now();
+  const result = executeCatalogueSearch(query, catalogue, options);
+  recordSearchMetric(metricName, performance.now() - startedAt);
+  return result;
+}
+
+function externalCandidateKey(candidate: AudioSourceCandidate): string {
+  const version =
+    normalizeSearchKey(candidate.title).match(
+      /\b(?:live|remix(?:ed)?|acoustic|radio edit|instrumental|remaster(?:ed)?|clean|explicit|sped up|slowed|reverb|mono|stereo)\b/g
+    )?.join('|') ?? '';
+  const isrc = candidate.isrc?.trim().toUpperCase();
+  if (isrc) return `isrc:${isrc}:${version}`;
+  if (candidate.mbRecordingId) return `mb:${candidate.mbRecordingId}:${version}`;
+  const durationBucket =
+    candidate.durationSec == null ? 'unknown' : String(Math.round(candidate.durationSec / 5));
+  return [
+    normalizeSearchKey(candidate.title),
+    normalizeSearchKey(candidate.artistName),
+    durationBucket,
+  ].join(':');
+}
 
 export function SearchPage() {
   const navigate = useNavigate();
@@ -47,7 +81,16 @@ export function SearchPage() {
   const [mbRecordings, setMbRecordings] = useState<NormalizedRecordingMetadata[]>([]);
   const [mbArtworkById, setMbArtworkById] = useState<Record<string, string>>({});
   const [openAudioCandidates, setOpenAudioCandidates] = useState<AudioSourceCandidate[]>([]);
+  const [metadataQuery, setMetadataQuery] = useState('');
+  const [candidateQuery, setCandidateQuery] = useState('');
+  const [cacheResultState, setCacheResultState] = useState<{
+    query: string;
+    state: 'cached' | 'stale' | 'fresh';
+  } | null>(null);
   const externalAbortRef = useRef<AbortController | null>(null);
+  const searchGenerationRef = useRef(0);
+  const freshResultGenerationRef = useRef(0);
+  const pendingUiUpdateAtRef = useRef<number | null>(null);
 
   const artists = useMemo(
     () => (catalogBundle?.artists && catalogBundle.artists.length > 0 ? catalogBundle.artists : ARTISTS),
@@ -57,6 +100,10 @@ export function SearchPage() {
     () => (catalogBundle?.albums && catalogBundle.albums.length > 0 ? catalogBundle.albums : ALBUMS),
     [catalogBundle]
   );
+  const cloudTracks = useMemo(
+    () => allTracks.filter((track) => track.sourceKind === 'supabase-storage'),
+    [allTracks]
+  );
   const genres = useMemo(
     () => (catalogBundle?.genres && catalogBundle.genres.length > 0 ? catalogBundle.genres : GENRES),
     [catalogBundle]
@@ -64,7 +111,7 @@ export function SearchPage() {
 
   const results = useMemo(
     () =>
-      executeCatalogueSearch(
+      measureCatalogueSearch(
         debouncedQuery,
         {
           tracks: allTracks,
@@ -74,26 +121,28 @@ export function SearchPage() {
           playlists,
           listeningHistory: history,
         },
-        { page: 1, pageSize: songPageSize }
+        { page: 1, pageSize: songPageSize },
+        'local_search_ms'
       ),
     [debouncedQuery, allTracks, artists, albums, genres, playlists, history, songPageSize]
   );
 
   const cloudFiles = useMemo(
     () =>
-      executeCatalogueSearch(
+      measureCatalogueSearch(
         debouncedQuery,
         {
-          tracks: allTracks.filter((track) => track.sourceKind === 'supabase-storage'),
+          tracks: cloudTracks,
           artists: [],
           albums: [],
           genres: [],
           playlists: [],
           listeningHistory: history,
         },
-        { page: 1, pageSize: 50 }
+        { page: 1, pageSize: 50 },
+        'cloud_library_search_ms'
       ).songs.map(({ track }) => track),
-    [debouncedQuery, allTracks, history]
+    [debouncedQuery, cloudTracks, history]
   );
 
   const q = debouncedQuery.trim();
@@ -105,70 +154,139 @@ export function SearchPage() {
     results.genres.length;
 
   const topResultTrack = results.songs[0]?.track;
+  const visibleRecordings = metadataQuery === q ? mbRecordings : [];
+  const visibleCandidates = candidateQuery === q ? openAudioCandidates : [];
+
+  useEffect(() => {
+    if (allTracks.length === 0) return;
+    let cancelled = false;
+    const prepare = () => {
+      if (!cancelled) {
+        prepareCatalogueSearchIndex(allTracks);
+        prepareCatalogueSearchIndex(cloudTracks);
+      }
+    };
+    const idleWindow = window as Window & {
+      requestIdleCallback?: (callback: () => void) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const idleId = idleWindow.requestIdleCallback?.(prepare);
+    const timeoutId =
+      idleId === undefined ? window.setTimeout(prepare, 0) : undefined;
+    return () => {
+      cancelled = true;
+      if (idleId !== undefined) idleWindow.cancelIdleCallback?.(idleId);
+      if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+    };
+  }, [allTracks, cloudTracks]);
+
+  useEffect(() => {
+    const receivedAt = pendingUiUpdateAtRef.current;
+    if (receivedAt === null) return;
+    recordSearchMetric('external_results_ui_commit_ms', performance.now() - receivedAt);
+    pendingUiUpdateAtRef.current = null;
+  }, [openAudioCandidates, mbRecordings]);
+
+  const updateSearchQuery = (queryText: string) => {
+    searchGenerationRef.current += 1;
+    externalAbortRef.current?.abort();
+    setRawQuery(queryText);
+    setDebouncedQuery(queryText.trim());
+    setSongPageSize(20);
+    if (!queryText.trim()) setExternalLoading(false);
+  };
 
   const handleCommitSearch = (queryText: string) => {
-    setRawQuery(queryText);
-    setDebouncedQuery(queryText);
+    updateSearchQuery(queryText);
     addRecentSearch(queryText);
   };
 
   const handleExternalDiscovery = useCallback(async () => {
     if (!q) return;
     externalAbortRef.current?.abort();
+    const controller = new AbortController();
+    externalAbortRef.current = controller;
+    const generation = searchGenerationRef.current;
     setExternalError(null);
-    setOpenAudioCandidates([]);
-    setMbRecordings([]);
-    setMbArtworkById({});
-    void searchCache.get(q).then((cached) => {
-      if (!controller.signal.aborted && cached) {
-        setOpenAudioCandidates(cached.candidates);
-        setMbRecordings(cached.recordings);
-        setMbArtworkById(cached.artworkByRecordingId);
-      }
-    });
 
     if (settings.general.demoOfflineMode) {
       setExternalLoading(false);
       setExternalError('Offline mode is enabled in Settings. Reconnect to search external music sources.');
       return;
     }
-    const controller = new AbortController();
-    externalAbortRef.current = controller;
 
     setExternalLoading(true);
 
     try {
-      const [mbRes, tadbRes, audioRes] = await Promise.allSettled([
-        musicBrainzProvider.searchRecordings({ title: q, limit: 6, signal: controller.signal }),
-        theAudioDBProvider.searchTracks(q.split(/\s+/)[0] ?? q, q, 6, controller.signal),
-        audioSourceResolver.searchExternalOpenAudio(
-          q,
-          6,
-          controller.signal,
-          (candidates) => {
-            if (!controller.signal.aborted) setOpenAudioCandidates(candidates);
-          }
+      let incrementalRecordings: NormalizedRecordingMetadata[] = [];
+      const publishMetadata = (recordings: NormalizedRecordingMetadata[]) => {
+        if (controller.signal.aborted || generation !== searchGenerationRef.current) return;
+        const merged = [...incrementalRecordings, ...recordings];
+        const seen = new Set<string>();
+        incrementalRecordings = merged.filter((recording) => {
+          const identity =
+            recording.mbid ??
+            (recording.theAudioDbTrackId
+              ? `audiodb:${recording.theAudioDbTrackId}`
+              : `${normalizeSearchKey(recording.title)}:${normalizeSearchKey(recording.artistName)}`);
+          if (seen.has(identity)) return false;
+          seen.add(identity);
+          return true;
+        });
+        freshResultGenerationRef.current = generation;
+        setCacheResultState({ query: q, state: 'fresh' });
+        pendingUiUpdateAtRef.current = performance.now();
+        setMetadataQuery(q);
+        setMbRecordings(incrementalRecordings);
+      };
+      const settle = <T,>(promise: Promise<T>) =>
+        promise.then(
+          (value) => ({ status: 'fulfilled' as const, value }),
+          (reason: unknown) => ({ status: 'rejected' as const, reason })
+        );
+      const [mbRes, tadbRes, audioRes] = await Promise.all([
+        settle(
+          musicBrainzProvider
+            .searchRecordings({ title: q, limit: 6, signal: controller.signal })
+            .then((recordings) => {
+              publishMetadata(recordings);
+              return recordings;
+            })
+        ),
+        settle(
+          theAudioDBProvider
+            .searchTracks(q.split(/\s+/)[0] ?? q, q, 6, controller.signal)
+            .then((recordings) => {
+              publishMetadata(recordings);
+              return recordings;
+            })
+        ),
+        settle(
+          audioSourceResolver.searchExternalOpenAudio(
+            q,
+            6,
+            controller.signal,
+            (candidates) => {
+              if (
+                !controller.signal.aborted &&
+                generation === searchGenerationRef.current
+              ) {
+                freshResultGenerationRef.current = generation;
+                setCacheResultState({ query: q, state: 'fresh' });
+                setCandidateQuery(q);
+                pendingUiUpdateAtRef.current = performance.now();
+                setOpenAudioCandidates(candidates);
+              }
+            }
+          )
         ),
       ]);
 
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || generation !== searchGenerationRef.current) return;
 
       if (mbRes.status === 'fulfilled' || tadbRes.status === 'fulfilled') {
-        const merged = [
-          ...(mbRes.status === 'fulfilled' ? mbRes.value : []),
-          ...(tadbRes.status === 'fulfilled' ? tadbRes.value : []),
-        ];
-        const unique = merged.filter(
-          (item, index, list) =>
-            list.findIndex((candidate) =>
-              candidate.mbid
-                ? candidate.mbid === item.mbid
-                : candidate.theAudioDbTrackId === item.theAudioDbTrackId
-            ) === index
-        );
-        setMbRecordings(unique);
         // Asynchronously fetch Cover Art Archive thumbnails for first 3 release hits
-        for (const rec of unique.slice(0, 3)) {
+        for (const rec of incrementalRecordings.slice(0, 3)) {
           const relMbid = rec.primaryRelease?.mbid;
           const rgMbid = rec.primaryRelease?.releaseGroupMbid;
           if (rec.mbid && (relMbid || rgMbid)) {
@@ -180,7 +298,11 @@ export function SearchPage() {
                 signal: controller.signal,
               })
               .then((art) => {
-                if (!controller.signal.aborted && !art.isFallback) {
+                if (
+                  !controller.signal.aborted &&
+                  generation === searchGenerationRef.current &&
+                  !art.isFallback
+                ) {
                   setMbArtworkById((prev) => ({ ...prev, [rec.mbid!]: art.thumbUrl }));
                 }
               })
@@ -192,21 +314,23 @@ export function SearchPage() {
       }
 
       if (audioRes.status === 'fulfilled') {
+        freshResultGenerationRef.current = generation;
+        setCacheResultState({ query: q, state: 'fresh' });
+        setCandidateQuery(q);
+        pendingUiUpdateAtRef.current = performance.now();
         setOpenAudioCandidates(audioRes.value.results);
       } else {
         setOpenAudioCandidates([]);
       }
 
-      if (mbRes.status === 'fulfilled' || tadbRes.status === 'fulfilled') {
-        const recordings =
-          mbRes.status === 'fulfilled' && mbRes.value.length > 0
-            ? mbRes.value
-            : tadbRes.status === 'fulfilled'
-              ? tadbRes.value
-              : [];
+      if (
+        mbRes.status === 'fulfilled' ||
+        tadbRes.status === 'fulfilled' ||
+        audioRes.status === 'fulfilled'
+      ) {
         void searchCache.put(q, {
           candidates: audioRes.status === 'fulfilled' ? audioRes.value.results : [],
-          recordings,
+          recordings: incrementalRecordings,
           artworkByRecordingId: {},
         });
       }
@@ -226,17 +350,34 @@ export function SearchPage() {
       if (err instanceof DOMException && err.name === 'AbortError') return;
       setExternalError('External metadata or open-audio discovery could not complete cleanly.');
     } finally {
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && generation === searchGenerationRef.current) {
         setExternalLoading(false);
       }
     }
   }, [q, settings.general.demoOfflineMode]);
 
   useEffect(() => {
+    const generation = ++searchGenerationRef.current;
     if (!q) {
       externalAbortRef.current?.abort();
       return;
     }
+
+    void searchCache.get(q).then((cached) => {
+      if (
+        generation === searchGenerationRef.current &&
+        freshResultGenerationRef.current !== generation &&
+        cached
+      ) {
+        setCacheResultState({ query: q, state: cached.isStale ? 'stale' : 'cached' });
+        setCandidateQuery(q);
+        setMetadataQuery(q);
+        pendingUiUpdateAtRef.current = performance.now();
+        setOpenAudioCandidates(cached.candidates);
+        setMbRecordings(cached.recordings);
+        setMbArtworkById(cached.artworkByRecordingId);
+      }
+    });
 
     let cancelled = false;
     const timer = window.setTimeout(() => {
@@ -310,11 +451,7 @@ export function SearchPage() {
               id="velora-search-input"
               type="search"
               value={rawQuery}
-              onChange={(e) => {
-                setRawQuery(e.target.value);
-                setDebouncedQuery(e.target.value.trim());
-                setSongPageSize(20);
-              }}
+              onChange={(e) => updateSearchQuery(e.target.value)}
               placeholder="What do you want to listen to?"
             />
             {rawQuery && (
@@ -322,14 +459,7 @@ export function SearchPage() {
                 type="button"
                 className="v-icon-btn v-icon-btn--plain"
                 aria-label="Clear search query"
-                onClick={() => {
-                  setRawQuery('');
-                  setDebouncedQuery('');
-                  setMbRecordings([]);
-                  setMbArtworkById({});
-                  setOpenAudioCandidates([]);
-                  setExternalError(null);
-                }}
+                onClick={() => updateSearchQuery('')}
                 style={{ width: 36, height: 36, minWidth: 36, minHeight: 36, color: '#121212' }}
               >
                 <X size={18} />
@@ -427,6 +557,17 @@ export function SearchPage() {
               Searching available music sources…
             </div>
           )}
+          {cacheResultState?.query === q && cacheResultState.state !== 'fresh' && (
+            <div role="status" style={{ fontSize: 12, color: 'var(--v-text-muted)' }}>
+              {cacheResultState.state === 'stale'
+                ? externalLoading
+                  ? 'Saved matches may be out of date; checking for updates.'
+                  : 'Saved matches may be out of date.'
+                : externalLoading
+                  ? 'Showing recent matches while checking for updates.'
+                  : 'Showing recently cached matches.'}
+            </div>
+          )}
 
           {externalError && (
             <div role="alert" className="v-card" style={{ padding: 14, color: 'var(--v-warning)', fontSize: 13 }}>
@@ -436,8 +577,8 @@ export function SearchPage() {
 
           {!externalLoading &&
           totalResults === 0 &&
-          mbRecordings.length === 0 &&
-          openAudioCandidates.length === 0 ? (
+          visibleRecordings.length === 0 &&
+          visibleCandidates.length === 0 ? (
             <div className="v-card" style={{ padding: 32, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
               <div style={{ fontSize: 16, fontWeight: 600 }}>No results for "{debouncedQuery}"</div>
               <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', maxWidth: 420 }}>
@@ -446,10 +587,7 @@ export function SearchPage() {
               <button
                 type="button"
                 className="v-btn v-btn--secondary"
-                onClick={() => {
-                  setRawQuery('');
-                  setDebouncedQuery('');
-                }}
+                onClick={() => updateSearchQuery('')}
               >
                 Clear Search
               </button>
@@ -616,15 +754,15 @@ export function SearchPage() {
                 </section>
               )}
 
-              {openAudioCandidates.length > 0 && (
+              {visibleCandidates.length > 0 && (
                 <section aria-label="Open licensed playable audio">
                   <h2 className="v-section-head__title" style={{ marginBottom: 12 }}>
                     Playable Matches
                   </h2>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    {openAudioCandidates.map((cand) => (
+                    {visibleCandidates.map((cand) => (
                       <div
-                        key={cand.id}
+                        key={externalCandidateKey(cand)}
                         className="v-card"
                         style={{ padding: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}
                       >
@@ -665,13 +803,13 @@ export function SearchPage() {
                 </section>
               )}
 
-              {mbRecordings.length > 0 && (
+              {visibleRecordings.length > 0 && (
                 <section aria-label="Verified metadata catalogue">
                   <h2 className="v-section-head__title" style={{ marginBottom: 12 }}>
                     Catalogue Matches (Metadata Only)
                   </h2>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {mbRecordings.map((rec) => (
+                    {visibleRecordings.map((rec) => (
                       <div
                         key={rec.mbid ?? rec.title}
                         className="v-card"

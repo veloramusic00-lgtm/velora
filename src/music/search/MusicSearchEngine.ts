@@ -185,6 +185,138 @@ function scoreFieldsAgainstQuery(
   return { score: bestScore, reasons: Array.from(new Set(reasons)) };
 }
 
+interface TrackSearchIndex {
+  trackIdsByWord: Map<string, number[]>;
+  wordList: string[];
+  wordsByBigram: Map<string, Set<string>>;
+  trackIndexesByBigram: Map<string, Set<number>>;
+}
+
+const trackSearchIndexes = new WeakMap<Track[], TrackSearchIndex>();
+
+function getTrackSearchIndex(tracks: Track[]): TrackSearchIndex {
+  const cached = trackSearchIndexes.get(tracks);
+  if (cached) return cached;
+
+  const trackIdsByWord = new Map<string, number[]>();
+  const wordList = new Set<string>();
+  const trackIndexesByBigram = new Map<string, Set<number>>();
+  tracks.forEach((track, index) => {
+    const text = [
+      track.title,
+      track.artistName,
+      track.albumTitle,
+      track.language,
+      track.audioMetadata.codec,
+      track.audioMetadata.badges.join(' '),
+      track.isrc ?? '',
+    ].join(' ');
+    for (const word of new Set(normalizeSearchKey(text).split(/\s+/).filter(Boolean))) {
+      const indices = trackIdsByWord.get(word);
+      if (indices) indices.push(index);
+      else trackIdsByWord.set(word, [index]);
+      wordList.add(word);
+    }
+    const identityText = normalizeSearchKey(`${track.title} ${track.artistName}`);
+    const paddedIdentity = ` ${identityText} `;
+    for (let position = 0; position < paddedIdentity.length - 1; position++) {
+      const bigram = paddedIdentity.slice(position, position + 2);
+      const trackIndexes = trackIndexesByBigram.get(bigram) ?? new Set<number>();
+      trackIndexes.add(index);
+      trackIndexesByBigram.set(bigram, trackIndexes);
+    }
+  });
+  const wordsByBigram = new Map<string, Set<string>>();
+  for (const word of wordList) {
+    const paddedWord = ` ${word} `;
+    for (let position = 0; position < paddedWord.length - 1; position++) {
+      const bigram = paddedWord.slice(position, position + 2);
+      const words = wordsByBigram.get(bigram) ?? new Set<string>();
+      words.add(word);
+      wordsByBigram.set(bigram, words);
+    }
+  }
+  const index = {
+    trackIdsByWord,
+    wordList: [...wordList],
+    wordsByBigram,
+    trackIndexesByBigram,
+  };
+  trackSearchIndexes.set(tracks, index);
+  return index;
+}
+
+export function prepareCatalogueSearchIndex(tracks: Track[]): void {
+  getTrackSearchIndex(tracks);
+}
+
+function findCandidateTrackIndexes(
+  variants: string[],
+  tracks: Track[]
+): number[] {
+  const index = getTrackSearchIndex(tracks);
+  const candidates = new Set<number>();
+  for (const variant of variants) {
+    for (const token of normalizeSearchKey(variant).split(/\s+/).filter(Boolean)) {
+      const maxDist = token.length >= 6 ? 2 : token.length >= 4 ? 1 : 0;
+      const directWords = index.wordList.filter(
+        (word) =>
+          word === token ||
+          word.includes(token) ||
+          (word.length >= 3 && token.includes(word))
+      );
+      const matchingWords = new Set(directWords);
+      if (maxDist > 0) {
+        const paddedToken = ` ${token} `;
+        const possibleTypoWords = new Set<string>();
+        for (let position = 0; position < paddedToken.length - 1; position++) {
+          for (const word of index.wordsByBigram.get(paddedToken.slice(position, position + 2)) ?? []) {
+            possibleTypoWords.add(word);
+          }
+        }
+        for (const word of possibleTypoWords) {
+          if (
+            !matchingWords.has(word) &&
+            Math.abs(word.length - token.length) <= maxDist &&
+            damerauLevenshtein(token, word) <= maxDist
+          ) {
+            matchingWords.add(word);
+          }
+        }
+      }
+      for (const word of matchingWords) {
+        for (const trackIndex of index.trackIdsByWord.get(word) ?? []) {
+          candidates.add(trackIndex);
+        }
+      }
+      const paddedToken = ` ${token} `;
+      const candidateOverlap = new Map<number, number>();
+      for (let position = 0; position < paddedToken.length - 1; position++) {
+        for (const trackIndex of index.trackIndexesByBigram.get(
+          paddedToken.slice(position, position + 2)
+        ) ?? []) {
+          candidateOverlap.set(trackIndex, (candidateOverlap.get(trackIndex) ?? 0) + 1);
+        }
+      }
+      const minimumOverlap = Math.ceil((paddedToken.length - 1) * 0.36);
+      for (const [trackIndex, overlap] of candidateOverlap) {
+        if (overlap < minimumOverlap) continue;
+        const track = tracks[trackIndex];
+        if (
+          track &&
+          Math.max(
+            computeStringSimilarity(variant, track.title),
+            computeStringSimilarity(variant, track.artistName)
+          ) >= 0.72
+        ) {
+          candidates.add(trackIndex);
+        }
+      }
+    }
+  }
+  return [...candidates];
+}
+
 export function executeCatalogueSearch(
   rawQuery: string,
   catalogue: SearchCatalogueInput,
@@ -225,7 +357,9 @@ export function executeCatalogueSearch(
   // Deduplicate tracks by ID cleanly while scoring
   const seenTrackIds = new Set<string>();
   const allScoredTracks: RankedTrackResult[] = [];
-  for (const track of catalogue.tracks) {
+  for (const trackIndex of findCandidateTrackIndexes(variants, catalogue.tracks)) {
+    const track = catalogue.tracks[trackIndex];
+    if (!track) continue;
     if (seenTrackIds.has(track.id)) continue;
     seenTrackIds.add(track.id);
     const { score, reasons } = scoreFieldsAgainstQuery(variants, {

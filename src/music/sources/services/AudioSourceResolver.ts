@@ -21,6 +21,7 @@ import {
   normalizeSearchKey,
 } from '../../metadata/utils/metadataNormalizer';
 import { validateIsrc } from '../../metadata/utils/metadataValidator';
+import { getSearchTelemetrySnapshot } from '../../search/SearchTelemetry';
 
 export interface ResolvedSourceOutcome {
   candidate: AudioSourceCandidate | null;
@@ -333,6 +334,22 @@ export class AudioSourceResolver {
     onResults?: (results: AudioSourceCandidate[]) => void
   ): Promise<ProviderSearchResults> {
     return this.searchCoordinator.search(query, limit, signal, onResults);
+  }
+
+  public getProviderSearchHealthSnapshot(): ReturnType<
+    ProviderSearchCoordinator['getProviderHealthSnapshot']
+  > {
+    return this.searchCoordinator.getProviderHealthSnapshot();
+  }
+
+  public invalidateProviderSearchCache(query?: string): void {
+    this.searchCoordinator.invalidateCache(query);
+  }
+
+  public getProviderSearchTelemetrySnapshot(): ReturnType<
+    typeof getSearchTelemetrySnapshot
+  > {
+    return getSearchTelemetrySnapshot();
   }
 
   public async findAlternativeSources(

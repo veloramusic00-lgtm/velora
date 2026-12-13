@@ -5,6 +5,7 @@ import {
   normalizeSearchKey,
 } from '../../metadata/utils/metadataNormalizer';
 import { validateIsrc } from '../../metadata/utils/metadataValidator';
+import { recordSearchMetric } from '../../search/SearchTelemetry';
 import type { AcquisitionQualityMode } from '../../quality/Quality.types';
 import type { AudioProvider, AudioSourceCandidate } from '../types/source.types';
 
@@ -16,6 +17,8 @@ export interface ProviderSearchResults {
     cacheHit: boolean;
     totalLatencyMs: number;
     firstResultLatencyMs: number | null;
+    providerStartLatencyMs: Record<string, number>;
+    mergeLatencyMs: number;
   };
 }
 
@@ -27,6 +30,7 @@ interface SearchRun {
   consumers: number;
   startedAtMs: number;
   firstResultLatencyMs: number | null;
+  mergeLatencyMs: number;
 }
 
 interface SearchCacheEntry {
@@ -38,14 +42,22 @@ interface ProviderHealth {
   failures: number;
   unavailableUntil: number;
   latencyMs: number | null;
+  latencySamples: number[];
   reliabilityScore: number;
+  timeoutCount: number;
+  rateLimitCount: number;
+  errorCount: number;
+  successCount: number;
 }
 
 interface CandidateRank {
   exactIdentity: number;
-  relevance: number;
+  exactMatch: number;
+  titleRelevance: number;
+  artistRelevance: number;
+  albumRelevance: number;
   availability: number;
-  verifiedQuality: number;
+  metadataCompleteness: number;
   providerReliability: number;
   resolutionSpeed: number;
 }
@@ -53,9 +65,12 @@ interface CandidateRank {
 function compareRank(a: CandidateRank, b: CandidateRank): number {
   return (
     b.exactIdentity - a.exactIdentity ||
-    b.relevance - a.relevance ||
+    b.exactMatch - a.exactMatch ||
+    b.titleRelevance - a.titleRelevance ||
+    b.artistRelevance - a.artistRelevance ||
+    b.albumRelevance - a.albumRelevance ||
     b.availability - a.availability ||
-    b.verifiedQuality - a.verifiedQuality ||
+    b.metadataCompleteness - a.metadataCompleteness ||
     b.providerReliability - a.providerReliability ||
     b.resolutionSpeed - a.resolutionSpeed
   );
@@ -66,30 +81,41 @@ const PRIVATE_PROVIDER_IDS = new Set(['qobuz', 'soundcloud', 'bandcamp']);
 function recordingVariant(candidate: AudioSourceCandidate): string {
   const title = normalizeSearchKey(candidate.title);
   const variant = title.match(
-    /\b(?:live|remix(?:ed)?|acoustic|radio edit|instrumental|demo|karaoke|remaster(?:ed)?|unplugged|alternate mix|extended mix)\b/g
+    /\b(?:live|remix(?:ed)?|acoustic|radio edit|instrumental|demo|karaoke|remaster(?:ed)?(?: \d{4})?|unplugged|alternate mix|extended mix|clean|explicit|sped up|slowed|reverb|mono|stereo)\b/g
   );
   return [extractEditionTag(candidate.title) ?? '', ...(variant ?? [])].join('|');
 }
 
-function sameRecording(a: AudioSourceCandidate, b: AudioSourceCandidate): boolean {
+function recordingIdentityConfidence(
+  a: AudioSourceCandidate,
+  b: AudioSourceCandidate
+): number {
   const aVariant = recordingVariant(a);
   const bVariant = recordingVariant(b);
-  if (aVariant !== bVariant) return false;
+  if (aVariant !== bVariant) return 0;
 
   const aIsrc = validateIsrc(a.isrc);
   const bIsrc = validateIsrc(b.isrc);
   if (aIsrc.valid && bIsrc.valid && aIsrc.normalized === bIsrc.normalized) {
-    return true;
+    return 1;
   }
-  if (a.mbRecordingId && a.mbRecordingId === b.mbRecordingId) return true;
+  if (a.mbRecordingId && a.mbRecordingId === b.mbRecordingId) return 1;
 
   const titleSimilarity = computeStringSimilarity(a.title, b.title);
   const artistSimilarity = computeStringSimilarity(a.artistName, b.artistName);
-  const durationsMatch =
-    a.durationSec == null ||
-    b.durationSec == null ||
-    Math.abs(a.durationSec - b.durationSec) <= 4;
-  return titleSimilarity >= 0.96 && artistSimilarity >= 0.94 && durationsMatch;
+  if (titleSimilarity < 0.96 || artistSimilarity < 0.94) return 0;
+  const metadataConfidence = (titleSimilarity + artistSimilarity) / 2;
+  if (a.durationSec == null || b.durationSec == null) {
+    return 0.9 + metadataConfidence * 0.1;
+  }
+  const durationDifference = Math.abs(a.durationSec - b.durationSec);
+  if (durationDifference > 4) return 0;
+  const durationConfidence = 1 - durationDifference / 4;
+  return 0.89 + metadataConfidence * 0.1 + durationConfidence * 0.01;
+}
+
+function sameRecording(a: AudioSourceCandidate, b: AudioSourceCandidate): boolean {
+  return recordingIdentityConfidence(a, b) >= 0.95;
 }
 
 function rankCandidate(
@@ -100,7 +126,10 @@ function rankCandidate(
 ): CandidateRank {
   const normalizedQuery = normalizeSearchKey(query);
   const title = normalizeSearchKey(candidate.title);
+  const artist = normalizeSearchKey(candidate.artistName);
+  const album = normalizeSearchKey(candidate.albumTitle ?? '');
   const titleAndArtist = normalizeSearchKey(`${candidate.title} ${candidate.artistName}`);
+  const artistAndTitle = normalizeSearchKey(`${candidate.artistName} ${candidate.title}`);
   const queryIsrc = validateIsrc(query);
   const candidateIsrc = validateIsrc(candidate.isrc);
   return {
@@ -110,17 +139,17 @@ function rankCandidate(
       queryIsrc.normalized === candidateIsrc.normalized
         ? 1
         : 0,
-    relevance: Math.max(
-      computeStringSimilarity(normalizedQuery, title),
-      computeStringSimilarity(normalizedQuery, titleAndArtist)
+    exactMatch: Number(
+      normalizedQuery === title ||
+        normalizedQuery === titleAndArtist ||
+        normalizedQuery === artistAndTitle
     ),
+    titleRelevance: computeStringSimilarity(normalizedQuery, title),
+    artistRelevance: computeStringSimilarity(normalizedQuery, artist),
+    albumRelevance: computeStringSimilarity(normalizedQuery, album),
+    // Audio quality is a playback choice, not a search relevance signal.
     availability: candidate.available && candidate.streamUrl ? 1 : 0,
-    verifiedQuality:
-      candidate.quality?.verifiedBySignature && candidate.quality.isLossless
-        ? 1 +
-          Number((candidate.quality.bitDepth ?? 0) >= 24) +
-          Number((candidate.quality.sampleRateHz ?? 0) >= 88200)
-        : 0,
+    metadataCompleteness: Number(Boolean(candidate.artistName)) + Number(Boolean(candidate.albumTitle)),
     providerReliability,
     resolutionSpeed: latencyMs == null ? 0 : Math.max(0, 1 - latencyMs / 10000),
   };
@@ -174,7 +203,7 @@ export class ProviderSearchCoordinator {
   private readonly providers: AudioProvider[];
   private readonly options: {
     maxConcurrency?: number;
-    providerTimeoutMs?: number;
+    providerTimeoutMs?: number | Partial<Record<AudioProvider['id'], number>>;
     globalDeadlineMs?: number;
     cacheTtlMs?: number;
   };
@@ -183,7 +212,7 @@ export class ProviderSearchCoordinator {
     providers: AudioProvider[],
     options: {
       maxConcurrency?: number;
-      providerTimeoutMs?: number;
+      providerTimeoutMs?: number | Partial<Record<AudioProvider['id'], number>>;
       globalDeadlineMs?: number;
       cacheTtlMs?: number;
     } = {}
@@ -200,13 +229,20 @@ export class ProviderSearchCoordinator {
     qualityMode: AcquisitionQualityMode = 'best-available',
     providerIds?: string[]
   ): Promise<ProviderSearchResults> {
+    const dispatchStartedAt = performance.now();
     const clean = query.trim();
     if (!clean) {
       return Promise.resolve({
         results: [],
         providerNotes: [],
         providerLatencyMs: {},
-        metrics: { cacheHit: false, totalLatencyMs: 0, firstResultLatencyMs: null },
+        metrics: {
+          cacheHit: false,
+          totalLatencyMs: 0,
+          firstResultLatencyMs: null,
+          providerStartLatencyMs: {},
+          mergeLatencyMs: 0,
+        },
       });
     }
     if (signal?.aborted) {
@@ -214,6 +250,7 @@ export class ProviderSearchCoordinator {
     }
 
     const requestStartedAtMs = Date.now();
+    recordSearchMetric('query_dispatch_ms', performance.now() - dispatchStartedAt);
     const selectedProviders = this.providers.filter(
       (provider) => !providerIds || providerIds.includes(provider.id)
     );
@@ -231,6 +268,8 @@ export class ProviderSearchCoordinator {
     );
     const cached = canCache ? this.cache.get(key) : undefined;
     if (cached && cached.expiresAt > Date.now()) {
+      this.cache.delete(key);
+      this.cache.set(key, cached);
       onResults?.([...cached.value.results]);
       return Promise.resolve({
         ...cached.value,
@@ -241,10 +280,17 @@ export class ProviderSearchCoordinator {
           cacheHit: true,
           totalLatencyMs: Date.now() - requestStartedAtMs,
           firstResultLatencyMs: cached.value.results.length > 0 ? 0 : null,
+          providerStartLatencyMs: { ...cached.value.metrics.providerStartLatencyMs },
+          mergeLatencyMs: cached.value.metrics.mergeLatencyMs,
         },
       });
     }
-    if (cached) this.cache.delete(key);
+    if (cached) {
+      this.cache.delete(key);
+      if (Date.now() - cached.expiresAt <= (this.options.cacheTtlMs ?? 20_000) * 5) {
+        onResults?.([...cached.value.results]);
+      }
+    }
 
     let run = this.inFlight.get(key);
     if (!run) {
@@ -254,13 +300,20 @@ export class ProviderSearchCoordinator {
           results: [],
           providerNotes: [],
           providerLatencyMs: {},
-          metrics: { cacheHit: false, totalLatencyMs: 0, firstResultLatencyMs: null },
+          metrics: {
+            cacheHit: false,
+            totalLatencyMs: 0,
+            firstResultLatencyMs: null,
+            providerStartLatencyMs: {},
+            mergeLatencyMs: 0,
+          },
         }),
         listeners: new Set(),
         results: [],
         consumers: 0,
         startedAtMs: requestStartedAtMs,
         firstResultLatencyMs: null,
+        mergeLatencyMs: 0,
       };
       this.inFlight.set(key, run);
       const activeRun = run;
@@ -289,6 +342,51 @@ export class ProviderSearchCoordinator {
     }
 
     return this.attach(run, signal, onResults);
+  }
+
+  public getProviderHealthSnapshot(): Array<{
+    providerId: string;
+    averageLatencyMs: number | null;
+    p95LatencyMs: number | null;
+    successRate: number;
+    timeoutCount: number;
+    rateLimitCount: number;
+    errorCount: number;
+    circuitOpen: boolean;
+  }> {
+    return [...this.health.entries()].map(([providerId, health]) => {
+      const sorted = [...health.latencySamples].sort((a, b) => a - b);
+      return {
+        providerId,
+        averageLatencyMs:
+          sorted.length > 0
+            ? Math.round(sorted.reduce((sum, latency) => sum + latency, 0) / sorted.length)
+            : null,
+        p95LatencyMs:
+          sorted.length > 0
+            ? sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1)]
+            : null,
+        successRate:
+          health.errorCount + health.successCount > 0
+            ? health.successCount / (health.errorCount + health.successCount)
+            : 1,
+        timeoutCount: health.timeoutCount,
+        rateLimitCount: health.rateLimitCount,
+        errorCount: health.errorCount,
+        circuitOpen: health.unavailableUntil > Date.now(),
+      };
+    });
+  }
+
+  public invalidateCache(query?: string): void {
+    if (query === undefined) {
+      this.cache.clear();
+      return;
+    }
+    const normalizedQuery = normalizeSearchKey(query.trim());
+    for (const key of this.cache.keys()) {
+      if (key.startsWith(`${normalizedQuery}:`)) this.cache.delete(key);
+    }
   }
 
   private attach(
@@ -355,9 +453,24 @@ export class ProviderSearchCoordinator {
   ): Promise<ProviderSearchResults> {
     const providerNotes: string[] = [];
     const latencies = new Map<string, number>();
+    const providerStartLatencyMs: Record<string, number> = {};
     const allCandidates: AudioSourceCandidate[] = [];
-    const providerTimeoutMs = this.options.providerTimeoutMs ?? 5_000;
-    const maxConcurrency = Math.max(1, this.options.maxConcurrency ?? 3);
+    const defaultProviderTimeoutMs =
+      typeof this.options.providerTimeoutMs === 'number'
+        ? this.options.providerTimeoutMs
+        : 5_000;
+    const configuredConcurrency = Math.max(1, this.options.maxConcurrency ?? 6);
+    const connection = (
+      typeof navigator === 'undefined'
+        ? undefined
+        : (navigator as Navigator & {
+            connection?: { effectiveType?: string; saveData?: boolean };
+          }).connection
+    );
+    const constrainedNetwork =
+      connection?.saveData === true ||
+      connection?.effectiveType === 'slow-2g' ||
+      connection?.effectiveType === '2g';
     const availableProviders: AudioProvider[] = [];
 
     for (const provider of providers) {
@@ -368,6 +481,15 @@ export class ProviderSearchCoordinator {
       }
       availableProviders.push(provider);
     }
+
+    const maxConcurrency = constrainedNetwork
+      ? Math.min(2, configuredConcurrency)
+      : availableProviders.some((provider) => {
+            const health = this.health.get(provider.id);
+            return health && health.reliabilityScore < 0.5;
+          })
+        ? Math.min(3, configuredConcurrency)
+        : configuredConcurrency;
 
     for (const provider of selectedProviders) {
       if (!providers.includes(provider)) {
@@ -383,9 +505,13 @@ export class ProviderSearchCoordinator {
     }
 
     const publish = () => {
+      const mergeStartedAt = Date.now();
       run.results = mergeAndRank(query, allCandidates, latencies, this.health, qualityMode);
+      run.mergeLatencyMs = Date.now() - mergeStartedAt;
+      recordSearchMetric('result_merge_and_rank_ms', run.mergeLatencyMs);
       if (run.results.length > 0 && run.firstResultLatencyMs === null) {
         run.firstResultLatencyMs = Date.now() - run.startedAtMs;
+        recordSearchMetric('first_external_result_ms', run.firstResultLatencyMs);
       }
       for (const listener of run.listeners) listener([...run.results]);
     };
@@ -406,9 +532,20 @@ export class ProviderSearchCoordinator {
             failures: 0,
             unavailableUntil: 0,
             latencyMs: null,
+            latencySamples: [],
             reliabilityScore: 0.75,
+            timeoutCount: 0,
+            rateLimitCount: 0,
+            errorCount: 0,
+            successCount: 0,
           };
           const startedAt = Date.now();
+          providerStartLatencyMs[provider.id] = startedAt - run.startedAtMs;
+          recordSearchMetric('provider_dispatch_delay_ms', startedAt - run.startedAtMs, provider.id);
+          const providerTimeoutMs =
+            typeof this.options.providerTimeoutMs === 'object'
+              ? this.options.providerTimeoutMs[provider.id] ?? defaultProviderTimeoutMs
+              : defaultProviderTimeoutMs;
           const providerController = new AbortController();
           const abortFromRun = () => providerController.abort();
           run.controller.signal.addEventListener('abort', abortFromRun, { once: true });
@@ -435,19 +572,42 @@ export class ProviderSearchCoordinator {
               abortPromise,
             ]);
             const latency = Date.now() - startedAt;
+            recordSearchMetric('provider_response_ms', latency, provider.id);
             latencies.set(provider.id, latency);
             health.latencyMs = latency;
+            health.latencySamples.push(latency);
+            if (health.latencySamples.length > 20) health.latencySamples.shift();
+            health.successCount += 1;
             health.failures = 0;
             health.unavailableUntil = 0;
             health.reliabilityScore = Math.min(1, health.reliabilityScore * 0.8 + 0.2);
             allCandidates.push(...candidates);
             publish();
-          } catch {
+          } catch (error) {
             if (!run.controller.signal.aborted || timedOut) {
+              recordSearchMetric(
+                timedOut ? 'provider_timeout_ms' : 'provider_failure_ms',
+                Date.now() - startedAt,
+                provider.id
+              );
               health.failures += 1;
+              health.errorCount += 1;
+              if (timedOut) health.timeoutCount += 1;
+              if (
+                typeof error === 'object' &&
+                error !== null &&
+                'statusCode' in error &&
+                error.statusCode === 429
+              ) {
+                health.rateLimitCount += 1;
+              }
               health.reliabilityScore *= 0.75;
               if (health.failures >= 3) {
-                health.unavailableUntil = Date.now() + 30_000;
+                const backoffMs = Math.min(
+                  5 * 60_000,
+                  30_000 * 2 ** Math.min(health.errorCount - 3, 4)
+                );
+                health.unavailableUntil = Date.now() + backoffMs;
                 health.failures = 0;
               }
               providerNotes.push(
@@ -479,6 +639,7 @@ export class ProviderSearchCoordinator {
     } else if (run.results.length === 0 && qualityMode === 'hi-res-priority') {
       providerNotes.push('No playable source with verified hi-res lossless file-signature evidence was found.');
     }
+    recordSearchMetric('external_search_total_ms', Date.now() - run.startedAtMs);
     return {
       results: [...run.results],
       providerNotes,
@@ -487,6 +648,8 @@ export class ProviderSearchCoordinator {
         cacheHit: false,
         totalLatencyMs: Date.now() - run.startedAtMs,
         firstResultLatencyMs: run.firstResultLatencyMs,
+        providerStartLatencyMs,
+        mergeLatencyMs: run.mergeLatencyMs,
       },
     };
   }
