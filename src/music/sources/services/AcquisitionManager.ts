@@ -8,14 +8,10 @@ import type { DownloadTaskRecord } from '../../downloads/Download.types';
 import { compareQualityVersions } from '../../quality/QualityComparison';
 import type { AcquisitionQualityMode } from '../../quality/Quality.types';
 import type { QualityVersionOption } from '../../quality/Quality.types';
-import { audiusAudioProvider } from '../providers/AudiusAudioProvider';
-import { bandcampProvider } from '../providers/BandcampProvider';
-import { internetArchiveAudioProvider } from '../providers/InternetArchiveAudioProvider';
-import { jamendoAudioProvider } from '../providers/JamendoAudioProvider';
-import { qobuzProvider } from '../providers/QobuzProvider';
-import { soundCloudProvider } from '../providers/SoundCloudProvider';
 import type { AudioProvider, AudioProviderId, AudioSourceCandidate } from '../types/source.types';
 import { ProviderSearchCoordinator } from './ProviderSearchCoordinator';
+import { nexusProviderRegistry } from '../nexusProviderRegistry';
+import { providerAccountManager } from '../../accounts/ProviderAccountManager';
 
 export interface ProviderStatusInfo {
   id: AudioProviderId;
@@ -44,14 +40,12 @@ export class AcquisitionManager {
   private readonly searchCoordinator: ProviderSearchCoordinator;
 
   constructor(options: { providers?: AudioProvider[]; downloadManager?: DownloadManager } = {}) {
-    this.providers = options.providers ?? [
-      audiusAudioProvider,
-      internetArchiveAudioProvider,
-      jamendoAudioProvider,
-      bandcampProvider,
-      qobuzProvider,
-      soundCloudProvider,
-    ];
+    this.providers =
+      options.providers ??
+      nexusProviderRegistry
+        .list()
+        .map((registration) => registration.provider)
+        .filter((provider) => provider.id !== 'local-device');
     this.downloadManager = options.downloadManager ?? defaultDownloadManager;
     this.searchCoordinator = new ProviderSearchCoordinator(this.providers);
   }
@@ -60,7 +54,10 @@ export class AcquisitionManager {
     return this.providers.map((provider) => ({
       id: provider.id,
       displayName: provider.displayName,
-      configured: provider.isConfigured(),
+      configured: nexusProviderRegistry.isEligible(provider.id, {
+        operation: 'authorized-download',
+        authorizedAccountIds: providerAccountManager.getActiveAccountIds(provider.id),
+      }).eligible,
       notice: provider.getConfigurationNotice?.() ?? null,
       supportsSearch: true,
       supportsDownloads: true,
@@ -234,6 +231,7 @@ export class AcquisitionManager {
       licenseUrl: candidate.license.licenseUrl ?? null,
       attribution: candidate.license.attribution ?? null,
       downloadEligible: Boolean(downloadPermitted && selectedUrl),
+      priority: 70,
     };
 
     return this.downloadManager.enqueueDownload(payload);

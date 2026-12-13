@@ -67,6 +67,9 @@ const LikedSongsPage = lazy(() =>
 const ProfilePage = lazy(() =>
   import('./pages/settings/ProfilePage').then((m) => ({ default: m.ProfilePage }))
 );
+const NexusPage = lazy(() =>
+  import('./pages/nexus/NexusPage').then((m) => ({ default: m.NexusPage }))
+);
 
 function AppShell({ children }: { children: ReactNode }) {
   const { togglePlayPause, toggleMute, skipBy, isNowPlayingOpen } = usePlayer();
@@ -393,6 +396,16 @@ function AppRoutes() {
           element={
             <AppShell>
               <DownloadsPage />
+            </AppShell>
+          }
+        />
+        <Route
+          path="/nexus"
+          element={
+            <AppShell>
+              <Suspense fallback={null}>
+                <NexusPage />
+              </Suspense>
             </AppShell>
           }
         />

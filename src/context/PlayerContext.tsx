@@ -668,6 +668,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     void refreshDiscoveryFeed();
   }, [refreshDiscoveryFeed]);
 
+  useEffect(
+    () =>
+      openMusicDiscoveryService.startBrowserScheduler({
+        intervalMs: 30 * 60_000,
+        refresh: refreshDiscoveryFeed,
+      }),
+    [refreshDiscoveryFeed]
+  );
+
   const durationSec = currentTrack?.durationSec ?? 0;
 
   const browserOutputDevices = useMemo(

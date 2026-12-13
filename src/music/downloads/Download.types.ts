@@ -73,6 +73,7 @@ export interface DownloadTaskRecord {
   createdAtIso: string;
   updatedAtIso: string;
   completedAtIso?: string | null;
+  priority?: number;
 }
 
 export interface DownloadHistoryEntry {

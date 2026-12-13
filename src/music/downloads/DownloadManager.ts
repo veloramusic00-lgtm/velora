@@ -34,6 +34,7 @@ export interface EnqueueDownloadInput {
   licenseUrl?: string | null;
   attribution?: string | null;
   downloadEligible: boolean;
+  priority?: number;
 }
 
 export interface DownloadManagerHooks {
@@ -252,10 +253,11 @@ export class DownloadManager {
       createdAtIso: nowIso,
       updatedAtIso: nowIso,
       completedAtIso: null,
+      priority: input.priority ?? 50,
     };
 
     await this.saveAndBroadcastTask(record);
-    this.queue.enqueue(record.id);
+    this.queue.enqueue(record.id, record.priority ?? 50);
     this.scheduler.pump();
     return record;
   }
