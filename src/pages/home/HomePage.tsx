@@ -1,4 +1,4 @@
-import { CloudDownload, FileAudio, Heart, Play, RefreshCw, WifiOff } from 'lucide-react';
+import { FileAudio, Heart, Play, RefreshCw, Search, WifiOff } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { DiscoveryFilters, type DiscoveryFilterId } from '../../components/music/DiscoveryFilters';
@@ -187,7 +187,7 @@ export function HomePage() {
             </div>
           </section>
 
-          {/* Live Open-License Trending Tracks (Audius Protocol) */}
+          {/* Live open-license discovery */}
           {showTracks && (
           <section aria-label="Trending Open Music">
             <SectionHeader
@@ -221,11 +221,11 @@ export function HomePage() {
                   {discoveredTracks.length > 0 ? `No matches for "${filter}" filter` : 'Start Listening with Real Audio'}
                 </div>
                 <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', maxWidth: 520 }}>
-                  Import lossless FLAC/WAV/MP3 tracks from your device or discover open-license streams via Audius and Internet Archive.
+                  Import audio files from your device or browse eligible open-license streams.
                 </p>
                 <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                  <Link to="/acquire" className="v-btn v-btn--primary">
-                    <CloudDownload size={15} /> Acquire Open Audio
+                  <Link to="/search" className="v-btn v-btn--primary">
+                    <Search size={15} /> Find Music
                   </Link>
                   <Link to="/local-music" className="v-btn v-btn--secondary">
                     <FileAudio size={15} /> Import Local Files

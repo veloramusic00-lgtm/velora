@@ -297,7 +297,10 @@ interface PlayerContextValue {
   removeLocalTrack: (trackId: string) => void;
   applyVerifiedMetadataToLocalTrack: (trackId: string, outcome: IdentificationOutcome) => void;
   refreshPrivateAudioTracks: () => Promise<void>;
-  uploadLocalTrackToCloud: (trackId: string) => Promise<boolean>;
+  uploadLocalTrackToCloud: (
+    trackId: string,
+    options?: { notifyOnSuccess?: boolean }
+  ) => Promise<boolean>;
   uploadPersonalAudioFiles: (
     files: File[],
     onProgress?: (fileName: string, pct: number, state: 'uploading' | 'success' | 'error', message?: string) => void
@@ -501,6 +504,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const queueManagerRef = useRef<QueueManager | null>(null);
   const nativeRecoveryStartedRef = useRef(false);
+  const autoSyncQueueRunningRef = useRef(false);
   if (!queueManagerRef.current) {
     queueManagerRef.current = new QueueManager({
       queue: { currentTrackId, upNextIds, historyIds: [] },
@@ -3177,7 +3181,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   );
 
   const uploadLocalTrackToCloud = useCallback(
-    async (trackId: string): Promise<boolean> => {
+    async (
+      trackId: string,
+      options: { notifyOnSuccess?: boolean } = {}
+    ): Promise<boolean> => {
       if (!isAuthenticated || !user?.id) {
         notify('Sign in first to save personal audio files into private cloud storage.', 'warning');
         return false;
@@ -3220,7 +3227,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           )
         );
         await Promise.all([refreshPrivateAudioTracks(), refreshStorageStats()]);
-        notify(`Saved "${target.title}" to your private cloud vault.`, 'success');
+        if (options.notifyOnSuccess !== false) {
+          notify(`Saved "${target.title}" to your private cloud vault.`, 'success');
+        }
         return true;
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Unable to upload audio to private storage.';
@@ -3230,6 +3239,39 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     },
     [isAuthenticated, user?.id, localTracks, notify, refreshPrivateAudioTracks, refreshStorageStats]
   );
+
+  useEffect(() => {
+    if (
+      !settings.storage.automaticallySyncLocalMusic ||
+      !isAuthenticated ||
+      !user?.id ||
+      autoSyncQueueRunningRef.current
+    ) {
+      return;
+    }
+
+    const pendingTracks = localTracks.filter(
+      (track) => track.localFile && !track.storagePath && track.sourceKind === 'local-file'
+    );
+    if (pendingTracks.length === 0) return;
+
+    autoSyncQueueRunningRef.current = true;
+    void (async () => {
+      try {
+        for (const track of pendingTracks) {
+          await uploadLocalTrackToCloud(track.id, { notifyOnSuccess: false });
+        }
+      } finally {
+        autoSyncQueueRunningRef.current = false;
+      }
+    })();
+  }, [
+    isAuthenticated,
+    localTracks,
+    settings.storage.automaticallySyncLocalMusic,
+    uploadLocalTrackToCloud,
+    user?.id,
+  ]);
 
   const uploadPersonalAudioFiles = useCallback(
     async (

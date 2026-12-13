@@ -10,7 +10,7 @@ export interface ConversionJob {
   id: string;
   fileName: string;
   outputFormat: ConversionOutputFormat;
-  state: 'queued' | 'running' | 'paused' | 'completed' | 'cancelled' | 'failed';
+  state: 'queued' | 'running' | 'paused' | 'interrupted' | 'completed' | 'cancelled' | 'failed';
   progressPct: number;
   outputSizeBytes: number | null;
   convertedLossy: boolean;

@@ -86,6 +86,7 @@ export async function fetchUserSettingsFromDb(userId: string): Promise<HydratedU
           typeof iface.maxDemoCacheMb === 'number' && iface.maxDemoCacheMb >= 128
             ? iface.maxDemoCacheMb
             : 512,
+        automaticallySyncLocalMusic: iface.automaticallySyncLocalMusic === true,
       },
       downloads: {
         wifiOnlyPreference: iface.wifiOnlyPreference !== false,
@@ -213,6 +214,7 @@ export async function saveUserSettingsToDb(params: {
         defaultViewMode: settings.library.defaultViewMode,
         showDemoItemsInLibrary: settings.library.showDemoItemsInLibrary,
         maxDemoCacheMb: settings.storage.maxDemoCacheMb,
+        automaticallySyncLocalMusic: settings.storage.automaticallySyncLocalMusic,
         wifiOnlyPreference: settings.downloads.wifiOnlyPreference,
         preferredFormat: settings.downloads.preferredFormat,
         saveListeningHistory: settings.privacy.saveListeningHistory,

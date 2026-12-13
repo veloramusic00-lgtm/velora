@@ -14,7 +14,13 @@ export type ProviderOperation =
 export interface ProviderEligibilityContext {
   operation: ProviderOperation;
   authorizedAccountIds?: string[];
+  authorizedEntitlements?: Array<{
+    accountId: string;
+    entitlement: 'unknown' | 'free' | 'subscription';
+    regionCode: string | null;
+  }>;
   regionCode?: string;
+  requiredEntitlement?: 'free' | 'subscription';
   offline?: boolean;
   userActivityPriority?: 'playback' | 'search' | 'download';
 }
@@ -51,7 +57,13 @@ export class ProviderRegistry {
     if (context.offline) {
       return { eligible: false, reason: 'Online provider search is paused while offline.' };
     }
-    if (!registration.provider.isConfigured()) {
+    let configured = false;
+    try {
+      configured = registration.provider.isConfigured();
+    } catch {
+      return { eligible: false, reason: 'Provider configuration check failed.' };
+    }
+    if (!configured) {
       return {
         eligible: false,
         reason: registration.provider.getConfigurationNotice?.() ?? 'Provider authorization is missing.',
@@ -89,11 +101,28 @@ export class ProviderRegistry {
     ) {
       return { eligible: false, reason: 'Provider does not support this operation.' };
     }
+    const requiresAccount =
+      context.operation === 'preview-playback' ||
+      context.operation === 'full-playback' ||
+      context.operation === 'authorized-download';
     if (
       registration.credentialGated &&
+      requiresAccount &&
       (!context.authorizedAccountIds || context.authorizedAccountIds.length === 0)
     ) {
       return { eligible: false, reason: 'Provider account authorization is required.' };
+    }
+    if (context.requiredEntitlement) {
+      const authorizedAccountIds = new Set(context.authorizedAccountIds ?? []);
+      const entitlementAvailable = context.authorizedEntitlements?.some(
+        (account) =>
+          authorizedAccountIds.has(account.accountId) &&
+          (account.entitlement === 'subscription' ||
+            (context.requiredEntitlement === 'free' && account.entitlement === 'free'))
+      );
+      if (!entitlementAvailable) {
+        return { eligible: false, reason: 'The required provider subscription is unavailable.' };
+      }
     }
     return { eligible: true, reason: null };
   }

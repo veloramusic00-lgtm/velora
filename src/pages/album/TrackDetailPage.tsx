@@ -116,10 +116,10 @@ export function TrackDetailPage() {
         setMbOutcome(null);
       }
       if (!outcome.bestMatch) {
-        setMbStatusText('No MusicBrainz match found for this track.');
+        setMbStatusText('No verified metadata match found for this track.');
       }
     } catch {
-      setMbStatusText('MusicBrainz metadata provider is currently unavailable.');
+      setMbStatusText('Metadata matching is currently unavailable.');
     } finally {
       setCheckingMb(false);
     }
@@ -212,7 +212,7 @@ export function TrackDetailPage() {
             onClick={() => void handleVerifyMusicBrainz()}
           >
             <Sparkles size={15} />
-            {checkingMb ? 'Querying MusicBrainz...' : 'Verify Metadata via MusicBrainz'}
+            {checkingMb ? 'Verifying metadata...' : 'Verify metadata'}
           </button>
         </div>
 
@@ -230,15 +230,9 @@ export function TrackDetailPage() {
             </dd>
           </div>
           <div>
-            <dt style={{ fontSize: 11, color: 'var(--v-text-muted)' }}>MusicBrainz Recording ID</dt>
-            <dd className="tabular-nums" style={{ margin: '2px 0 0', fontSize: 13, fontWeight: 500, wordBreak: 'break-all' }}>
-              {mbCandidate?.recording.mbid ?? track.musicbrainzRecordingId ?? 'Unlinked'}
-            </dd>
-          </div>
-          <div>
-            <dt style={{ fontSize: 11, color: 'var(--v-text-muted)' }}>Audio Source &amp; Licence</dt>
+            <dt style={{ fontSize: 11, color: 'var(--v-text-muted)' }}>Licence</dt>
             <dd style={{ margin: '2px 0 0', fontSize: 13, fontWeight: 500 }}>
-              {track.licenseName ?? track.audioMetadata.audioSource ?? 'Catalogue Metadata Only'}
+              {track.licenseName ?? 'Not specified'}
             </dd>
           </div>
         </dl>
@@ -247,7 +241,7 @@ export function TrackDetailPage() {
           <div className="v-glass" style={{ padding: 12, borderRadius: 12, fontSize: 12, color: 'var(--v-text-secondary)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
             <div>
               <strong style={{ color: 'var(--v-text-primary)' }}>
-                MusicBrainz Match ({Math.round(mbCandidate.confidence * 100)}%):
+                Verified metadata match ({Math.round(mbCandidate.confidence * 100)}%):
               </strong>{' '}
               {mbCandidate.recording.title} by {mbCandidate.recording.artistName}
               {mbCandidate.matchReasons.length > 0 ? ` — ${mbCandidate.matchReasons.join(', ')}` : ''}

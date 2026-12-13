@@ -1,13 +1,13 @@
 import {
   CheckCircle2,
   Cloud,
-  CloudDownload,
   Download,
   HardDrive,
   History,
   Pause,
   Play,
   RefreshCw,
+  Search,
   ShieldCheck,
   Trash2,
   XCircle,
@@ -95,8 +95,8 @@ export function DownloadsSection({ searchQuery = '' }: { searchQuery?: string })
           VELORA stores eligible user-owned or expressly permitted recordings for offline playback. Browser builds use IndexedDB with integrity checks; Android builds use app-scoped Music storage through Android DownloadManager.
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <Link to="/acquire" className="v-btn v-btn--primary" style={{ fontSize: 12, padding: '8px 12px' }}>
-            <CloudDownload size={14} /> Acquire Music
+          <Link to="/search" className="v-btn v-btn--primary" style={{ fontSize: 12, padding: '8px 12px' }}>
+            <Search size={14} /> Find Music
           </Link>
         </div>
       </div>
@@ -206,7 +206,7 @@ export function DownloadsSection({ searchQuery = '' }: { searchQuery?: string })
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                           <strong style={{ fontSize: 14 }}>{task.title}</strong>
                           <span className="v-badge">{task.selectedFormat}</span>
-                          <span className="v-badge">{task.providerLabel}</span>
+                          {task.attribution && <span className="v-badge">Attribution: {task.attribution}</span>}
                           <span
                             className="v-badge"
                             style={{
@@ -351,7 +351,8 @@ export function DownloadsSection({ searchQuery = '' }: { searchQuery?: string })
                       )}
                     </div>
                     <div style={{ fontSize: 12, color: 'var(--v-text-secondary)', marginTop: 3 }}>
-                      {asset.artistName} • {formatFileSize(asset.fileSizeBytes)} • {asset.providerName}
+                      {asset.artistName} • {formatFileSize(asset.fileSizeBytes)}
+                      {asset.attribution ? ` • Attribution: ${asset.attribution}` : ''}
                       {asset.checksumSha256 ? ` • SHA-256 ${asset.checksumSha256.slice(0, 12)}...` : ''}
                     </div>
                   </div>
@@ -467,11 +468,11 @@ export function DownloadsSection({ searchQuery = '' }: { searchQuery?: string })
                 <Download size={30} color="var(--v-text-muted)" />
                 <div style={{ fontSize: 16, fontWeight: 600 }}>No downloads in queue</div>
                 <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', maxWidth: 420 }}>
-                  Explore open-licensed tracks on Audius and Internet Archive, or import your own high-resolution files from disk.
+                  Search for music or import your own audio files from this device.
                 </p>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
-                  <Link to="/acquire" className="v-btn v-btn--primary">
-                    Acquire Open Audio
+                  <Link to="/search" className="v-btn v-btn--primary">
+                    Find Music
                   </Link>
                   <Link to="/local-music" className="v-btn v-btn--secondary">
                     Local Music Importer
@@ -529,7 +530,7 @@ export function DownloadsSection({ searchQuery = '' }: { searchQuery?: string })
                     </span>
                   </div>
                   <div style={{ fontSize: 12, color: 'var(--v-text-secondary)', marginTop: 3 }}>
-                    {entry.artistName} • {entry.providerLabel}
+                    {entry.artistName}
                     {entry.fileSizeBytes ? ` • ${formatFileSize(entry.fileSizeBytes)}` : ''}
                     {' • '}
                     {new Date(entry.recordedAtIso).toLocaleString()}

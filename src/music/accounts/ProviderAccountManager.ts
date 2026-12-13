@@ -1,90 +1,50 @@
-import { readStorage, writeStorage } from '../../utils/format';
+import { getOptionalSupabaseClient } from '../../lib/supabase/client';
 
 export interface ProviderAccountRecord {
   accountId: string;
   providerId: string;
   label: string;
-  status: 'connected' | 'expired' | 'revoked';
-  connectedAtIso: string;
+  status: 'pending' | 'connected' | 'expired' | 'revoked' | 'error';
   expiresAtIso: string | null;
   regionCode: string | null;
   entitlement: 'unknown' | 'free' | 'subscription';
 }
 
-const STORAGE_KEY = 'velora_nexus_provider_accounts_v1';
-
 export class ProviderAccountManager {
-  private accounts: ProviderAccountRecord[] = [];
+  public async listAuthenticated(): Promise<ProviderAccountRecord[]> {
+    const client = getOptionalSupabaseClient();
+    if (!client) throw new Error('Provider account storage is unavailable until Supabase is configured.');
 
-  constructor() {
-    this.accounts = readStorage<ProviderAccountRecord[]>(STORAGE_KEY, []);
+    const { data: { user }, error: authError } = await client.auth.getUser();
+    if (authError) throw new Error('Unable to verify the current user session.');
+    if (!user) return [];
+
+    const { data, error } = await client
+      .from('nexus_provider_accounts')
+      .select('id, provider_key, account_label, status, expires_at, region_code, entitlement')
+      .eq('user_id', user.id)
+      .order('created_at', { ascending: false });
+    if (error) throw new Error('Unable to load provider account status.');
+
+    return data.map((record) => ({
+      accountId: record.id,
+      providerId: record.provider_key,
+      label: record.account_label,
+      status: record.status as ProviderAccountRecord['status'],
+      expiresAtIso: record.expires_at,
+      regionCode: record.region_code,
+      entitlement: record.entitlement as ProviderAccountRecord['entitlement'],
+    }));
   }
 
-  public list(providerId?: string): ProviderAccountRecord[] {
-    return this.accounts.filter((account) =>
-      providerId ? account.providerId === providerId : true
+  public async getActiveAccounts(providerId: string): Promise<ProviderAccountRecord[]> {
+    const accounts = await this.listAuthenticated();
+    return accounts.filter(
+      (account) =>
+        account.providerId === providerId &&
+        account.status === 'connected' &&
+        (account.expiresAtIso === null || Date.parse(account.expiresAtIso) > Date.now())
     );
-  }
-
-  public getActiveAccountIds(providerId: string): string[] {
-    return this.accounts
-      .filter(
-        (account) =>
-          account.providerId === providerId &&
-          account.status === 'connected' &&
-          (account.expiresAtIso === null || Date.parse(account.expiresAtIso) > Date.now())
-      )
-      .map((account) => account.accountId);
-  }
-
-  public recordAuthorization(params: {
-    providerId: string;
-    accountId: string;
-    label: string;
-    expiresAtIso?: string | null;
-    regionCode?: string | null;
-    entitlement?: ProviderAccountRecord['entitlement'];
-  }): ProviderAccountRecord {
-    const account: ProviderAccountRecord = {
-      accountId: params.accountId,
-      providerId: params.providerId,
-      label: params.label,
-      status: 'connected',
-      connectedAtIso: new Date().toISOString(),
-      expiresAtIso: params.expiresAtIso ?? null,
-      regionCode: params.regionCode ?? null,
-      entitlement: params.entitlement ?? 'unknown',
-    };
-    this.accounts = [
-      account,
-      ...this.accounts.filter(
-        (existing) =>
-          existing.providerId !== params.providerId ||
-          existing.accountId !== params.accountId
-      ),
-    ];
-    this.persist();
-    return account;
-  }
-
-  public disconnect(providerId: string, accountId: string): void {
-    this.accounts = this.accounts.filter(
-      (account) => !(account.providerId === providerId && account.accountId === accountId)
-    );
-    this.persist();
-  }
-
-  public markExpired(providerId: string, accountId: string): void {
-    this.accounts = this.accounts.map((account) =>
-      account.providerId === providerId && account.accountId === accountId
-        ? { ...account, status: 'expired' }
-        : account
-    );
-    this.persist();
-  }
-
-  private persist(): void {
-    writeStorage(STORAGE_KEY, this.accounts);
   }
 }
 

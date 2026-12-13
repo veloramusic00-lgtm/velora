@@ -1,6 +1,6 @@
 import { Disc3, Play, Search, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AlbumCard, ArtistCard, GenreCard, PlaylistCard } from '../../components/music/MediaCard';
 import { TrackRow } from '../../components/music/TrackRow';
 import { ArtworkImage } from '../../components/ui/ArtworkImage';
@@ -66,12 +66,14 @@ function externalCandidateKey(candidate: AudioSourceCandidate): string {
 
 export function SearchPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const initialQuery = searchParams.get('q') ?? '';
   const { catalogBundle } = useAuthContext();
   const { profile, settings, recentSearches, addRecentSearch, clearRecentSearches } = useAppState();
   const { allTracks, playlists, history, playTrack, registerExternalTrack } = usePlayer();
 
-  const [rawQuery, setRawQuery] = useState('');
-  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [rawQuery, setRawQuery] = useState(initialQuery);
+  const [debouncedQuery, setDebouncedQuery] = useState(initialQuery);
   const [tab, setTab] = useState<SearchTab>('all');
   const [songPageSize, setSongPageSize] = useState(20);
 
@@ -340,11 +342,11 @@ export function SearchPage() {
         tadbRes.status === 'rejected' &&
         audioRes.status === 'rejected'
       ) {
-        setExternalError('External metadata and open-audio providers could not be reached right now.');
+        setExternalError('Additional music information could not be reached right now.');
       } else if (audioRes.status === 'rejected') {
-        setExternalError('Open-audio search failed; showing catalogue metadata matches only.');
+        setExternalError('Additional music results are unavailable; showing catalogue matches only.');
       } else if (mbRes.status === 'rejected' && tadbRes.status === 'rejected') {
-        setExternalError('External metadata lookup unavailable; showing open-audio results.');
+        setExternalError('Additional music information is unavailable; showing music results.');
       }
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -426,14 +428,6 @@ export function SearchPage() {
             <h1 style={{ fontSize: 24, fontWeight: 700, letterSpacing: '-0.025em' }}>Search</h1>
           </div>
 
-          <button
-            type="button"
-            className="v-pill"
-            style={{ minHeight: 32, padding: '0 12px', fontSize: 12 }}
-            onClick={() => navigate('/acquire')}
-          >
-            Acquire
-          </button>
         </div>
 
         <form
@@ -856,9 +850,9 @@ export function SearchPage() {
                             type="button"
                             className="v-btn v-btn--secondary"
                             style={{ minHeight: 30, padding: '0 10px', fontSize: 12 }}
-                            onClick={() => navigate(`/acquire?q=${encodeURIComponent(`${rec.title} ${rec.artistName}`)}`)}
+                            onClick={() => updateSearchQuery(`${rec.title} ${rec.artistName}`)}
                           >
-                            Find Audio
+                            Search recording
                           </button>
                         </div>
                       </div>

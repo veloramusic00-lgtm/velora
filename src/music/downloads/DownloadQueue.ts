@@ -5,15 +5,15 @@ export class DownloadQueue {
   private priorityByTaskId = new Map<string, number>();
 
   public syncFromTasks(tasks: DownloadTaskRecord[]): void {
-    const queuedIds = tasks
-      .filter((t) => t.state === 'queued')
+    const queuedTasks = tasks
+      .filter((task) => task.state === 'queued')
       .sort((a, b) =>
         (b.priority ?? 50) - (a.priority ?? 50) ||
         a.createdAtIso.localeCompare(b.createdAtIso)
-      )
-      .map((t) => t.id);
+      );
+    const queuedIds = queuedTasks.map((task) => task.id);
     this.priorityByTaskId = new Map(
-      tasks.map((task) => [task.id, task.priority ?? 50])
+      queuedTasks.map((task) => [task.id, task.priority ?? 50])
     );
     this.orderedTaskIds.length = 0;
     for (const id of queuedIds) {
@@ -38,10 +38,13 @@ export class DownloadQueue {
     if (idx !== -1) {
       this.orderedTaskIds.splice(idx, 1);
     }
+    this.priorityByTaskId.delete(taskId);
   }
 
   public dequeueNext(): string | null {
-    return this.orderedTaskIds.shift() ?? null;
+    const taskId = this.orderedTaskIds.shift() ?? null;
+    if (taskId) this.priorityByTaskId.delete(taskId);
+    return taskId;
   }
 
   public size(): number {

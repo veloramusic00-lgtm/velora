@@ -25,7 +25,7 @@ export function ArtistDetailPage() {
           <Music size={30} color="var(--v-text-muted)" />
           <h1 style={{ fontSize: 22, fontWeight: 600 }}>Artist Profile Not Found</h1>
           <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', maxWidth: 420 }}>
-            No catalogue artist profile exists for this identifier. Search Audius, Internet Archive, or your imported library for tracks by this artist.
+            No catalogue artist profile exists for this identifier. Search the music catalogue or your imported library for tracks by this artist.
           </p>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
             <Link to="/search" className="v-btn v-btn--primary">Search Music</Link>
@@ -130,9 +130,9 @@ export function ArtistDetailPage() {
 
       {popularTracks.length === 0 && albums.length === 0 && singles.length === 0 && collabTracks.length === 0 && (
         <div className="v-card" style={{ padding: 24, fontSize: 13, color: 'var(--v-text-secondary)' }}>
-          No catalogue tracks or releases loaded for {artist.name} yet. Search open discovery providers in{' '}
-          <Link to={`/acquire?q=${encodeURIComponent(artist.name)}`} style={{ color: 'var(--v-accent-soft)' }}>
-            Acquire Music
+          No catalogue tracks or releases loaded for {artist.name} yet. Try searching VELORA for this artist in{' '}
+          <Link to={`/search?q=${encodeURIComponent(artist.name)}`} style={{ color: 'var(--v-accent-soft)' }}>
+            Search this artist
           </Link>
           .
         </div>

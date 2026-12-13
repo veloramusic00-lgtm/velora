@@ -291,6 +291,7 @@ export interface AppSettings {
   };
   storage: {
     maxDemoCacheMb: number;
+    automaticallySyncLocalMusic: boolean;
   };
   downloads: {
     wifiOnlyPreference: boolean;

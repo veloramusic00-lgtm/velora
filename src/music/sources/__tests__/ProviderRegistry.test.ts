@@ -52,4 +52,59 @@ describe('Nexus provider registry', () => {
       }).eligible
     ).toBe(false);
   });
+
+  it('allows metadata search without an account but gates account-scoped playback', () => {
+    const registry = new ProviderRegistry();
+    const provider = makeProvider('qobuz', true);
+    registry.register({
+      provider,
+      priority: 60,
+      regions: ['US'],
+      credentialGated: true,
+      capabilities: provider.capabilities ?? {},
+    });
+
+    expect(registry.isEligible('qobuz', { operation: 'metadata-search' }).eligible).toBe(true);
+    expect(
+      registry.isEligible('qobuz', {
+        operation: 'full-playback',
+        authorizedAccountIds: [],
+        regionCode: 'US',
+      }).eligible
+    ).toBe(false);
+    expect(
+      registry.isEligible('qobuz', {
+        operation: 'full-playback',
+        authorizedAccountIds: ['account-1'],
+        regionCode: 'CA',
+      })
+    ).toEqual({ eligible: false, reason: 'Provider is unavailable in the current region.' });
+  });
+
+  it('checks entitlement and offline availability independently of metadata capability', () => {
+    const registry = new ProviderRegistry();
+    const provider = makeProvider('qobuz', true);
+    registry.register({
+      provider,
+      priority: 60,
+      regions: null,
+      credentialGated: true,
+      capabilities: provider.capabilities ?? {},
+    });
+
+    expect(
+      registry.isEligible('qobuz', {
+        operation: 'metadata-search',
+        requiredEntitlement: 'subscription',
+        authorizedAccountIds: ['account-1'],
+        authorizedEntitlements: [{ accountId: 'account-1', entitlement: 'free', regionCode: null }],
+      }).reason
+    ).toBe('The required provider subscription is unavailable.');
+    expect(
+      registry.isEligible('qobuz', {
+        operation: 'metadata-search',
+        offline: true,
+      }).reason
+    ).toBe('Online provider search is paused while offline.');
+  });
 });

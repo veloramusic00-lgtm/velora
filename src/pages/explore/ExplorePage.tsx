@@ -49,7 +49,7 @@ export function ExplorePage() {
           <TrackListSkeleton rows={4} />
         ) : discoveredTracks.length === 0 ? (
           <div className="v-card" style={{ padding: 20, fontSize: 13, color: 'var(--v-text-secondary)' }}>
-            No open discovery tracks loaded yet. Search Audius or Internet Archive via <Link to="/acquire" style={{ color: 'var(--v-accent-soft)' }}>Acquire Music</Link>.
+            No open discovery tracks loaded yet. Try <Link to="/search" style={{ color: 'var(--v-accent-soft)' }}>searching for music</Link>.
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -154,7 +154,7 @@ export function GenreDetailPage() {
       })
       .catch((err) => {
         if (cancelled) return;
-        setFetchError(err instanceof Error ? err.message : 'Unable to reach open-audio discovery providers.');
+        setFetchError(err instanceof Error ? err.message : 'Unable to load new music right now.');
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -209,7 +209,7 @@ export function GenreDetailPage() {
           </div>
         ) : combinedTracks.length === 0 ? (
           <div className="v-card" style={{ padding: 24, fontSize: 13, color: 'var(--v-text-secondary)' }}>
-            No tracks loaded for {genre.name} right now. Try searching in <Link to="/search" style={{ color: 'var(--v-accent-soft)' }}>Search</Link> or <Link to="/acquire" style={{ color: 'var(--v-accent-soft)' }}>Acquire Music</Link>.
+            No tracks loaded for {genre.name} right now. Try <Link to="/search" style={{ color: 'var(--v-accent-soft)' }}>searching for music</Link>.
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -273,7 +273,7 @@ export function CollectionListPage({ kind }: { kind: 'trending' | 'new-releases'
         </div>
       ) : tracks.length === 0 ? (
         <div className="v-card" style={{ padding: 24, fontSize: 13, color: 'var(--v-text-secondary)' }}>
-          No tracks loaded right now. Search open providers in <Link to="/acquire" style={{ color: 'var(--v-accent-soft)' }}>Acquire Music</Link>.
+          No tracks loaded right now. Try <Link to="/search" style={{ color: 'var(--v-accent-soft)' }}>searching for music</Link>.
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

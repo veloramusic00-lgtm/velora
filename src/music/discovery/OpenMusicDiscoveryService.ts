@@ -14,7 +14,6 @@ const CACHE_TTL_MS = 1000 * 60 * 5;
 const DISCOVERY_CHECKPOINT_KEY = 'velora_nexus_discovery_checkpoint_v1';
 
 interface DiscoveryCheckpoint {
-  cursor: string;
   lastRunIso: string;
   genre: string;
   trackCount: number;
@@ -64,7 +63,6 @@ export class OpenMusicDiscoveryService {
     trackCount: number;
   }): DiscoveryCheckpoint {
     const checkpoint: DiscoveryCheckpoint = {
-      cursor: crypto.randomUUID?.() ?? `discovery-${Date.now()}`,
       lastRunIso: new Date().toISOString(),
       genre: params.genre,
       trackCount: params.trackCount,
@@ -100,8 +98,6 @@ export class OpenMusicDiscoveryService {
       const tracks = candidates.map((c) => ({
         ...defaultAcquisitionManager.candidateToPlayableTrack(c),
         isTrending: true,
-        isPopular: true,
-        isNewRelease: true,
       }));
       const outcome: DiscoveryFeedOutcome = {
         tracks,

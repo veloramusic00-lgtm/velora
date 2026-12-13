@@ -98,7 +98,7 @@ export function SettingsPage() {
                 checked={settings.general.demoOfflineMode}
                 onChange={(e) => {
                   updateSettings('general', { demoOfflineMode: e.target.checked });
-                  notify(e.target.checked ? 'Offline mode enabled' : 'Online providers reconnected', 'info');
+                  notify(e.target.checked ? 'Offline mode enabled' : 'Online music reconnected', 'info');
                 }}
               />
             </label>
@@ -120,14 +120,14 @@ export function SettingsPage() {
         {activeCat === 'Appearance' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             <p style={{ fontSize: 13, color: 'var(--v-text-secondary)' }}>
-              Switch instantly between <strong>Spotify Android Dark</strong> (default), <strong>Velora Crimson</strong>,
+              Switch instantly between <strong>Velora Night</strong> (default), <strong>Velora Crimson</strong>,
               and <strong>Ember Glass</strong>.
             </p>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
               {[
                 {
                   id: 'spotify-android' as const,
-                  name: 'Spotify Android Dark (Default)',
+                  name: 'Velora Night (Default)',
                   desc: 'Near-black charcoal surfaces with VELORA emerald-green accents.',
                   swatch: '#1db954',
                 },
@@ -300,6 +300,22 @@ export function SettingsPage() {
               onChange={(e) => updateSettings('storage', { maxDemoCacheMb: Number(e.target.value) })}
               style={{ width: 'min(260px, 100%)', accentColor: 'var(--v-accent)' }}
             />
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+              <span>
+                <strong>Automatically sync imported local music</strong>
+                <span style={{ display: 'block', marginTop: 4, fontSize: 12, color: 'var(--v-text-secondary)' }}>
+                  When enabled, VELORA uploads your imported audio to your owner-only cloud library while signed in. Your originals remain on this device.
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                aria-label="Automatically sync imported local music"
+                checked={settings.storage.automaticallySyncLocalMusic}
+                onChange={(event) =>
+                  updateSettings('storage', { automaticallySyncLocalMusic: event.target.checked })
+                }
+              />
+            </label>
           </div>
         )}
 
@@ -357,8 +373,8 @@ export function SettingsPage() {
             </div>
             <p>
               High-fidelity music player and personal library ecosystem combining Web Audio 10-band &amp; parametric EQ,
-              ReplayGain normalisation, genuine local FLAC/WAV/MP3 playback, open-license discovery (Audius &amp; Internet Archive),
-              MusicBrainz metadata verification, and Supabase cloud sync deployed on Cloudflare Workers.
+              ReplayGain normalisation, local FLAC/WAV/MP3 playback, open-license discovery,
+              metadata verification, and private cloud library storage.
             </p>
             <p>Platform: Production Web &amp; PWA Shell (Cloudflare Workers + Supabase).</p>
           </div>

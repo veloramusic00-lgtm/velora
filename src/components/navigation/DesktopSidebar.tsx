@@ -1,6 +1,4 @@
 import {
-  CloudDownload,
-  Gauge,
   Compass,
   Disc3,
   Download,
@@ -37,10 +35,8 @@ const LIBRARY_SHORTCUTS = [
   { to: '/library?tab=albums', label: 'Albums', icon: Disc3 },
   { to: '/library?tab=artists', label: 'Artists', icon: Users },
   { to: '/library?tab=playlists', label: 'Playlists', icon: ListMusic },
-  { to: '/acquire', label: 'Acquire Music', icon: CloudDownload },
   { to: '/downloads', label: 'Downloads', icon: Download },
   { to: '/local-music', label: 'Local Music', icon: FileAudio },
-  { to: '/nexus', label: 'Nexus Dashboard', icon: Gauge },
 ];
 
 export function DesktopSidebar() {

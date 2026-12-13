@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { TrackRow } from '../../components/music/TrackRow';
+import { ConversionPanel } from '../../components/library/ConversionPanel';
 import { useAppState } from '../../context/AppStateContext';
 import { useAuthContext } from '../../context/AuthContext';
 import { usePlayer } from '../../context/PlayerContext';
@@ -222,7 +223,7 @@ export function LocalMusicSection({ searchQuery = '' }: { searchQuery?: string }
           <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', maxWidth: 400 }}>
             {isAndroid
               ? 'Import a file or folder to build your persistent Android library. Files remain on their original storage provider.'
-              : "Files you pick here play directly through VELORA's Web Audio 10-band equalizer in this session. You can optionally identify tags via MusicBrainz or save personal copies to your private cloud vault."}
+              : "Files you pick here play directly through VELORA's Web Audio 10-band equalizer in this session. You can optionally identify tags or save personal copies to your private cloud vault."}
           </p>
         </div>
       ) : (
@@ -401,7 +402,7 @@ export function LocalMusicSection({ searchQuery = '' }: { searchQuery?: string }
                       </>
                     ) : (
                       <div style={{ fontSize: 12, color: 'var(--v-text-secondary)', width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span>No high-confidence MusicBrainz match found for "{pendingReview.hints.title}".</span>
+                        <span>No confident metadata match found for "{pendingReview.hints.title}".</span>
                         <button
                           type="button"
                           className="v-icon-btn"
@@ -437,6 +438,7 @@ export function LocalMusicPage() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18, paddingTop: 'calc(12px + env(safe-area-inset-top, 0px))' }}>
       <h1 style={{ fontSize: 28, fontWeight: 600 }}>Local Music</h1>
       <LocalMusicSection />
+      <ConversionPanel />
       <PrivateCloudAudioSection />
     </div>
   );

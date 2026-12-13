@@ -381,6 +381,18 @@ describe('VELORA Phase 04 Acquisition, Quality, Integrity & Download Engine', ()
     expect(diffEdition.allowRetainMultipleVersions).toBe(true);
   });
 
+  it('orders queued downloads by priority without reordering equal priorities', () => {
+    const queue = new DownloadQueue();
+    queue.enqueue('low', 20);
+    queue.enqueue('high-1', 80);
+    queue.enqueue('high-2', 80);
+
+    expect(queue.listIds()).toEqual(['high-1', 'high-2', 'low']);
+    expect(queue.dequeueNext()).toBe('high-1');
+    queue.enqueue('high-3', 80);
+    expect(queue.listIds()).toEqual(['high-2', 'high-3', 'low']);
+  });
+
   it('enforces state transitions, queue concurrency, exponential backoff retry policy, and crash recovery', async () => {
     expect(canTransitionDownloadState('queued', 'resolving')).toBe(true);
     expect(canTransitionDownloadState('verifying', 'paused')).toBe(false);
@@ -625,13 +637,15 @@ describe('VELORA Phase 04 Acquisition, Quality, Integrity & Download Engine', ()
     expect(res1.imported[1].duplicateOutcome.relationship).toBe('identical_file');
   });
 
-  it('renders Acquisition Discovery (/acquire), Download Manager & Storage Dashboard (/downloads), and Local Folder Importer (/local-music)', () => {
+  it('keeps music discovery and conversion inside the regular search and library experience', async () => {
     window.localStorage.setItem('velora_onboarding_done_v1', 'true');
 
-    window.history.pushState({}, '', '/acquire');
+    window.history.pushState({}, '', '/acquire?q=ambient');
     const { unmount } = render(<App />);
-    expect(screen.getByText(/Music Acquisition/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Discover Audio/i })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Search' })).toBeInTheDocument();
+    expect(screen.getByRole('searchbox', { name: /What do you want to listen to/i })).toHaveValue('ambient');
+    expect(screen.queryByText(/Nexus Dashboard/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Nexus/i })).not.toBeInTheDocument();
     unmount();
 
     window.history.pushState({}, '', '/downloads');
@@ -645,6 +659,7 @@ describe('VELORA Phase 04 Acquisition, Quality, Integrity & Download Engine', ()
     window.history.pushState({}, '', '/local-music');
     const localRender = render(<App />);
     expect(screen.getByRole('button', { name: /Import Folder/i })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: /Convert audio files/i })).toBeInTheDocument();
     localRender.unmount();
   });
 });

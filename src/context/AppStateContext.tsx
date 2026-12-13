@@ -123,6 +123,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   },
   storage: {
     maxDemoCacheMb: 512,
+    automaticallySyncLocalMusic: false,
   },
   downloads: {
     wifiOnlyPreference: true,

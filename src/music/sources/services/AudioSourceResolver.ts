@@ -1,5 +1,6 @@
 import type { Track } from '../../../types/velora';
 import { isSafeAudioUrl } from '../../../audio/sources/AudioSourceManager';
+import { providerAccountManager } from '../../accounts/ProviderAccountManager';
 import { createMusicError, type MusicInfrastructureError } from '../../errors/musicErrors';
 import { offlineManager } from '../../offline/OfflineManager';
 import { audiusAudioProvider } from '../providers/AudiusAudioProvider';
@@ -12,6 +13,7 @@ import { soundCloudProvider } from '../providers/SoundCloudProvider';
 import { supabaseAudioProvider } from '../providers/SupabaseAudioProvider';
 import type { AudioProvider, AudioSourceCandidate } from '../types/source.types';
 import { ProviderSearchCoordinator } from './ProviderSearchCoordinator';
+import { nexusProviderRegistry } from '../nexusProviderRegistry';
 import type { ProviderSearchResults } from './ProviderSearchCoordinator';
 import { isNativeAndroidPlaybackAvailable } from '../../../platform/nativePlaybackBridge';
 import { nativeGetDownloadTasks } from '../../../platform/nativeDownloadBridge';
@@ -202,8 +204,30 @@ export class AudioSourceResolver {
       };
     }
 
+    const accounts = await providerAccountManager.listAuthenticated().catch(() => []);
+    const activeAccounts = accounts.filter(
+      (account) =>
+        account.status === 'connected' &&
+        (account.expiresAtIso === null || Date.parse(account.expiresAtIso) > Date.now())
+    );
+
     // 2. Registered providers (Local -> Supabase private signed URL -> Authorized open external)
     for (const provider of this.providers) {
+      const registration = nexusProviderRegistry.list().find((item) => item.provider.id === provider.id);
+      if (registration && provider.id !== 'supabase-storage') {
+        const providerAccounts = activeAccounts.filter((account) => account.providerId === provider.id);
+        const eligibility = nexusProviderRegistry.isEligible(provider.id, {
+          operation: 'full-playback',
+          authorizedAccountIds: providerAccounts.map((account) => account.accountId),
+          authorizedEntitlements: providerAccounts.map((account) => ({
+            accountId: account.accountId,
+            entitlement: account.entitlement,
+            regionCode: account.regionCode,
+          })),
+          regionCode: providerAccounts.find((account) => account.regionCode)?.regionCode ?? undefined,
+        });
+        if (!eligibility.eligible) continue;
+      }
       if (!provider.isConfigured()) continue;
       checked.push(provider.id);
       try {
@@ -278,6 +302,33 @@ export class AudioSourceResolver {
       }
 
       const providerId = track.providerId ?? 'authorized-https';
+      const registration = nexusProviderRegistry
+        .list()
+        .find((item) => item.provider.id === providerId);
+      if (registration && providerId !== 'supabase-storage') {
+        const providerAccounts = activeAccounts.filter((account) => account.providerId === providerId);
+        const eligibility = nexusProviderRegistry.isEligible(providerId, {
+          operation: 'full-playback',
+          authorizedAccountIds: providerAccounts.map((account) => account.accountId),
+          authorizedEntitlements: providerAccounts.map((account) => ({
+            accountId: account.accountId,
+            entitlement: account.entitlement,
+            regionCode: account.regionCode,
+          })),
+          regionCode: providerAccounts.find((account) => account.regionCode)?.regionCode ?? undefined,
+        });
+        if (!eligibility.eligible) {
+          return {
+            candidate: null,
+            checkedProviders: checked,
+            error: createMusicError(
+              'AUDIO_SOURCE_UNAUTHORIZED',
+              eligibility.reason ?? 'This audio source is not authorized for playback.',
+              { provider: providerId, retryable: false }
+            ),
+          };
+        }
+      }
       const ownershipClass =
         track.ownershipClass ??
         (track.sourceKind === 'local-file' || track.sourceKind === 'supabase-storage'
@@ -333,7 +384,23 @@ export class AudioSourceResolver {
     signal?: AbortSignal,
     onResults?: (results: AudioSourceCandidate[]) => void
   ): Promise<ProviderSearchResults> {
-    return this.searchCoordinator.search(query, limit, signal, onResults);
+    const eligibleProviderIds = this.searchProviders
+      .filter((provider) => {
+        const registration = nexusProviderRegistry.list().find((item) => item.provider.id === provider.id);
+        return (
+          !registration ||
+          nexusProviderRegistry.isEligible(provider.id, { operation: 'metadata-search' }).eligible
+        );
+      })
+      .map((provider) => provider.id);
+    return this.searchCoordinator.search(
+      query,
+      limit,
+      signal,
+      onResults,
+      'best-available',
+      eligibleProviderIds
+    );
   }
 
   public getProviderSearchHealthSnapshot(): ReturnType<
@@ -364,10 +431,35 @@ export class AudioSourceResolver {
     const query = `${track.title} ${track.artistName}`.trim();
     const timeoutSignal = AbortSignal.timeout(12_000);
     const requestSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+    const accounts = await providerAccountManager.listAuthenticated().catch(() => []);
+    const activeAccounts = accounts.filter(
+      (account) =>
+        account.status === 'connected' &&
+        (account.expiresAtIso === null || Date.parse(account.expiresAtIso) > Date.now())
+    );
+    const eligibleProviderIds = this.searchProviders
+      .filter((provider) => {
+        if (provider.id === 'local-device') return false;
+        const registration = nexusProviderRegistry.list().find((item) => item.provider.id === provider.id);
+        if (!registration) return true;
+        const providerAccounts = activeAccounts.filter((account) => account.providerId === provider.id);
+        return nexusProviderRegistry.isEligible(provider.id, {
+          operation: 'full-playback',
+          authorizedAccountIds: providerAccounts.map((account) => account.accountId),
+          authorizedEntitlements: providerAccounts.map((account) => ({
+            accountId: account.accountId,
+            entitlement: account.entitlement,
+            regionCode: account.regionCode,
+          })),
+          regionCode: providerAccounts.find((account) => account.regionCode)?.regionCode ?? undefined,
+        }).eligible;
+      })
+      .map((provider) => provider.id);
+    const eligibleProviders = this.searchProviders.filter(
+      (provider) => eligibleProviderIds.includes(provider.id)
+    );
     const results = await Promise.allSettled(
-      this.searchProviders
-        .filter((provider) => provider.id !== 'local-device' && provider.isConfigured())
-        .map((provider) => provider.search(query, 6, requestSignal))
+      eligibleProviders.map((provider) => provider.search(query, 6, requestSignal))
     );
     if (signal?.aborted) {
       throw new DOMException('Source resolution cancelled', 'AbortError');

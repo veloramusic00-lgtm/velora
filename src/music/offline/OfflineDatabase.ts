@@ -11,6 +11,7 @@ export interface OfflineStoredAssetRecord {
   ownershipClass: OwnershipClassification;
   licenseName: string;
   licenseUrl?: string | null;
+  attribution?: string | null;
   providerName: string;
   downloadedAtIso: string;
   lastVerifiedAtIso: string;

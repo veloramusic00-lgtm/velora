@@ -2,3 +2,6 @@ project_id = "zbeegacjlvuqgrttutol"
 
 [functions.metadata-proxy]
 verify_jwt = true
+
+[functions.nexus-worker]
+verify_jwt = false

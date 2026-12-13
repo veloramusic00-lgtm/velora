@@ -12,6 +12,7 @@ import type { AudioProvider, AudioProviderId, AudioSourceCandidate } from '../ty
 import { ProviderSearchCoordinator } from './ProviderSearchCoordinator';
 import { nexusProviderRegistry } from '../nexusProviderRegistry';
 import { providerAccountManager } from '../../accounts/ProviderAccountManager';
+import { createMusicError } from '../../errors/musicErrors';
 
 export interface ProviderStatusInfo {
   id: AudioProviderId;
@@ -51,17 +52,19 @@ export class AcquisitionManager {
   }
 
   public listProviderStatuses(): ProviderStatusInfo[] {
-    return this.providers.map((provider) => ({
-      id: provider.id,
-      displayName: provider.displayName,
-      configured: nexusProviderRegistry.isEligible(provider.id, {
-        operation: 'authorized-download',
-        authorizedAccountIds: providerAccountManager.getActiveAccountIds(provider.id),
-      }).eligible,
-      notice: provider.getConfigurationNotice?.() ?? null,
-      supportsSearch: true,
-      supportsDownloads: true,
-    }));
+    return this.providers.map((provider) => {
+      const registration = nexusProviderRegistry.list().find((item) => item.provider.id === provider.id);
+      return {
+        id: provider.id,
+        displayName: provider.displayName,
+        configured: nexusProviderRegistry.isEligible(provider.id, {
+          operation: 'metadata-search',
+        }).eligible,
+        notice: provider.getConfigurationNotice?.() ?? null,
+        supportsSearch: registration?.capabilities.metadataSearch === true,
+        supportsDownloads: registration?.capabilities.authorizedDownloads === true,
+      };
+    });
   }
 
   public async searchProviders(params: {
@@ -73,13 +76,47 @@ export class AcquisitionManager {
     onResults?: (items: AudioSourceCandidate[]) => void;
   }): Promise<AcquisitionSearchResponse> {
     const clean = params.query.trim();
+    const accounts = await providerAccountManager.listAuthenticated().catch(() => []);
+    const accountsByProvider = new Map(
+      this.providers.map((provider) => [
+        provider.id,
+        accounts.filter(
+          (account) =>
+            account.providerId === provider.id &&
+            account.status === 'connected' &&
+            (account.expiresAtIso === null || Date.parse(account.expiresAtIso) > Date.now())
+        ),
+      ])
+    );
+    const providerEligibility = (provider: AudioProvider) => {
+      const accountRecords = accountsByProvider.get(provider.id) ?? [];
+      const regionCode = accountRecords.find((account) => account.regionCode)?.regionCode;
+      return nexusProviderRegistry.isEligible(provider.id, {
+        operation: 'metadata-search',
+        authorizedAccountIds: accountRecords.map((account) => account.accountId),
+        authorizedEntitlements: accountRecords.map((account) => ({
+          accountId: account.accountId,
+          entitlement: account.entitlement,
+          regionCode: account.regionCode,
+        })),
+        regionCode: regionCode ?? undefined,
+        userActivityPriority: 'search',
+      }).eligible;
+    };
+    const eligibleProviderIds = this.providers
+      .filter(providerEligibility)
+      .map((provider) => provider.id);
+    const selectedProviderIds = params.providerIds
+      ? eligibleProviderIds.filter((providerId) => params.providerIds?.includes(providerId))
+      : eligibleProviderIds;
     const result = await this.searchCoordinator.search(
       clean,
       params.limitPerProvider ?? 8,
       params.signal,
       params.onResults,
       params.qualityMode ?? 'best-available',
-      params.providerIds?.length ? params.providerIds : undefined
+      selectedProviderIds,
+      providerEligibility
     );
     const providerErrors: AcquisitionSearchResponse['providerErrors'] = [];
     const qualityNotes: string[] = [];
@@ -200,6 +237,33 @@ export class AcquisitionManager {
     candidate: AudioSourceCandidate,
     version?: QualityVersionOption
   ): Promise<DownloadTaskRecord> {
+    const registration = nexusProviderRegistry
+      .list()
+      .find((item) => item.provider.id === candidate.providerId);
+    if (registration) {
+      const accounts = registration.credentialGated
+        ? await providerAccountManager.getActiveAccounts(candidate.providerId)
+        : [];
+      const eligibility = nexusProviderRegistry.isEligible(candidate.providerId, {
+        operation: 'authorized-download',
+        authorizedAccountIds: accounts.map((account) => account.accountId),
+        authorizedEntitlements: accounts.map((account) => ({
+          accountId: account.accountId,
+          entitlement: account.entitlement,
+          regionCode: account.regionCode,
+        })),
+        regionCode: accounts.find((account) => account.regionCode)?.regionCode ?? undefined,
+        userActivityPriority: 'download',
+      });
+      if (!eligibility.eligible) {
+        throw createMusicError(
+          'DOWNLOAD_NOT_PERMITTED',
+          eligibility.reason ?? 'This source is not authorized for downloading.',
+          { provider: candidate.providerLabel, retryable: false }
+        );
+      }
+    }
+
     const selectedUrl = version?.downloadUrl ?? candidate.downloadUrl ?? candidate.streamUrl;
     const downloadPermitted =
       candidate.license.ownershipClass === 'user-owned' ||

@@ -19,7 +19,6 @@ import {
   useCapacitorHardwareBackListener,
   useOverlayBackInterceptor,
 } from './platform';
-import { AcquisitionPage } from './pages/acquire/AcquisitionPage';
 import { AudioCentrePage } from './pages/audio/AudioCentrePage';
 import { AuthPage } from './pages/auth/AuthPage';
 import { HomePage } from './pages/home/HomePage';
@@ -67,10 +66,6 @@ const LikedSongsPage = lazy(() =>
 const ProfilePage = lazy(() =>
   import('./pages/settings/ProfilePage').then((m) => ({ default: m.ProfilePage }))
 );
-const NexusPage = lazy(() =>
-  import('./pages/nexus/NexusPage').then((m) => ({ default: m.NexusPage }))
-);
-
 function AppShell({ children }: { children: ReactNode }) {
   const { togglePlayPause, toggleMute, skipBy, isNowPlayingOpen } = usePlayer();
 
@@ -229,7 +224,7 @@ function AppRoutes() {
     else if (path.startsWith('/artist')) page = 'Artist';
     else if (path.startsWith('/track')) page = 'Track Details';
     else if (path.startsWith('/audio')) page = 'Audio Centre';
-    else if (path.startsWith('/acquire')) page = 'Acquire Music';
+    else if (path.startsWith('/acquire')) page = 'Search';
     else if (path.startsWith('/downloads')) page = 'Downloads';
     else if (path.startsWith('/local-music')) page = 'Local Music';
     else if (path.startsWith('/history')) page = 'Listening History';
@@ -385,11 +380,7 @@ function AppRoutes() {
         />
         <Route
           path="/acquire"
-          element={
-            <AppShell>
-              <AcquisitionPage />
-            </AppShell>
-          }
+          element={<Navigate to={`/search${location.search}`} replace />}
         />
         <Route
           path="/downloads"
@@ -399,16 +390,7 @@ function AppRoutes() {
             </AppShell>
           }
         />
-        <Route
-          path="/nexus"
-          element={
-            <AppShell>
-              <Suspense fallback={null}>
-                <NexusPage />
-              </Suspense>
-            </AppShell>
-          }
-        />
+        <Route path="/nexus" element={<Navigate to="/library" replace />} />
         <Route
           path="/local-music"
           element={

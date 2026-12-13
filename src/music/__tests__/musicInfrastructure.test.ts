@@ -722,13 +722,17 @@ describe('Phase 03 Audio Providers & Offline Library Eligibility / Integrity', (
       quotaBytes: 10_000_000,
     });
     const saved = await manager.downloadAuthorizedTrack({
-      candidate: baseCandidate,
+      candidate: {
+        ...baseCandidate,
+        license: { ...baseCandidate.license, attribution: 'Archive Ensemble' },
+      },
       fetchFn: vi.fn(
         async () => new Response(new Uint8Array([70, 76, 97, 67, 1, 2, 3, 4]), { status: 200 })
       ) as unknown as typeof fetch,
     });
 
     expect(saved.fileSizeBytes).toBe(8);
+    expect(saved.attribution).toBe('Archive Ensemble');
     const check = await manager.verifyIntegrity('trk-pd-1');
     expect(check.valid).toBe(true);
 

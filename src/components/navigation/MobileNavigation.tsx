@@ -28,10 +28,8 @@ export function MobileNavigation() {
               location.pathname.startsWith('/album') ||
               location.pathname.startsWith('/artist') ||
               location.pathname === '/downloads' ||
-              location.pathname === '/acquire' ||
               location.pathname === '/local-music' ||
               location.pathname === '/history'));
-
         return (
           <NavLink
             key={item.to}

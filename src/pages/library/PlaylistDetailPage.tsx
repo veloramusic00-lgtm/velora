@@ -446,8 +446,8 @@ export function PlaylistDetailPage() {
         {allTracks.length === 0 ? (
           <div style={{ padding: '16px 4px', fontSize: 13, color: 'var(--v-text-secondary)', display: 'flex', flexDirection: 'column', gap: 10 }}>
             <span>No tracks loaded in this session yet. Import local files or discover open-license streams first.</span>
-            <Link to="/acquire" className="v-btn v-btn--primary" onClick={() => setAddSongsOpen(false)} style={{ alignSelf: 'flex-start' }}>
-              Acquire Open Audio
+            <Link to="/search" className="v-btn v-btn--primary" onClick={() => setAddSongsOpen(false)} style={{ alignSelf: 'flex-start' }}>
+              Find Music
             </Link>
           </div>
         ) : (

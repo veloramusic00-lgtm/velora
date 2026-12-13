@@ -14,6 +14,153 @@ export type Database = {
   }
   public: {
     Tables: {
+      nexus_discovery_items: {
+        Row: {
+          artist_name: string
+          artwork_url: string | null
+          discovered_at: string
+          genre: string | null
+          metadata: Json
+          provider_key: string
+          provider_track_id: string
+          release_date: string | null
+          source_url: string | null
+          title: string
+        }
+        Insert: {
+          artist_name: string
+          artwork_url?: string | null
+          discovered_at?: string
+          genre?: string | null
+          metadata?: Json
+          provider_key: string
+          provider_track_id: string
+          release_date?: string | null
+          source_url?: string | null
+          title: string
+        }
+        Update: {
+          artist_name?: string
+          artwork_url?: string | null
+          discovered_at?: string
+          genre?: string | null
+          metadata?: Json
+          provider_key?: string
+          provider_track_id?: string
+          release_date?: string | null
+          source_url?: string | null
+          title?: string
+        }
+        Relationships: []
+      }
+      nexus_jobs: {
+        Row: {
+          attempts: number
+          available_at: string
+          checkpoint: Json
+          completed_at: string | null
+          created_at: string
+          id: string
+          idempotency_key: string | null
+          job_type: string
+          last_error: string | null
+          lease_expires_at: string | null
+          lease_owner: string | null
+          max_attempts: number
+          payload: Json
+          priority: number
+          progress_pct: number
+          result: Json | null
+          scope: string
+          state: string
+          updated_at: string
+          user_id: string | null
+        }
+        Insert: {
+          attempts?: number
+          available_at?: string
+          checkpoint?: Json
+          completed_at?: string | null
+          created_at?: string
+          id?: string
+          idempotency_key?: string | null
+          job_type: string
+          last_error?: string | null
+          lease_expires_at?: string | null
+          lease_owner?: string | null
+          max_attempts?: number
+          payload?: Json
+          priority?: number
+          progress_pct?: number
+          result?: Json | null
+          scope: string
+          state?: string
+          updated_at?: string
+          user_id?: string | null
+        }
+        Update: {
+          attempts?: number
+          available_at?: string
+          checkpoint?: Json
+          completed_at?: string | null
+          created_at?: string
+          id?: string
+          idempotency_key?: string | null
+          job_type?: string
+          last_error?: string | null
+          lease_expires_at?: string | null
+          lease_owner?: string | null
+          max_attempts?: number
+          payload?: Json
+          priority?: number
+          progress_pct?: number
+          result?: Json | null
+          scope?: string
+          state?: string
+          updated_at?: string
+          user_id?: string | null
+        }
+        Relationships: []
+      }
+      nexus_provider_accounts: {
+        Row: {
+          account_label: string
+          created_at: string
+          entitlement: string
+          expires_at: string | null
+          id: string
+          provider_key: string
+          region_code: string | null
+          status: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          account_label: string
+          created_at?: string
+          entitlement?: string
+          expires_at?: string | null
+          id?: string
+          provider_key: string
+          region_code?: string | null
+          status?: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          account_label?: string
+          created_at?: string
+          entitlement?: string
+          expires_at?: string | null
+          id?: string
+          provider_key?: string
+          region_code?: string | null
+          status?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       acquisition_items: {
         Row: {
           album_title: string | null
@@ -1477,6 +1624,83 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      nexus_cancel_job: {
+        Args: { p_job_id: string }
+        Returns: boolean
+      }
+      nexus_enqueue_job: {
+        Args: {
+          p_job_type: string
+          p_payload: Json
+          p_idempotency_key: string
+          p_priority?: number
+          p_available_at?: string
+          p_max_attempts?: number
+        }
+        Returns: {
+          attempts: number
+          available_at: string
+          checkpoint: Json
+          completed_at: string | null
+          created_at: string
+          id: string
+          idempotency_key: string | null
+          job_type: string
+          last_error: string | null
+          lease_expires_at: string | null
+          lease_owner: string | null
+          max_attempts: number
+          payload: Json
+          priority: number
+          progress_pct: number
+          result: Json | null
+          scope: string
+          state: string
+          updated_at: string
+          user_id: string | null
+        }
+      }
+      nexus_claim_jobs: {
+        Args: {
+          p_worker_id: string
+          p_batch_size?: number
+          p_lease_seconds?: number
+          p_job_types?: string[]
+          p_scope?: string
+        }
+        Returns: Database['public']['Tables']['nexus_jobs']['Row'][]
+      }
+      nexus_enqueue_background_job: {
+        Args: {
+          p_job_type: string
+          p_payload: Json
+          p_idempotency_key: string
+          p_priority?: number
+          p_available_at?: string
+          p_max_attempts?: number
+        }
+        Returns: Database['public']['Tables']['nexus_jobs']['Row']
+      }
+      nexus_heartbeat_job: {
+        Args: {
+          p_job_id: string
+          p_worker_id: string
+          p_progress_pct: number
+          p_checkpoint: Json
+          p_lease_seconds?: number
+        }
+        Returns: boolean
+      }
+      nexus_finish_job: {
+        Args: {
+          p_job_id: string
+          p_worker_id: string
+          p_success: boolean
+          p_result?: Json | null
+          p_error?: string | null
+        }
+        Returns: Database['public']['Tables']['nexus_jobs']['Row']
+      }
       add_track_to_playlist: {
         Args: { p_playlist_id: string; p_track_id: string }
         Returns: undefined

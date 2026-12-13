@@ -227,7 +227,8 @@ export class ProviderSearchCoordinator {
     signal?: AbortSignal,
     onResults?: (results: AudioSourceCandidate[]) => void,
     qualityMode: AcquisitionQualityMode = 'best-available',
-    providerIds?: string[]
+    providerIds?: string[],
+    providerEligibility?: (provider: AudioProvider) => boolean
   ): Promise<ProviderSearchResults> {
     const dispatchStartedAt = performance.now();
     const clean = query.trim();
@@ -252,7 +253,9 @@ export class ProviderSearchCoordinator {
     const requestStartedAtMs = Date.now();
     recordSearchMetric('query_dispatch_ms', performance.now() - dispatchStartedAt);
     const selectedProviders = this.providers.filter(
-      (provider) => !providerIds || providerIds.includes(provider.id)
+      (provider) =>
+        (!providerIds || providerIds.includes(provider.id)) &&
+        (!providerEligibility || providerEligibility(provider))
     );
     const providerScope = providerIds ? [...providerIds].sort().join(',') : 'all';
     const key = `${normalizeSearchKey(clean)}:${limit}:${qualityMode}:${providerScope}`;

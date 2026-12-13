@@ -181,6 +181,7 @@ export class OfflineManager {
         ownershipClass: candidate.license.ownershipClass,
         licenseName: candidate.license.licenseName,
         licenseUrl: candidate.license.licenseUrl,
+        attribution: candidate.license.attribution ?? null,
         providerName: candidate.providerLabel,
         downloadedAtIso: nowIso,
         lastVerifiedAtIso: nowIso,
