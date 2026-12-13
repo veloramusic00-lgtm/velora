@@ -4,7 +4,7 @@ import type { Track } from '../../types/velora';
 import { ArtworkCache } from '../artwork/cache/ArtworkCache';
 import { CoverArtArchiveProvider } from '../artwork/providers/CoverArtArchiveProvider';
 import { ArtworkResolver } from '../artwork/services/ArtworkResolver';
-import { TrackIdentifier } from '../identification/TrackIdentifier';
+import { extractFilenameHints, TrackIdentifier } from '../identification/TrackIdentifier';
 import { MetadataCache } from '../metadata/cache/MetadataCache';
 import { AcoustIDProvider } from '../metadata/providers/AcoustIDProvider';
 import { MusicBrainzProvider } from '../metadata/providers/MusicBrainzProvider';
@@ -27,6 +27,16 @@ import { AudioSourceResolver } from '../sources/services/AudioSourceResolver';
 import type { AudioSourceCandidate } from '../sources/types/source.types';
 
 describe('Phase 03 Metadata Normalization, ISRC, Scoring & MusicBrainz', () => {
+  it('cleans filename separators while preserving known acronym punctuation', () => {
+    expect(extractFilenameHints('song_name_remastered.flac').title).toBe('song name remastered');
+    expect(extractFilenameHints('artist_name_track_01.mp3').title).toBe('artist name track 01');
+    expect(extractFilenameHints('AC_DC_Back_In_Black.wav').title).toBe('AC_DC Back In Black');
+    expect(extractFilenameHints('01 - Northbound - Quiet Harbor.flac')).toEqual({
+      artist: 'Northbound',
+      title: 'Quiet Harbor',
+    });
+  });
+
   it('normalizes Unicode, Hindi Devanagari transliteration, and distinguishes release editions', () => {
     expect(normalizeUnicodeText('  “Midnight\u2014Confessions”  ')).toBe('"Midnight-Confessions"');
     expect(transliterateDevanagariToLatin('तुम ही हो')).toContain('tum');

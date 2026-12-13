@@ -11,7 +11,7 @@ import type {
   MetadataMatchCandidate,
   MetadataVerificationStatus,
 } from '../metadata/types/metadata.types';
-import { normalizeUnicodeText } from '../metadata/utils/metadataNormalizer';
+import { normalizeFilenameForDisplay } from '../metadata/utils/metadataNormalizer';
 
 export interface ParsedLocalFilenameHints {
   title: string;
@@ -29,9 +29,7 @@ export interface IdentificationOutcome {
 }
 
 export function extractFilenameHints(fileName: string): ParsedLocalFilenameHints {
-  const withoutExt = fileName.replace(/\.[^.]+$/, '');
-  const withoutTrackNum = withoutExt.replace(/^\s*\d{1,3}[\s._-]+/, '');
-  const normalized = normalizeUnicodeText(withoutTrackNum).replace(/_/g, ' ');
+  const normalized = normalizeFilenameForDisplay(fileName);
 
   const dashSplit = normalized.split(/\s+[-–—]\s+/);
   if (dashSplit.length >= 2) {
@@ -41,7 +39,7 @@ export function extractFilenameHints(fileName: string): ParsedLocalFilenameHints
     };
   }
 
-  return { title: normalized || withoutExt };
+  return { title: normalized || fileName.replace(/\.[^.]+$/, '') };
 }
 
 export class TrackIdentifier {

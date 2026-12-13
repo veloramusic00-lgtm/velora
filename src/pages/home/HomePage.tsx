@@ -12,6 +12,7 @@ import { useAppState } from '../../context/AppStateContext';
 import { useAuthContext } from '../../context/AuthContext';
 import { usePlayer } from '../../context/PlayerContext';
 import { GENRES } from '../../data/catalog';
+import { getPersonalizedRecommendations } from '../../music/discovery/PersonalizedRecommendations';
 
 function SectionHeader({ title, to }: { title: string; to: string }) {
   return (
@@ -27,7 +28,7 @@ function SectionHeader({ title, to }: { title: string; to: string }) {
 export function HomePage() {
   const navigate = useNavigate();
   const { catalogBundle } = useAuthContext();
-  const { settings, updateSettings } = useAppState();
+  const { settings, updateSettings, followedArtistIds } = useAppState();
   const {
     playlists,
     history,
@@ -51,6 +52,12 @@ export function HomePage() {
     .map((h) => getTrackById(h.trackId))
     .filter((t, idx, arr): t is NonNullable<typeof t> => Boolean(t) && arr.findIndex((x) => x?.id === t?.id) === idx)
     .slice(0, 8);
+  const personalizedTracks = getPersonalizedRecommendations({
+    tracks: allTracks,
+    history: settings.privacy.saveListeningHistory ? history : [],
+    likedTrackIds,
+    followedArtistIds,
+  });
 
   const visibleTracks = allTracks.filter((t) => {
     if (filter === 'popular') return t.isPopular || t.sourceKind === 'remote-url';
@@ -347,6 +354,31 @@ export function HomePage() {
                       </div>
                     </button>
                   ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {filter === 'all' && (
+            <section aria-label="Based on your listening">
+              <SectionHeader title="Based on Your Listening" to="/explore" />
+              {personalizedTracks.length > 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {personalizedTracks.slice(0, 6).map((track, index) => (
+                    <TrackRow
+                      key={track.id}
+                      track={track}
+                      index={index}
+                      queueIds={personalizedTracks.map((item) => item.id)}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div className="v-card" style={{ padding: 16, fontSize: 13, color: 'var(--v-text-secondary)' }}>
+                  Play or like a few tracks, or follow an artist, to build recommendations from your activity.
+                  <Link to="/explore" style={{ color: 'var(--v-accent-soft)', marginLeft: 4 }}>
+                    Explore music
+                  </Link>
                 </div>
               )}
             </section>

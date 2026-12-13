@@ -8,6 +8,7 @@ import {
   type DuplicateMatchOutcome,
 } from '../duplicates/DuplicateDetector';
 import { metadataResolver } from '../metadata/services/MetadataResolver';
+import { normalizeFilenameForDisplay } from '../metadata/utils/metadataNormalizer';
 import type { MetadataMatchCandidate } from '../metadata/types/metadata.types';
 import { audioQualityAnalyzer } from '../quality/AudioQualityAnalyzer';
 import type { AudioQualityReport } from '../quality/Quality.types';
@@ -135,7 +136,7 @@ export class LocalImporterService {
         computeFileSha256Hex(file),
       ]);
 
-      const cleanBaseTitle = file.name.replace(/\.[^/.]+$/, '').trim();
+      const cleanBaseTitle = normalizeFilenameForDisplay(file.name);
       const rawTags = qualityReport.embeddedTags;
       const title = rawTags.title || cleanBaseTitle || 'Local Audio File';
       const artistName = rawTags.artist || 'Local Audio File';

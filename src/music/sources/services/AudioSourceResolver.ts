@@ -14,6 +14,12 @@ import type { AudioProvider, AudioSourceCandidate } from '../types/source.types'
 import { ProviderSearchCoordinator } from './ProviderSearchCoordinator';
 import type { ProviderSearchResults } from './ProviderSearchCoordinator';
 import { isNativeAndroidPlaybackAvailable } from '../../../platform/nativePlaybackBridge';
+import {
+  computeStringSimilarity,
+  extractEditionTag,
+  normalizeSearchKey,
+} from '../../metadata/utils/metadataNormalizer';
+import { validateIsrc } from '../../metadata/utils/metadataValidator';
 
 export interface ResolvedSourceOutcome {
   candidate: AudioSourceCandidate | null;
@@ -21,8 +27,32 @@ export interface ResolvedSourceOutcome {
   error?: MusicInfrastructureError;
 }
 
+function matchesTrackIdentity(track: Track, candidate: AudioSourceCandidate): boolean {
+  const expectedEdition = track.editionTag ?? extractEditionTag(track.title) ?? '';
+  const candidateEdition = extractEditionTag(candidate.title) ?? '';
+  if (expectedEdition.toLowerCase() !== candidateEdition.toLowerCase()) return false;
+
+  const trackIsrc = validateIsrc(track.isrc);
+  const candidateIsrc = validateIsrc(candidate.isrc);
+  if (trackIsrc.valid && candidateIsrc.valid) {
+    return trackIsrc.normalized === candidateIsrc.normalized;
+  }
+  if (track.musicbrainzRecordingId && candidate.mbRecordingId) {
+    return track.musicbrainzRecordingId === candidate.mbRecordingId;
+  }
+
+  return (
+    computeStringSimilarity(track.title, candidate.title) >= 0.99 &&
+    normalizeSearchKey(track.artistName) === normalizeSearchKey(candidate.artistName) &&
+    (track.durationSec <= 0 ||
+      candidate.durationSec == null ||
+      Math.abs(track.durationSec - candidate.durationSec) <= Math.max(3, track.durationSec * 0.02))
+  );
+}
+
 export class AudioSourceResolver {
   private readonly providers: AudioProvider[];
+  private readonly searchProviders: AudioProvider[];
   private readonly searchCoordinator: ProviderSearchCoordinator;
 
   constructor(providers?: AudioProvider[], searchProviders?: AudioProvider[]) {
@@ -33,16 +63,15 @@ export class AudioSourceResolver {
       internetArchiveAudioProvider,
       jamendoAudioProvider,
     ];
-    this.searchCoordinator = new ProviderSearchCoordinator(
-      searchProviders ?? [
-        audiusAudioProvider,
-        internetArchiveAudioProvider,
-        jamendoAudioProvider,
-        qobuzProvider,
-        soundCloudProvider,
-        bandcampProvider,
-      ]
-    );
+    this.searchProviders = searchProviders ?? [
+      audiusAudioProvider,
+      internetArchiveAudioProvider,
+      jamendoAudioProvider,
+      qobuzProvider,
+      soundCloudProvider,
+      bandcampProvider,
+    ];
+    this.searchCoordinator = new ProviderSearchCoordinator(this.searchProviders);
   }
 
   public async resolveTrack(
@@ -265,6 +294,56 @@ export class AudioSourceResolver {
     onResults?: (results: AudioSourceCandidate[]) => void
   ): Promise<ProviderSearchResults> {
     return this.searchCoordinator.search(query, limit, signal, onResults);
+  }
+
+  public async findAlternativeSources(
+    track: Track,
+    excludedUrls: ReadonlySet<string>,
+    signal?: AbortSignal
+  ): Promise<AudioSourceCandidate[]> {
+    if (signal?.aborted) {
+      throw new DOMException('Source resolution cancelled', 'AbortError');
+    }
+
+    const query = `${track.title} ${track.artistName}`.trim();
+    const timeoutSignal = AbortSignal.timeout(12_000);
+    const requestSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+    const results = await Promise.allSettled(
+      this.searchProviders
+        .filter((provider) => provider.id !== 'local-device' && provider.isConfigured())
+        .map((provider) => provider.search(query, 6, requestSignal))
+    );
+    if (signal?.aborted) {
+      throw new DOMException('Source resolution cancelled', 'AbortError');
+    }
+
+    const providerPriority = new Map(this.searchProviders.map((provider, index) => [provider.id, index]));
+    const candidates = results.flatMap((result) =>
+      result.status === 'fulfilled' ? result.value : []
+    );
+
+    return candidates
+      .filter(
+        (candidate) =>
+          candidate.available &&
+          candidate.streamUrl &&
+          !excludedUrls.has(candidate.streamUrl) &&
+          isSafeAudioUrl(candidate.streamUrl) &&
+          matchesTrackIdentity(track, candidate)
+      )
+      .sort((a, b) => {
+        const aVerified = a.quality?.verifiedBySignature === true ? 1 : 0;
+        const bVerified = b.quality?.verifiedBySignature === true ? 1 : 0;
+        const aLossless = aVerified && a.quality?.isLossless === true ? 1 : 0;
+        const bLossless = bVerified && b.quality?.isLossless === true ? 1 : 0;
+        return (
+          bLossless - aLossless ||
+          bVerified - aVerified ||
+          (providerPriority.get(a.providerId) ?? Number.MAX_SAFE_INTEGER) -
+            (providerPriority.get(b.providerId) ?? Number.MAX_SAFE_INTEGER) ||
+          a.providerId.localeCompare(b.providerId)
+        );
+      });
   }
 }
 

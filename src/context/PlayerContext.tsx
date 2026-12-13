@@ -58,7 +58,10 @@ import { offlineManager } from '../music/offline/OfflineManager';
 import type { QualityVersionOption } from '../music/quality/Quality.types';
 import { audioQualityAnalyzer } from '../music/quality/AudioQualityAnalyzer';
 import { defaultAcquisitionManager } from '../music/sources/services/AcquisitionManager';
-import { audioSourceResolver } from '../music/sources/services/AudioSourceResolver';
+import {
+  audioSourceResolver,
+  type ResolvedSourceOutcome,
+} from '../music/sources/services/AudioSourceResolver';
 import type { AudioSourceCandidate } from '../music/sources/types/source.types';
 import {
   createSignedAudioUrl,
@@ -144,7 +147,7 @@ import type {
   Track,
 } from '../types/velora';
 import { audioEngine } from '../utils/audioEngine';
-import { formatFileSize, readStorage, writeStorage } from '../utils/format';
+import { readStorage, writeStorage } from '../utils/format';
 import { useAppState } from './AppStateContext';
 import { useAuthContext } from './AuthContext';
 
@@ -625,6 +628,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   );
   const currentTrackRef = useRef(currentTrack);
   currentTrackRef.current = currentTrack;
+  const sourceFailoverRef = useRef<
+    (trackId: string, error: AudioPlaybackError) => void
+  >(() => {});
+  const attemptedAudioUrlsRef = useRef(new Map<string, Set<string>>());
+  const sourceFailoverInProgressRef = useRef(new Set<string>());
+  const sourceFailoverExhaustedRef = useRef(new Set<string>());
 
   const inspectedTrack = useMemo(
     () => (inspectedTrackId ? getTrackById(inspectedTrackId) ?? currentTrack : currentTrack),
@@ -1188,6 +1197,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setPlaybackError(engineState.error);
       setVerifiedAudioProperties(engineState.audioProperties);
 
+      if (engineState.error && engineState.trackId) {
+        sourceFailoverRef.current(engineState.trackId, engineState.error);
+      }
+
       const activeTrack = currentTrackRef.current;
       if (engineState.trackId && activeTrack && engineState.trackId === activeTrack.id) {
         if (engineState.status !== 'idle') {
@@ -1343,6 +1356,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         recoverable: error.recoverable,
         detail: error.code,
       });
+      const failedTrackId = currentTrackRef.current?.id;
+      if (failedTrackId) {
+        sourceFailoverRef.current(failedTrackId, {
+          code: 'NETWORK_ERROR',
+          message: error.message,
+          recoverable: error.recoverable,
+          detail: error.code,
+        });
+      }
     }).then((handle) => {
       if (disposed) void handle.remove();
       else removers.push(handle.remove);
@@ -1381,13 +1403,22 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [isPlaying]);
 
   const startTrackInEngine = useCallback(
-    (track: Track, startSec = 0, autoplay = true) => {
-      listenAccumRef.current = {
-        trackId: track.id,
-        lastSampleMs: Date.now(),
-        listenedSec: 0,
-        thresholdRecorded: false,
-      };
+    (
+      track: Track,
+      startSec = 0,
+      autoplay = true,
+      sourceOverride?: AudioSourceCandidate
+    ): Promise<boolean> => {
+      if (!sourceOverride) {
+        attemptedAudioUrlsRef.current.set(track.id, new Set());
+        sourceFailoverExhaustedRef.current.delete(track.id);
+        listenAccumRef.current = {
+          trackId: track.id,
+          lastSampleMs: Date.now(),
+          listenedSec: 0,
+          thresholdRecorded: false,
+        };
+      }
       if (!isNativeAndroidPlaybackAvailable() && backendId !== 'browser-standard') {
         audioEngine.applyEqualizer(eqState.enabled, eqState.gains, dspConfig.puristMode);
       }
@@ -1414,7 +1445,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         track.sourceKind === 'supabase-storage' ||
         track.sourceKind === 'unavailable';
       if (settings.general.demoOfflineMode && remoteRequired) {
-        void audioSourceResolver
+        return audioSourceResolver
           .resolveTrack(track)
           .then((res) => {
             if (res.candidate && (res.candidate.sourceType === 'blob' || res.candidate.sourceType === 'local-file')) {
@@ -1440,14 +1471,19 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           })
           .catch(() => {
             notify(`Offline mode active — unable to load "${track.title}".`, 'warning');
+            return false;
           });
-        return;
       }
 
-      void audioSourceResolver
-        .resolveTrack(track)
+      const sourceResolution: Promise<ResolvedSourceOutcome> = sourceOverride
+        ? Promise.resolve({
+            candidate: sourceOverride,
+            checkedProviders: [sourceOverride.providerId],
+          })
+        : audioSourceResolver.resolveTrack(track);
+      return sourceResolution
         .then(async (resolvedOutcome) => {
-          let candidate = resolvedOutcome.candidate;
+          let candidate = sourceOverride ?? resolvedOutcome.candidate;
 
           // Automatically re-sign expired Supabase private audio URLs when path is known
           if (
@@ -1495,16 +1531,26 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
                     ? candidate.streamUrl
                     : track.audioUrl,
                 signedUrlExpiresAt: candidate.expiresAtMs ?? track.signedUrlExpiresAt,
+                storageBucket: candidate.storageBucket ?? track.storageBucket,
+                storagePath: candidate.storagePath ?? track.storagePath,
               }
             : track;
 
+          if (candidate?.streamUrl) {
+            const attempted = attemptedAudioUrlsRef.current.get(track.id) ?? new Set<string>();
+            attempted.add(candidate.streamUrl);
+            attemptedAudioUrlsRef.current.set(track.id, attempted);
+          }
+
           if (isNativeAndroidPlaybackAvailable()) {
             if (!candidate?.streamUrl) {
-              setPlaybackError({
+              const error: AudioPlaybackError = {
                 code: 'UNAVAILABLE_SOURCE',
                 message: `No playable native source for "${track.title}".`,
                 recoverable: false,
-              });
+              };
+              setPlaybackError(error);
+              sourceFailoverRef.current(track.id, error);
               return false;
             }
             const nativeOk = await nativeLoadTrack({
@@ -1524,6 +1570,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
             });
             if (!nativeOk) {
               setPlaybackError({
+                code: 'NETWORK_ERROR',
+                message: `Android playback could not start "${track.title}".`,
+                recoverable: true,
+                detail: 'Native source rejected',
+              });
+              sourceFailoverRef.current(track.id, {
                 code: 'NETWORK_ERROR',
                 message: `Android playback could not start "${track.title}".`,
                 recoverable: true,
@@ -1592,10 +1644,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
               void audioEngine.preloadTrack(upcoming);
             }
           }
+          return ok;
         })
         .catch((err) => {
           const msg = err instanceof Error ? err.message : 'Unable to resolve or decode track audio.';
           notify(msg, 'error');
+          return false;
         });
     },
     [
@@ -1608,6 +1662,87 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       settings.general.demoOfflineMode,
     ]
   );
+
+  const retryWithAlternativeSource = useCallback(
+    (trackId: string, error: AudioPlaybackError) => {
+      const track = currentTrackRef.current;
+      if (
+        !track ||
+        track.id !== trackId ||
+        settings.general.demoOfflineMode ||
+        error.code === 'AUTOPLAY_BLOCKED' ||
+        error.code === 'SEEK_UNSUPPORTED' ||
+        sourceFailoverInProgressRef.current.has(trackId) ||
+        sourceFailoverExhaustedRef.current.has(trackId)
+      ) {
+        return;
+      }
+
+      sourceFailoverInProgressRef.current.add(trackId);
+      const attempted = attemptedAudioUrlsRef.current.get(trackId) ?? new Set<string>();
+      attemptedAudioUrlsRef.current.set(trackId, attempted);
+
+      void audioSourceResolver
+        .resolveTrack(track)
+        .catch(() => null)
+        .then((refreshedOutcome) => {
+          const refreshed = refreshedOutcome?.candidate;
+          const refreshedCandidates =
+            refreshed?.streamUrl && !attempted.has(refreshed.streamUrl) ? [refreshed] : [];
+          return audioSourceResolver
+            .findAlternativeSources(track, attempted)
+            .then((alternatives) => [...refreshedCandidates, ...alternatives]);
+        })
+        .then(async (candidates) => {
+          if (currentTrackRef.current?.id !== trackId) return;
+          for (const candidate of candidates) {
+            if (!candidate.streamUrl || attempted.has(candidate.streamUrl)) continue;
+            attempted.add(candidate.streamUrl);
+            const started = await startTrackInEngine(
+              track,
+              Math.max(0, audioEngine.getCurrentTime()),
+              true,
+              candidate
+            );
+            if (started) return;
+          }
+
+          if (currentTrackRef.current?.id === trackId) {
+            sourceFailoverExhaustedRef.current.add(trackId);
+            setPlaybackStatus('error');
+            setIsPlaying(false);
+            setPlaybackError({
+              code: 'NETWORK_ERROR',
+              message: `Couldn't play "${track.title}" from the available sources. Try again later or choose another track.`,
+              recoverable: true,
+            });
+          }
+        })
+        .catch(() => {
+          if (currentTrackRef.current?.id === trackId) {
+            sourceFailoverExhaustedRef.current.add(trackId);
+            setPlaybackStatus('error');
+            setIsPlaying(false);
+            setPlaybackError({
+              code: 'NETWORK_ERROR',
+              message: `Couldn't play "${track.title}" from the available sources. Try again later or choose another track.`,
+              recoverable: true,
+            });
+          }
+        })
+        .finally(() => {
+          sourceFailoverInProgressRef.current.delete(trackId);
+        });
+    },
+    [settings.general.demoOfflineMode, startTrackInEngine]
+  );
+
+  useEffect(() => {
+    sourceFailoverRef.current = retryWithAlternativeSource;
+    return () => {
+      sourceFailoverRef.current = () => {};
+    };
+  }, [retryWithAlternativeSource]);
 
   useEffect(() => {
     if (
@@ -3145,35 +3280,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       }
 
       try {
-        await offlineManager.downloadAuthorizedTrack({
-          candidate: outcome.candidate,
-          onProgress: (task) => {
-            setDownloads((prev) => {
-              const existingIdx = prev.findIndex((d) => d.trackId === track.id);
-              const mapped: DownloadItem = {
-                id: existingIdx >= 0 ? prev[existingIdx].id : `offline-${Date.now()}`,
-                trackId: track.id,
-                status:
-                  task.status === 'completed'
-                    ? 'completed'
-                    : task.status === 'failed' || task.status === 'cancelled'
-                      ? 'failed'
-                      : 'downloading',
-                progressPct: task.progressPct,
-                sizeLabel: task.totalBytes ? formatFileSize(task.totalBytes) : track.audioMetadata.fileSize,
-                errorMessage: task.error?.message,
-              };
-              if (existingIdx >= 0) {
-                const copy = [...prev];
-                copy[existingIdx] = mapped;
-                return copy;
-              }
-              return [mapped, ...prev];
-            });
-          },
-        });
-        await refreshOfflineLibrary();
-        notify(`Saved "${track.title}" to Offline Library`, 'success');
+        const task = await defaultAcquisitionManager.downloadCandidateVersion(outcome.candidate);
+        notify(
+          task.state === 'completed'
+            ? `"${track.title}" is already available offline.`
+            : `Queued "${track.title}" for offline download.`,
+          'success'
+        );
         return true;
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Offline download rejected or failed.';
@@ -3181,7 +3294,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         return false;
       }
     },
-    [notify, refreshOfflineLibrary]
+    [notify]
   );
 
   const removeOfflineTrack = useCallback(

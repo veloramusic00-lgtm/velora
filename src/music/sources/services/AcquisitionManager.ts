@@ -204,9 +204,9 @@ export class AcquisitionManager {
     version?: QualityVersionOption
   ): Promise<DownloadTaskRecord> {
     const selectedUrl = version?.downloadUrl ?? candidate.downloadUrl ?? candidate.streamUrl;
-    const downloadPermitted = version
-      ? version.downloadEligible
-      : candidate.license.downloadEligible;
+    const downloadPermitted =
+      candidate.license.ownershipClass === 'user-owned' ||
+      (version ? version.downloadEligible : candidate.license.downloadEligible);
 
     const payload: EnqueueDownloadInput = {
       trackId: candidate.trackId,

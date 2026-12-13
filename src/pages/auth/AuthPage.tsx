@@ -6,6 +6,8 @@ import { useAppState } from '../../context/AppStateContext';
 import { useAuthContext } from '../../context/AuthContext';
 
 type AuthMode = 'signin' | 'signup' | 'forgot';
+const SUPABASE_MISSING_MESSAGE =
+  'Supabase environment variables are missing. Configure VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.';
 
 export function AuthPage() {
   const navigate = useNavigate();
@@ -31,11 +33,6 @@ export function AuthPage() {
     setErrorMsg(null);
     setInfoMsg(null);
 
-    if (!supabaseReady) {
-      setErrorMsg('Supabase environment variables are missing. Configure VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.');
-      return;
-    }
-
     const cleanEmail = email.trim();
     if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       setErrorMsg('Enter a valid email address.');
@@ -43,6 +40,10 @@ export function AuthPage() {
     }
 
     if (mode === 'forgot') {
+      if (!supabaseReady) {
+        setErrorMsg(SUPABASE_MISSING_MESSAGE);
+        return;
+      }
       setSubmitting(true);
       const err = await requestPasswordReset(cleanEmail);
       setSubmitting(false);
@@ -69,6 +70,11 @@ export function AuthPage() {
         return;
       }
 
+      if (!supabaseReady) {
+        setErrorMsg(SUPABASE_MISSING_MESSAGE);
+        return;
+      }
+
       setSubmitting(true);
       const res = await signUp(cleanEmail, password, displayName);
       setSubmitting(false);
@@ -85,6 +91,11 @@ export function AuthPage() {
       completeOnboarding();
       notify('Welcome to VELORA', 'success');
       navigate(redirectTarget, { replace: true });
+      return;
+    }
+
+    if (!supabaseReady) {
+      setErrorMsg(SUPABASE_MISSING_MESSAGE);
       return;
     }
 

@@ -78,6 +78,20 @@ export function normalizeUnicodeText(raw: string): string {
     .trim();
 }
 
+export function normalizeFilenameForDisplay(fileName: string): string {
+  const withoutExtension = fileName.replace(/\.[^.]+$/, '');
+  const withoutTrackNumber = withoutExtension.replace(/^\s*\d{1,3}[\s._-]+/, '');
+  const separated = withoutTrackNumber.replace(/_/g, (separator, index, source: string) => {
+    const leftAcronym = source.slice(0, index).match(/[A-Z]{1,3}$/)?.[0];
+    const rightAcronym = source.slice(index + 1).match(/^[A-Z]{1,3}(?:_|$)/)?.[0];
+    return leftAcronym && rightAcronym ? separator : ' ';
+  });
+  return normalizeUnicodeText(separated)
+    .replace(/[\s_]{2,}/g, ' ')
+    .replace(/(^| )_+|_+( |$)/g, '$1$2')
+    .trim();
+}
+
 export function normalizeSearchKey(raw: string): string {
   const clean = normalizeUnicodeText(raw).toLowerCase();
   const latinized = hasDevanagari(clean) ? transliterateDevanagariToLatin(clean) : clean;
