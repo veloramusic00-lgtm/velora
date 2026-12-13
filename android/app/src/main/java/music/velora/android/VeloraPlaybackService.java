@@ -3,6 +3,7 @@ package music.velora.android;
 import android.content.Intent;
 
 import androidx.annotation.Nullable;
+import androidx.media3.session.DefaultMediaNotificationProvider;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.MediaSessionService;
 
@@ -14,6 +15,10 @@ public class VeloraPlaybackService extends MediaSessionService {
         super.onCreate();
         manager = VeloraPlaybackManager.getInstance();
         manager.initialize(this);
+        setMediaNotificationProvider(
+                new DefaultMediaNotificationProvider.Builder(this)
+                        .build()
+        );
     }
 
     @Nullable

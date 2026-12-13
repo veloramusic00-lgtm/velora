@@ -24,6 +24,8 @@ export {
   nativeSeek,
   nativeSetPlaybackRate,
   nativeSetVolume,
+  nativeSetShuffle,
+  nativeSetRepeat,
   nativeNext,
   nativePrevious,
   nativeGetState,
@@ -31,3 +33,17 @@ export {
   nativeGetAudioDiagnostics,
   addNativePlaybackListener,
 } from './nativePlaybackBridge';
+export {
+  isNativeAndroidDownloadsAvailable,
+  nativeEnqueueDownload,
+  nativeGetDownloadTasks,
+  nativeRetryDownload,
+  nativeCancelDownload,
+  nativeRemoveDownload,
+  addNativeDownloadListener,
+} from './nativeDownloadBridge';
+export {
+  isNativeAndroidDevicesAvailable,
+  nativeGetAudioDevices,
+  nativeRequestBluetoothPermission,
+} from './nativeDeviceBridge';

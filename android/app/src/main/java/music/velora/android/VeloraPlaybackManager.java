@@ -1,6 +1,14 @@
 package music.velora.android;
 
 import android.content.Context;
+import android.content.SharedPreferences;
+import android.content.BroadcastReceiver;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.media.AudioFocusRequest;
 import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
@@ -25,6 +33,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 public class VeloraPlaybackManager {
     public interface StateListener {
@@ -67,12 +77,17 @@ public class VeloraPlaybackManager {
     private boolean lastErrorRecoverable = true;
     private boolean handledEndOfQueue;
     private int lastMediaItemIndex = -1;
+    private final Handler stateHandler = new Handler(Looper.getMainLooper());
+    private Context appContext;
+    private AudioFocusRequest audioFocusRequest;
+    private BroadcastReceiver becomingNoisyReceiver;
 
     private VeloraPlaybackManager() {}
 
     public synchronized void initialize(Context context) {
         if (player != null) return;
         Context appContext = context.getApplicationContext();
+        this.appContext = appContext;
         audioManager = (AudioManager) appContext.getSystemService(Context.AUDIO_SERVICE);
 
         AudioAttributes audioAttributes = new AudioAttributes.Builder()
@@ -88,6 +103,7 @@ public class VeloraPlaybackManager {
         mediaSession = new MediaSession.Builder(appContext, player)
                 .setId("VeloraMediaSession")
                 .build();
+        registerBecomingNoisyReceiver(appContext);
 
         player.addAnalyticsListener(new AnalyticsListener() {
             @Override
@@ -204,6 +220,8 @@ public class VeloraPlaybackManager {
             audioManager.registerAudioDeviceCallback(audioDeviceCallback, new Handler(Looper.getMainLooper()));
         }
 
+        restorePersistedQueue();
+
         if (!queue.isEmpty()) {
             List<MediaItem> mediaItems = buildMediaItems(queue);
             int currentIndex = Math.min(releasedMediaItemIndex, mediaItems.size() - 1);
@@ -254,6 +272,7 @@ public class VeloraPlaybackManager {
         }
         player.setMediaItems(mediaItems, currentIndex, 0);
         player.prepare();
+        persistQueue(currentTrackId);
         publishState();
     }
 
@@ -271,6 +290,7 @@ public class VeloraPlaybackManager {
         } else {
             player.pause();
         }
+        persistQueue(track.id);
         publishState();
         return true;
     }
@@ -350,6 +370,29 @@ public class VeloraPlaybackManager {
         player.setVolume(Math.max(0f, Math.min(1f, volume)));
     }
 
+    public synchronized void setShuffleMode(boolean enabled) {
+        if (player == null) return;
+        player.setShuffleModeEnabled(enabled);
+        persistQueue(getStateSnapshot().get("trackId") == null
+                ? null
+                : String.valueOf(getStateSnapshot().get("trackId")));
+        publishState();
+    }
+
+    public synchronized void setRepeatMode(String mode) {
+        if (player == null) return;
+        int repeatMode = Player.REPEAT_MODE_OFF;
+        if ("all".equalsIgnoreCase(mode)) repeatMode = Player.REPEAT_MODE_ALL;
+        else if ("one".equalsIgnoreCase(mode) || "current".equalsIgnoreCase(mode)) {
+            repeatMode = Player.REPEAT_MODE_ONE;
+        }
+        player.setRepeatMode(repeatMode);
+        persistQueue(getStateSnapshot().get("trackId") == null
+                ? null
+                : String.valueOf(getStateSnapshot().get("trackId")));
+        publishState();
+    }
+
     public void next() {
         if (player == null) return;
         if (player.hasNextMediaItem()) player.seekToNextMediaItem();
@@ -372,6 +415,12 @@ public class VeloraPlaybackManager {
             audioManager.unregisterAudioDeviceCallback(audioDeviceCallback);
             audioDeviceCallback = null;
         }
+        if (becomingNoisyReceiver != null && appContext != null) {
+            try {
+                appContext.unregisterReceiver(becomingNoisyReceiver);
+            } catch (IllegalArgumentException ignored) {}
+            becomingNoisyReceiver = null;
+        }
         if (mediaSession != null) {
             mediaSession.release();
             mediaSession = null;
@@ -381,6 +430,7 @@ public class VeloraPlaybackManager {
             player = null;
         }
         audioManager = null;
+        appContext = null;
     }
 
     public synchronized org.json.JSONObject getAudioDiagnostics(Context context) {
@@ -499,6 +549,12 @@ public class VeloraPlaybackManager {
         state.put("errorRecoverable", lastErrorRecoverable);
         state.put("sourceQuality", getSourceQuality());
         state.put("puristMode", puristMode);
+        state.put("shuffle", hasPlayer && player.getShuffleModeEnabled());
+        state.put("repeat", hasPlayer
+                ? (player.getRepeatMode() == Player.REPEAT_MODE_ONE
+                        ? "one"
+                        : player.getRepeatMode() == Player.REPEAT_MODE_ALL ? "all" : "off")
+                : "off");
         return state;
     }
 
@@ -540,5 +596,105 @@ public class VeloraPlaybackManager {
     private void notifyOutputDevicesChanged() {
         for (StateListener listener : listeners) listener.onOutputDevicesChanged();
         publishState();
+    }
+
+    private void registerBecomingNoisyReceiver(Context context) {
+        if (becomingNoisyReceiver != null) return;
+        becomingNoisyReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
+                    pause();
+                }
+            }
+        };
+        context.registerReceiver(
+                becomingNoisyReceiver,
+                new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        );
+    }
+
+    private void persistQueue(String currentTrackId) {
+        if (player == null || appContext == null) return;
+        try {
+            SharedPreferences preferences = appContext.getSharedPreferences(
+                    "velora_native_playback",
+                    Context.MODE_PRIVATE
+            );
+            JSONObject snapshot = new JSONObject();
+            JSONArray tracks = new JSONArray();
+            for (VeloraTrack track : queue) {
+                JSONObject item = new JSONObject();
+                item.put("id", track.id);
+                item.put("title", track.title);
+                item.put("artist", track.artist);
+                item.put("album", track.album);
+                item.put("artworkUrl", track.artworkUrl);
+                item.put("streamUrl", track.streamUrl);
+                item.put("durationMs", track.durationMs);
+                item.put("mimeType", track.mimeType);
+                tracks.put(item);
+            }
+            snapshot.put("tracks", tracks);
+            snapshot.put("currentTrackId", currentTrackId);
+            snapshot.put("positionMs", Math.max(0, player.getCurrentPosition()));
+            snapshot.put("shuffle", player.getShuffleModeEnabled());
+            snapshot.put("repeat", player.getRepeatMode());
+            preferences.edit().putString("queue_snapshot", snapshot.toString()).apply();
+        } catch (Exception ignored) {
+            // Queue persistence is a recovery aid and must never interrupt playback.
+        }
+
+        private void restorePersistedQueue() {
+            if (appContext == null || player == null) return;
+            try {
+                SharedPreferences preferences = appContext.getSharedPreferences(
+                        "velora_native_playback",
+                        Context.MODE_PRIVATE
+                );
+                String raw = preferences.getString("queue_snapshot", null);
+                if (raw == null) return;
+                JSONObject snapshot = new JSONObject(raw);
+                JSONArray tracks = snapshot.optJSONArray("tracks");
+                if (tracks == null || tracks.length() == 0) return;
+                List<VeloraTrack> restored = new ArrayList<>();
+                for (int i = 0; i < tracks.length(); i++) {
+                    JSONObject item = tracks.optJSONObject(i);
+                    if (item == null) continue;
+                    String streamUrl = item.optString("streamUrl", null);
+                    if (streamUrl == null || streamUrl.trim().isEmpty()) continue;
+                    VeloraTrack track = new VeloraTrack(
+                            item.optString("id"),
+                            item.optString("title"),
+                            item.optString("artist"),
+                            item.optString("album"),
+                            item.optString("artworkUrl", null),
+                            streamUrl,
+                            item.optLong("durationMs", 0),
+                            item.optString("mimeType", null)
+                    );
+                    restored.add(track);
+                }
+                if (restored.isEmpty()) return;
+                initializeTracks(restored);
+                String currentTrackId = snapshot.optString("currentTrackId", null);
+                int currentIndex = 0;
+                for (int i = 0; i < restored.size(); i++) {
+                    if (restored.get(i).id.equals(currentTrackId)) {
+                        currentIndex = i;
+                        break;
+                    }
+                }
+                player.setMediaItems(buildMediaItems(restored), currentIndex,
+                        Math.max(0, snapshot.optLong("positionMs", 0)));
+                player.setShuffleModeEnabled(snapshot.optBoolean("shuffle", false));
+                int repeatMode = snapshot.optInt("repeat", Player.REPEAT_MODE_OFF);
+                player.setRepeatMode(repeatMode);
+                player.prepare();
+                publishState();
+            } catch (Exception ignored) {
+                // A stale native queue snapshot must never prevent a fresh web playback session.
+            }
+        }
     }
 }

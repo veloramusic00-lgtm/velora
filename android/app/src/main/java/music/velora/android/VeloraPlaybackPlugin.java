@@ -275,6 +275,22 @@ public class VeloraPlaybackPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void setShuffle(PluginCall call) {
+        ensureManager().setShuffleMode(Boolean.TRUE.equals(call.getBoolean("enabled")));
+        JSObject result = new JSObject();
+        result.put("ok", true);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void setRepeat(PluginCall call) {
+        ensureManager().setRepeatMode(call.getString("mode", "off"));
+        JSObject result = new JSObject();
+        result.put("ok", true);
+        call.resolve(result);
+    }
+
+    @PluginMethod
     public void next(PluginCall call) {
         VeloraPlaybackManager playbackManager = ensureManager();
         startPlaybackService();

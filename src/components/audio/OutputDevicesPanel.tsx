@@ -1,7 +1,12 @@
 import { Bluetooth, CheckCircle2, Headphones, RefreshCw, Speaker, Usb } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { usePlayer } from '../../context/PlayerContext';
 import { QualityBadge } from '../ui/QualityBadge';
+import {
+  nativeGetAudioDevices,
+  nativeRequestBluetoothPermission,
+  type NativeDeviceSnapshot,
+} from '../../platform/nativeDeviceBridge';
 
 export function OutputDevicesPanel() {
   const {
@@ -12,6 +17,17 @@ export function OutputDevicesPanel() {
     refreshAudioCapabilities,
   } = usePlayer();
   const [refreshing, setRefreshing] = useState(false);
+  const [nativeDevices, setNativeDevices] = useState<NativeDeviceSnapshot | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void nativeGetAudioDevices().then((snapshot) => {
+      if (active) setNativeDevices(snapshot);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const getIcon = (kind: (typeof outputDevices)[number]['kind']) => {
     if (kind === 'usb-dac') return Usb;
@@ -24,6 +40,7 @@ export function OutputDevicesPanel() {
     setRefreshing(true);
     try {
       await refreshAudioCapabilities();
+      setNativeDevices(await nativeGetAudioDevices());
     } finally {
       setRefreshing(false);
     }
@@ -31,6 +48,36 @@ export function OutputDevicesPanel() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {nativeDevices && (
+        <div className="v-card" style={{ padding: 14, fontSize: 13 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+            <div>
+              <strong>Android audio routing</strong>
+              <div style={{ color: 'var(--v-text-secondary)', marginTop: 4 }}>
+                {nativeDevices.message ??
+                  `${nativeDevices.devices.length} output device${nativeDevices.devices.length === 1 ? '' : 's'} detected. ${nativeDevices.bluetoothEnabled ? 'Bluetooth is enabled.' : 'Bluetooth is unavailable or disabled.'}`}
+              </div>
+            </div>
+            {!nativeDevices.permissionGranted && (
+              <button
+                type="button"
+                className="v-btn v-btn--secondary"
+                onClick={() => void nativeRequestBluetoothPermission().then(() => {
+                  void nativeGetAudioDevices().then(setNativeDevices);
+                })}
+              >
+                <Bluetooth size={14} /> Enable Device Discovery
+              </button>
+            )}
+          </div>
+          {nativeDevices.devices.map((device) => (
+            <div key={device.id} className="v-pill" style={{ marginTop: 8, marginRight: 6 }}>
+              {device.bluetooth ? <Bluetooth size={12} /> : device.usb ? <Usb size={12} /> : <Speaker size={12} />}
+              <span style={{ marginLeft: 6 }}>{device.name}</span>
+            </div>
+          ))}
+        </div>
+      )}
       <div
         className="v-card"
         style={{

@@ -92,7 +92,7 @@ export function DownloadsSection({ searchQuery = '' }: { searchQuery?: string })
       >
         <div style={{ flex: 1, minWidth: 240 }}>
           <strong style={{ color: 'var(--v-text-primary)' }}>Offline Library Eligibility:</strong>{' '}
-          VELORA streams verified HTTP Range chunks and stores offline audio in IndexedDB only for user-owned or explicitly permitted open-licensed recordings after SHA-256 + header verification.
+          VELORA stores eligible user-owned or expressly permitted recordings for offline playback. Browser builds use IndexedDB with integrity checks; Android builds use app-scoped Music storage through Android DownloadManager.
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <Link to="/acquire" className="v-btn v-btn--primary" style={{ fontSize: 12, padding: '8px 12px' }}>

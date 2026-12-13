@@ -5,6 +5,12 @@ export interface PersonalizedRecommendationInput {
   history: ListeningHistoryEntry[];
   likedTrackIds: string[];
   followedArtistIds: string[];
+  skippedTrackIds?: string[];
+  dislikedTrackIds?: string[];
+  playlistTrackIds?: string[];
+  preferredGenreIds?: string[];
+  recentlyPlayedTrackIds?: string[];
+  excludeTrackIds?: string[];
   limit?: number;
 }
 
@@ -24,6 +30,12 @@ export function getPersonalizedRecommendations({
   history,
   likedTrackIds,
   followedArtistIds,
+  skippedTrackIds = [],
+  dislikedTrackIds = [],
+  playlistTrackIds = [],
+  preferredGenreIds = [],
+  recentlyPlayedTrackIds = [],
+  excludeTrackIds = [],
   limit = 8,
 }: PersonalizedRecommendationInput): Track[] {
   const uniqueTracks = Array.from(new Map(tracks.map((track) => [track.id, track])).values());
@@ -63,19 +75,50 @@ export function getPersonalizedRecommendations({
   });
 
   const followedArtists = new Set(followedArtistIds);
-  if (seedIds.size === 0 && followedArtists.size === 0) return [];
+  const skipped = new Set(skippedTrackIds);
+  const disliked = new Set(dislikedTrackIds);
+  const playlistTracks = new Set(playlistTrackIds);
+  const excluded = new Set([...excludeTrackIds, ...recentlyPlayedTrackIds]);
 
-  return uniqueTracks
-    .filter((track) => !seedIds.has(track.id) && isPlayableTrack(track))
+  preferredGenreIds.forEach((genreId) => {
+    genreAffinity.set(genreId, (genreAffinity.get(genreId) ?? 0) + 4);
+  });
+
+  const hasUserSignals =
+    seedIds.size > 0 ||
+    followedArtists.size > 0 ||
+    preferredGenreIds.length > 0 ||
+    playlistTracks.size > 0;
+  if (!hasUserSignals) return [];
+
+  const ranked = uniqueTracks
+    .filter((track) =>
+      !seedIds.has(track.id) &&
+      !playlistTracks.has(track.id) &&
+      !disliked.has(track.id) &&
+      !excluded.has(track.id) &&
+      isPlayableTrack(track)
+    )
     .map((track) => ({
       track,
       score:
         (artistAffinity.get(track.artistId) ?? 0) +
         track.genreIds.reduce((score, genreId) => score + (genreAffinity.get(genreId) ?? 0), 0) +
-        (followedArtists.has(track.artistId) ? 5 : 0),
+        (followedArtists.has(track.artistId) ? 5 : 0) +
+        (skipped.has(track.id) ? -8 : 0),
     }))
     .filter(({ score }) => score > 0)
-    .sort((a, b) => b.score - a.score || a.track.id.localeCompare(b.track.id))
-    .slice(0, Math.max(0, limit))
-    .map(({ track }) => track);
+    .sort((a, b) => b.score - a.score || a.track.id.localeCompare(b.track.id));
+
+  const artistCount = new Map<string, number>();
+  const diversified: typeof ranked = [];
+  for (const item of ranked) {
+    if (diversified.length >= Math.max(0, limit)) break;
+    const artistLimit = 2;
+    const count = artistCount.get(item.track.artistId) ?? 0;
+    if (count >= artistLimit) continue;
+    diversified.push(item);
+    artistCount.set(item.track.artistId, count + 1);
+  }
+  return diversified.map(({ track }) => track);
 }

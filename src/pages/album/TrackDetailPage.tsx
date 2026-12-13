@@ -299,7 +299,7 @@ export function TrackDetailPage() {
                 (track.audioMetadata.badges.includes('High-Res Container')
                   ? 'Hi-Res container (source provenance unknown)'
                   : track.audioMetadata.badges.includes('High Resolution')
-                  ? 'Hi-Res Lossless (demonstration metadata)'
+                  ? 'Hi-Res Lossless (source provenance unknown)'
                   : track.audioMetadata.badges.includes('Lossless')
                     ? 'Lossless'
                     : track.audioMetadata.codec)}

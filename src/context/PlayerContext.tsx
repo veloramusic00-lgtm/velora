@@ -125,6 +125,8 @@ import {
   nativeGetState,
   nativeGetAudioDiagnostics,
   nativeSetPuristMode,
+  nativeSetShuffle,
+  nativeSetRepeat,
   addNativePlaybackListener,
 } from '../platform/nativePlaybackBridge';
 import {
@@ -133,6 +135,12 @@ import {
   nativeForgetLocalTrack,
   nativeGetLocalLibrary,
 } from '../platform/nativeLocalLibraryBridge';
+import {
+  isNativeAndroidDownloadsAvailable,
+  nativeEnqueueDownload,
+  nativeGetDownloadTasks,
+  addNativeDownloadListener,
+} from '../platform/nativeDownloadBridge';
 import { reconcileNativeQueue } from '../platform/nativeQueueRecovery';
 import type { NativeAudioDiagnostics } from '../platform/platform.types';
 import type {
@@ -930,10 +938,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (typeof remotePlaybackSnapshot.shuffle === 'boolean') {
       setShuffle(remotePlaybackSnapshot.shuffle);
       queueManagerRef.current?.setShuffle(remotePlaybackSnapshot.shuffle);
+      if (isNativeAndroidPlaybackAvailable()) {
+        void nativeSetShuffle(remotePlaybackSnapshot.shuffle);
+      }
     }
     if (remotePlaybackSnapshot.repeat) {
       setRepeat(remotePlaybackSnapshot.repeat);
       queueManagerRef.current?.setRepeat(remotePlaybackSnapshot.repeat);
+      if (isNativeAndroidPlaybackAvailable()) {
+        void nativeSetRepeat(remotePlaybackSnapshot.repeat);
+      }
     }
     if (typeof remotePlaybackSnapshot.playbackRate === 'number') {
       setPlaybackRateState(remotePlaybackSnapshot.playbackRate);
@@ -970,6 +984,48 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const refreshAudioCapabilities = useCallback(async () => {
     const snapshot = await audioEngine.getCapabilities();
     setAudioCapabilities(snapshot);
+  }, []);
+
+  useEffect(() => {
+    if (!isNativeAndroidDownloadsAvailable()) return;
+    let disposed = false;
+    let remover: (() => Promise<void>) | null = null;
+    const sync = (tasks: Awaited<ReturnType<typeof nativeGetDownloadTasks>>) => {
+      if (disposed) return;
+      setDownloads((previous) => {
+        const browserItems = previous.filter((item) => !item.id.startsWith('android-download-'));
+        const nativeItems: DownloadItem[] = tasks.map((task) => ({
+          id: task.id,
+          trackId: task.trackId,
+          status:
+            task.state === 'queued'
+              ? 'queued'
+              : task.state === 'downloading'
+                ? 'downloading'
+                : task.state === 'paused'
+                  ? 'paused'
+                  : task.state === 'completed'
+                    ? 'completed'
+                    : 'failed',
+          progressPct: task.progressPct,
+          sizeLabel:
+            task.totalBytes && task.totalBytes > 0
+              ? `${Math.round(task.totalBytes / 1024 / 1024)} MB`
+              : 'Android download',
+          errorMessage: task.state === 'failed' ? 'The download could not be completed.' : undefined,
+        }));
+        return [...browserItems, ...nativeItems];
+      });
+    };
+    void nativeGetDownloadTasks().then(sync);
+    void addNativeDownloadListener((event) => sync(event.tasks)).then((handle) => {
+      if (disposed) void handle.remove();
+      else remover = handle.remove;
+    });
+    return () => {
+      disposed = true;
+      if (remover) void remover();
+    };
   }, []);
 
   useEffect(() => {
@@ -1352,7 +1408,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setIsPlaying(false);
       setPlaybackError({
         code: 'NETWORK_ERROR',
-        message: error.message,
+        message: 'Playback could not continue. VELORA is trying another source.',
         recoverable: error.recoverable,
         detail: error.code,
       });
@@ -2083,12 +2139,18 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const toggleShuffle = useCallback(() => {
     const snap = queueManagerRef.current!.toggleShuffle();
     setShuffle(snap.shuffle);
+    if (isNativeAndroidPlaybackAvailable()) {
+      void nativeSetShuffle(snap.shuffle);
+    }
     notify(snap.shuffle ? 'Shuffle enabled (non-repeating)' : 'Shuffle off', 'info');
   }, [notify]);
 
   const cycleRepeat = useCallback(() => {
     const snap = queueManagerRef.current!.cycleRepeat();
     setRepeat(snap.repeat);
+    if (isNativeAndroidPlaybackAvailable()) {
+      void nativeSetRepeat(snap.repeat);
+    }
     notify(
       snap.repeat === 'off' ? 'Repeat off' : snap.repeat === 'all' ? 'Repeat all' : 'Repeat current track',
       'info'
@@ -3277,6 +3339,31 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       if (!outcome.candidate) {
         notify(outcome.error?.message ?? 'No downloadable audio source attached.', 'warning');
         return false;
+      }
+
+      if (isNativeAndroidDownloadsAvailable()) {
+        if (!outcome.candidate.license.downloadEligible) {
+          notify('This provider does not permit downloading this track.', 'warning');
+          return false;
+        }
+        if (!outcome.candidate.streamUrl) {
+          notify('No downloadable audio file is attached to this track.', 'warning');
+          return false;
+        }
+        try {
+          await nativeEnqueueDownload({
+            trackId: track.id,
+            title: track.title,
+            artist: track.artistName ?? 'Unknown artist',
+            artworkUrl: track.artworkUrl ?? null,
+            url: outcome.candidate.streamUrl,
+          });
+          notify(`Queued "${track.title}" for Android offline storage.`, 'success');
+          return true;
+        } catch (err) {
+          notify(err instanceof Error ? err.message : 'Android download failed.', 'warning');
+          return false;
+        }
       }
 
       try {

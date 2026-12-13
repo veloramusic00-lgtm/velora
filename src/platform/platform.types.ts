@@ -164,4 +164,6 @@ export interface NativePlaybackState {
   errorRecoverable?: boolean;
   sourceQuality?: NativeSourceQuality;
   puristMode?: boolean;
+  shuffle?: boolean;
+  repeat?: 'off' | 'one' | 'all';
 }

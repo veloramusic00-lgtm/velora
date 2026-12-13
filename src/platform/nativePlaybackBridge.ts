@@ -19,6 +19,8 @@ export interface VeloraPlaybackPlugin {
   seek(options: { positionSec: number }): Promise<{ ok: boolean }>;
   setPlaybackRate(options: { rate: number }): Promise<{ ok: boolean }>;
   setVolume(options: { volume: number }): Promise<{ ok: boolean }>;
+  setShuffle(options: { enabled: boolean }): Promise<{ ok: boolean }>;
+  setRepeat(options: { mode: 'off' | 'one' | 'all' }): Promise<{ ok: boolean }>;
   next(): Promise<{ ok: boolean }>;
   previous(): Promise<{ ok: boolean }>;
   getState(): Promise<NativePlaybackState>;
@@ -111,6 +113,16 @@ export async function nativeSetPlaybackRate(rate: number): Promise<boolean> {
 export async function nativeSetVolume(volume: number): Promise<boolean> {
   if (!isNativeAndroidPlaybackAvailable()) return false;
   return (await nativePlayback.setVolume({ volume })).ok;
+}
+
+export async function nativeSetShuffle(enabled: boolean): Promise<boolean> {
+  if (!isNativeAndroidPlaybackAvailable()) return false;
+  return (await nativePlayback.setShuffle({ enabled })).ok;
+}
+
+export async function nativeSetRepeat(mode: 'off' | 'one' | 'all'): Promise<boolean> {
+  if (!isNativeAndroidPlaybackAvailable()) return false;
+  return (await nativePlayback.setRepeat({ mode })).ok;
 }
 
 export async function nativeNext(): Promise<boolean> {

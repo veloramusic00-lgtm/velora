@@ -14,6 +14,7 @@ import type { AudioProvider, AudioSourceCandidate } from '../types/source.types'
 import { ProviderSearchCoordinator } from './ProviderSearchCoordinator';
 import type { ProviderSearchResults } from './ProviderSearchCoordinator';
 import { isNativeAndroidPlaybackAvailable } from '../../../platform/nativePlaybackBridge';
+import { nativeGetDownloadTasks } from '../../../platform/nativeDownloadBridge';
 import {
   computeStringSimilarity,
   extractEditionTag,
@@ -133,7 +134,45 @@ export class AudioSourceResolver {
       };
     }
 
-    // 1. Offline IndexedDB cached binary asset (when eligible & verified)
+    // 1. Native Android DownloadManager copy
+    if (isNativeAndroidPlaybackAvailable()) {
+      checked.push('native-download-store');
+      try {
+        const nativeTasks = await nativeGetDownloadTasks();
+        const completed = nativeTasks.find(
+          (task) => task.trackId === track.id && task.state === 'completed' && task.localUri
+        );
+        if (completed?.localUri) {
+          return {
+            checkedProviders: checked,
+            candidate: {
+              id: `native-download:${track.id}`,
+              trackId: track.id,
+              providerId: 'local-device',
+              providerLabel: 'Android Offline Library',
+              sourceType: 'local-file',
+              streamUrl: completed.localUri,
+              requiresCors: false,
+              title: track.title,
+              artistName: track.artistName,
+              albumTitle: track.albumTitle,
+              durationSec: track.durationSec,
+              artworkUrl: track.artworkUrl,
+              license: {
+                ownershipClass: track.ownershipClass ?? 'licensed-stream',
+                licenseName: track.audioMetadata.audioSource || 'Authorized download',
+                downloadEligible: true,
+              },
+              available: true,
+            },
+          };
+        }
+      } catch {
+        // Fall through to browser/offline/provider resolution.
+      }
+    }
+
+    // 2. Offline IndexedDB cached binary asset (when eligible & verified)
     checked.push('offline-store');
     const offlineUrl = await offlineManager.getOfflinePlaybackUrl(track.id);
     if (offlineUrl) {
