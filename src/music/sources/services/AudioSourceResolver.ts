@@ -11,6 +11,8 @@ import { qobuzProvider } from '../providers/QobuzProvider';
 import { bandcampProvider } from '../providers/BandcampProvider';
 import { soundCloudProvider } from '../providers/SoundCloudProvider';
 import { supabaseAudioProvider } from '../providers/SupabaseAudioProvider';
+import { navidromeProvider, subsonicProvider } from '../providers/PersonalMusicProviders';
+import { ampacheProvider, funkwhaleProvider, mopidyProvider } from '../providers/OpenServerProviders';
 import type { AudioProvider, AudioSourceCandidate } from '../types/source.types';
 import { ProviderSearchCoordinator } from './ProviderSearchCoordinator';
 import { nexusProviderRegistry } from '../nexusProviderRegistry';
@@ -66,6 +68,8 @@ export class AudioSourceResolver {
       audiusAudioProvider,
       internetArchiveAudioProvider,
       jamendoAudioProvider,
+      navidromeProvider,
+      subsonicProvider,
     ];
     this.searchProviders = searchProviders ?? [
       audiusAudioProvider,
@@ -74,6 +78,11 @@ export class AudioSourceResolver {
       qobuzProvider,
       soundCloudProvider,
       bandcampProvider,
+      navidromeProvider,
+      subsonicProvider,
+      ampacheProvider,
+      funkwhaleProvider,
+      mopidyProvider,
     ];
     this.searchCoordinator = new ProviderSearchCoordinator(this.searchProviders);
   }

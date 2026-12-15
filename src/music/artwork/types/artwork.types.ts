@@ -21,7 +21,11 @@ export interface ResolvedArtworkRecord {
   frontCover: ArtworkImageVariant | null;
   backCover: ArtworkImageVariant | null;
   booklets: ArtworkImageVariant[];
-  sourceProvider: 'coverartarchive' | 'catalog-fallback';
+  sourceProvider:
+    | 'coverartarchive'
+    | 'theaudiodb'
+    | 'discogs'
+    | 'catalog-fallback';
   sourceIndexUrl?: string;
   attribution: string;
   retrievedAtIso: string;

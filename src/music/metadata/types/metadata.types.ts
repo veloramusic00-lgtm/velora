@@ -10,6 +10,12 @@ export type MetadataProviderName =
   | 'acoustid'
   | 'theaudiodb'
   | 'coverartarchive'
+  | 'lastfm'
+  | 'discogs'
+  | 'spotify'
+  | 'youtube'
+  | 'applemusic'
+  | 'deezer'
   | 'file-tags'
   | 'user';
 

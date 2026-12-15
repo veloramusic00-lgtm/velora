@@ -2,6 +2,7 @@ import { createMusicError } from '../../errors/musicErrors';
 import { RateLimitedScheduler } from '../../metadata/providers/RateLimitedScheduler';
 import type { NormalizedRecordingMetadata } from '../../metadata/types/metadata.types';
 import { normalizeUnicodeText } from '../../metadata/utils/metadataNormalizer';
+import { getOptionalSupabaseClient } from '../../../lib/supabase';
 
 export interface AcoustIdLookupInput {
   fingerprint: string;
@@ -78,6 +79,42 @@ export class AcoustIDProvider {
     }
 
     const clientKey = input.clientKey ?? import.meta.env.VITE_ACOUSTID_CLIENT_KEY;
+    const customFetch = this.fetchFn !== fetch.bind(globalThis);
+    if (!clientKey && !customFetch) {
+      const supabase = getOptionalSupabaseClient();
+      if (supabase) {
+        try {
+          const { data, error } = await supabase.functions.invoke<{
+            status?: string;
+            results?: Array<{
+              id?: string;
+              score?: number;
+              recordings?: Array<{ id?: string; title?: string; duration?: number; artists?: Array<{ name?: string }> }>;
+            }>;
+          }>('metadata-proxy', {
+            body: {
+              provider: 'acoustid',
+              params: { fingerprint: input.fingerprint.trim(), duration: String(Math.round(input.durationSec)) },
+            },
+            signal: input.signal,
+          });
+          if (!error && data) {
+            return (data.results ?? []).map((item) => ({
+              acoustId: item.id ?? '',
+              score: typeof item.score === 'number' ? item.score : 0,
+              recordings: (item.recordings ?? []).map((rec) => ({
+                mbid: rec.id ?? '',
+                title: normalizeUnicodeText(rec.title ?? 'Unknown Recording'),
+                artistName: (rec.artists ?? []).map((artist) => normalizeUnicodeText(artist.name ?? '')).join(', ') || 'Unknown Artist',
+                durationSec: typeof rec.duration === 'number' ? Math.round(rec.duration) : null,
+              })),
+            }));
+          }
+        } catch (error) {
+          if (input.signal?.aborted) throw error;
+        }
+      }
+    }
     if (!clientKey) {
       throw createMusicError(
         'METADATA_PROVIDER_UNAVAILABLE',

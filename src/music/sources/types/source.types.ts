@@ -11,6 +11,11 @@ export type AudioProviderId =
   | 'bandcamp'
   | 'qobuz'
   | 'soundcloud'
+  | 'navidrome'
+  | 'subsonic'
+  | 'ampache'
+  | 'funkwhale'
+  | 'mopidy'
   | 'authorized-https';
 
 export type OwnershipClassification =

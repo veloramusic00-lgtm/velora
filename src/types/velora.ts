@@ -50,7 +50,21 @@ export interface AudioMetadata {
 export interface Track {
   id: string;
   dbId?: string;
-  providerId?: 'local-device' | 'supabase-storage' | 'internet-archive' | 'jamendo' | 'audius' | 'bandcamp' | 'qobuz' | 'soundcloud' | 'authorized-https';
+  providerId?:
+    | 'local-device'
+    | 'supabase-storage'
+    | 'internet-archive'
+    | 'jamendo'
+    | 'audius'
+    | 'bandcamp'
+    | 'qobuz'
+    | 'soundcloud'
+    | 'navidrome'
+    | 'subsonic'
+    | 'ampache'
+    | 'funkwhale'
+    | 'mopidy'
+    | 'authorized-https';
   ownershipClass?: 'user-owned' | 'public-domain' | 'open-license' | 'licensed-stream';
   title: string;
   artistId: string;
