@@ -47,14 +47,14 @@ export class AcoustIDProvider {
   }
 
   public getCapabilityStatus(configuredClientKey?: string): AcoustIdAdapterStatus {
-    const key = configuredClientKey ?? import.meta.env.VITE_ACOUSTID_CLIENT_KEY;
+    const key = configuredClientKey;
     if (!key) {
       return {
         available: false,
         requiresClientKey: true,
         requiresChromaprintBinary: true,
         reason:
-          'AcoustID lookup requires VITE_ACOUSTID_CLIENT_KEY (or server Edge Function secret ACOUSTID_CLIENT_KEY) plus a Chromaprint fingerprint.',
+          'AcoustID lookup requires the server Edge Function secret ACOUSTID_CLIENT_KEY plus a Chromaprint fingerprint.',
       };
     }
 
@@ -78,7 +78,7 @@ export class AcoustIDProvider {
       );
     }
 
-    const clientKey = input.clientKey ?? import.meta.env.VITE_ACOUSTID_CLIENT_KEY;
+    const clientKey = input.clientKey;
     const customFetch = this.fetchFn !== fetch.bind(globalThis);
     if (!clientKey && !customFetch) {
       const supabase = getOptionalSupabaseClient();
@@ -118,7 +118,7 @@ export class AcoustIDProvider {
     if (!clientKey) {
       throw createMusicError(
         'METADATA_PROVIDER_UNAVAILABLE',
-        'AcoustID lookup unavailable: ACOUSTID_CLIENT_KEY / VITE_ACOUSTID_CLIENT_KEY is not configured.',
+        'AcoustID lookup unavailable: ACOUSTID_CLIENT_KEY is not configured on the server-side metadata proxy.',
         { provider: 'acoustid' }
       );
     }

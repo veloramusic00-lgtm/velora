@@ -1,6 +1,7 @@
 import { createMusicError } from '../../errors/musicErrors';
 import type { Track } from '../../../types/velora';
 import type { AudioProvider, AudioSourceCandidate } from '../types/source.types';
+import { readPublicProviderConfiguration } from '../../config/providerConfiguration';
 
 /**
  * Official Bandcamp OAuth Adapter.
@@ -35,7 +36,7 @@ export class BandcampProvider implements AudioProvider {
   }
 
   private getProxyUrl(): string | undefined {
-    return this.explicitProxyUrl ?? import.meta.env.VITE_BANDCAMP_PROXY_URL;
+    return this.explicitProxyUrl ?? readPublicProviderConfiguration().bandcampProxyUrl ?? undefined;
   }
 
   public isConfigured(): boolean {

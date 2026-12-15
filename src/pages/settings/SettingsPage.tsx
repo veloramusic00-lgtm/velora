@@ -1,5 +1,5 @@
 import { RotateCcw } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { DacInfoPanel } from '../../components/audio/DacInfoPanel';
 import { EqualizerPanel } from '../../components/audio/EqualizerPanel';
@@ -9,6 +9,10 @@ import { useAppState } from '../../context/AppStateContext';
 import { useAuthContext } from '../../context/AuthContext';
 import { usePlayer } from '../../context/PlayerContext';
 import { useTheme } from '../../context/ThemeContext';
+import {
+  getProviderConnectionStatuses,
+  type ProviderConfigurationStatus,
+} from '../../music/config/providerConfiguration';
 
 const CATEGORIES = [
   'General',
@@ -20,6 +24,7 @@ const CATEGORIES = [
   'Library',
   'Storage',
   'Downloads',
+  'Provider Connections',
   'Notifications',
   'Privacy',
   'About VELORA',
@@ -35,6 +40,32 @@ export function SettingsPage() {
   const { clearListeningHistory, localTracks } = usePlayer();
   const [activeCat, setActiveCat] = useState<SettingsCategory>('General');
   const [confirmClearType, setConfirmClearType] = useState<'history' | 'search' | null>(null);
+  const [providerStatuses, setProviderStatuses] = useState<ProviderConfigurationStatus[]>([]);
+  const [providerStatusLoading, setProviderStatusLoading] = useState(false);
+
+  useEffect(() => {
+    if (activeCat !== 'Provider Connections') return;
+    const controller = new AbortController();
+    setProviderStatusLoading(true);
+    void getProviderConnectionStatuses(controller.signal)
+      .then((statuses) => {
+        if (!controller.signal.aborted) setProviderStatuses(statuses);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setProviderStatusLoading(false);
+      });
+    return () => controller.abort();
+  }, [activeCat]);
+
+  const refreshProviderStatuses = async () => {
+    const controller = new AbortController();
+    setProviderStatusLoading(true);
+    try {
+      setProviderStatuses(await getProviderConnectionStatuses(controller.signal));
+    } finally {
+      setProviderStatusLoading(false);
+    }
+  };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20, paddingTop: 'calc(12px + env(safe-area-inset-top, 0px))' }}>
@@ -42,7 +73,7 @@ export function SettingsPage() {
         <div>
           <h1 style={{ fontSize: 24, fontWeight: 700, letterSpacing: '-0.025em' }}>Settings</h1>
           <p style={{ fontSize: 13, color: 'var(--v-text-secondary)' }}>
-            All 12 VELORA preference categories •{' '}
+            All 13 VELORA preference categories •{' '}
             {isAuthenticated ? 'Cloud synchronized to your Supabase account.' : 'Stored locally in guest mode.'}
           </p>
         </div>
@@ -329,6 +360,71 @@ export function SettingsPage() {
                 onChange={(e) => updateSettings('downloads', { wifiOnlyPreference: e.target.checked })}
               />
             </label>
+          </div>
+        )}
+
+        {activeCat === 'Provider Connections' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+              <p style={{ margin: 0, maxWidth: 720, fontSize: 13, color: 'var(--v-text-secondary)', lineHeight: 1.5 }}>
+                Provider activation uses Supabase Edge Function secrets. VELORA never displays or exposes credential values.
+              </p>
+              <button
+                type="button"
+                className="v-btn v-btn--secondary"
+                disabled={providerStatusLoading}
+                onClick={() => void refreshProviderStatuses()}
+              >
+                {providerStatusLoading ? 'Checking…' : 'Refresh Status'}
+              </button>
+            </div>
+
+            {providerStatuses.length === 0 ? (
+              <p style={{ fontSize: 13, color: 'var(--v-text-secondary)' }}>
+                {providerStatusLoading ? 'Checking provider configuration…' : 'Provider status has not been loaded.'}
+              </p>
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 10 }}>
+                {providerStatuses.map((provider) => {
+                  const color =
+                    provider.state === 'public' || provider.state === 'connected' || provider.state === 'authenticated'
+                      ? 'var(--v-success)'
+                      : provider.state === 'missing' || provider.state === 'invalid'
+                        ? 'var(--v-error)'
+                        : provider.state === 'checking' || provider.state === 'configured'
+                          ? 'var(--v-warning)'
+                          : 'var(--v-text-secondary)';
+                  return (
+                    <div key={provider.id} className="v-card" style={{ padding: 14 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                        <strong style={{ fontSize: 14 }}>{provider.name}</strong>
+                        <span className="v-badge" style={{ color, borderColor: color, textTransform: 'capitalize' }}>
+                          {provider.state}
+                        </span>
+                      </div>
+                      <p style={{ margin: '8px 0', fontSize: 12, color: 'var(--v-text-secondary)', lineHeight: 1.45 }}>
+                        {provider.message}
+                      </p>
+                      {provider.credentialRequired && provider.configuredVariables.length > 0 && (
+                        <p style={{ margin: '0 0 8px', fontSize: 11, color: 'var(--v-text-secondary)' }}>
+                          Variables: {provider.configuredVariables.join(', ')}
+                        </p>
+                      )}
+                      {provider.registrationUrl && (
+                        <a
+                          href={provider.registrationUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          style={{ fontSize: 12, color: 'var(--v-accent)' }}
+                        >
+                          Credential registration
+                        </a>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 

@@ -67,6 +67,7 @@ serve(async (req: Request) => {
 
   try {
     const body = (await req.json()) as {
+      action?: 'provider_status';
       provider?:
         | 'musicbrainz'
         | 'acoustid'
@@ -88,6 +89,307 @@ serve(async (req: Request) => {
       params?: Record<string, string>;
       endpoint?: string;
     };
+
+    if (body.action === 'provider_status') {
+      const status = (
+        id: string,
+        name: string,
+        state: 'public' | 'missing' | 'configured' | 'invalid' | 'authenticated' | 'connected' | 'error',
+        message: string,
+        credentialRequired: boolean,
+        configuredVariables: string[],
+        authType: 'none' | 'api-key' | 'oauth' | 'server-account' | 'proxy' | 'supabase',
+        registrationUrl?: string
+      ) => ({
+        id,
+        name,
+        state,
+        message,
+        credentialRequired,
+        configuredVariables,
+        authType,
+        ...(registrationUrl ? { registrationUrl } : {}),
+      });
+
+      const checkConfigured = (
+        variables: string[],
+        id: string,
+        name: string,
+        authType: 'api-key' | 'oauth' = 'api-key'
+      ): ReturnType<typeof status> => {
+        const present = variables.filter((name) => Boolean(Deno.env.get(name)?.trim()));
+        if (present.length === 0) {
+          return status(
+            id,
+            name,
+            'missing',
+            `Missing server secret${variables.length > 1 ? 's' : ''}: ${variables.join(', ')}.`,
+            true,
+            variables,
+            authType
+          );
+        }
+        if (present.length !== variables.length) {
+          return status(
+            id,
+            name,
+            'invalid',
+            `Incomplete credentials: configure ${variables.filter((name) => !Deno.env.get(name)?.trim()).join(', ')}.`,
+            true,
+            variables,
+            authType
+          );
+        }
+        return status(id, name, 'configured', 'Credentials are configured; API connectivity check pending.', true, variables, authType);
+      };
+
+      const publicCheck = async (
+        id: string,
+        name: string,
+        url: string,
+        registrationUrl: string
+      ) => {
+        try {
+          const upstream = await fetch(url, {
+            headers: { Accept: 'application/json' },
+            signal: AbortSignal.timeout(8_000),
+          });
+          if (!upstream.ok) {
+            return status(id, name, 'error', `Public endpoint returned HTTP ${upstream.status}.`, false, [], 'none', registrationUrl);
+          }
+          return status(id, name, 'connected', 'No private credential required; public API connectivity succeeded.', false, [], 'none', registrationUrl);
+        } catch {
+          return status(id, name, 'error', 'Public endpoint was unreachable or timed out.', false, [], 'none', registrationUrl);
+        }
+      };
+
+      const secretStatus: Array<ReturnType<typeof status>> = [];
+      const addKeyStatus = async (
+        id: string,
+        name: string,
+        variable: string,
+        testUrl: (value: string) => string,
+        registrationUrl: string,
+        authType: 'api-key' | 'oauth' = 'api-key'
+      ) => {
+        const base = checkConfigured([variable], id, name, authType);
+        if (base.state !== 'configured') {
+          secretStatus.push(base);
+          return;
+        }
+        try {
+          const upstream = await fetch(testUrl(Deno.env.get(variable)!.trim()), {
+            headers: { Accept: 'application/json' },
+            signal: AbortSignal.timeout(8_000),
+          });
+          if (upstream.status === 401 || upstream.status === 403) {
+            secretStatus.push(status(id, name, 'invalid', 'Credentials were rejected by the provider.', true, [variable], authType, registrationUrl));
+          } else if (!upstream.ok) {
+            secretStatus.push(status(id, name, 'error', `Provider returned HTTP ${upstream.status}.`, true, [variable], authType, registrationUrl));
+          } else {
+            secretStatus.push(status(id, name, 'connected', 'Credential accepted and provider API responded successfully.', true, [variable], authType, registrationUrl));
+          }
+        } catch {
+          secretStatus.push(status(id, name, 'error', 'Configured credential is present, but provider connectivity timed out.', true, [variable], authType, registrationUrl));
+        }
+      };
+
+      await addKeyStatus(
+        'lastfm',
+        'Last.fm',
+        'LASTFM_API_KEY',
+        (key) => `https://ws.audioscrobbler.com/2.0/?method=track.search&track=velora&limit=1&api_key=${encodeURIComponent(key)}&format=json`,
+        'https://www.last.fm/api/account/create'
+      );
+      await addKeyStatus(
+        'theaudiodb',
+        'TheAudioDB',
+        'THEAUDIODB_API_KEY',
+        (key) => `https://www.theaudiodb.com/api/v1/json/${encodeURIComponent(key)}/search.php?s=Velora`,
+        'https://www.theaudiodb.com/api_guide.php'
+      );
+      await addKeyStatus(
+        'jamendo',
+        'Jamendo',
+        'JAMENDO_CLIENT_ID',
+        (key) => `https://api.jamendo.com/v3.0/tracks/?client_id=${encodeURIComponent(key)}&format=json&limit=1&search=velora`,
+        'https://developer.jamendo.com/v3.0'
+      );
+      await addKeyStatus(
+        'youtube',
+        'YouTube Data API',
+        'YOUTUBE_DATA_API_KEY',
+        (key) => `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=1&q=velora&key=${encodeURIComponent(key)}`,
+        'https://console.cloud.google.com/apis/credentials'
+      );
+
+      const discogsToken = Deno.env.get('DISCOGS_TOKEN')?.trim();
+      if (!discogsToken) secretStatus.push(status('discogs', 'Discogs', 'missing', 'Missing server secret: DISCOGS_TOKEN.', true, ['DISCOGS_TOKEN'], 'api-key', 'https://www.discogs.com/settings/developers'));
+      else {
+        try {
+          const upstream = await fetch('https://api.discogs.com/database/search?q=velora&type=release&per_page=1', { headers: { Authorization: `Discogs token=${discogsToken}`, 'User-Agent': 'VELORA/1.0' }, signal: AbortSignal.timeout(8_000) });
+          secretStatus.push(upstream.status === 401 || upstream.status === 403
+            ? status('discogs', 'Discogs', 'invalid', 'Discogs rejected the configured token.', true, ['DISCOGS_TOKEN'], 'api-key', 'https://www.discogs.com/settings/developers')
+            : upstream.ok
+              ? status('discogs', 'Discogs', 'connected', 'Discogs token accepted and API responded successfully.', true, ['DISCOGS_TOKEN'], 'api-key', 'https://www.discogs.com/settings/developers')
+              : status('discogs', 'Discogs', 'error', `Discogs returned HTTP ${upstream.status}.`, true, ['DISCOGS_TOKEN'], 'api-key', 'https://www.discogs.com/settings/developers'));
+        } catch {
+          secretStatus.push(status('discogs', 'Discogs', 'error', 'Discogs connectivity timed out.', true, ['DISCOGS_TOKEN'], 'api-key', 'https://www.discogs.com/settings/developers'));
+        }
+      }
+
+      const spotifyId = Deno.env.get('SPOTIFY_CLIENT_ID')?.trim();
+      const spotifySecret = Deno.env.get('SPOTIFY_CLIENT_SECRET')?.trim();
+      if (!spotifyId || !spotifySecret) {
+        secretStatus.push(status('spotify', 'Spotify', 'missing', 'Missing SPOTIFY_CLIENT_ID and/or SPOTIFY_CLIENT_SECRET.', true, ['SPOTIFY_CLIENT_ID', 'SPOTIFY_CLIENT_SECRET'], 'oauth', 'https://developer.spotify.com/dashboard'));
+      } else {
+        try {
+          const basic = btoa(`${spotifyId}:${spotifySecret}`);
+          const upstream = await fetch('https://accounts.spotify.com/api/token', { method: 'POST', headers: { Authorization: `Basic ${basic}`, 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'grant_type=client_credentials', signal: AbortSignal.timeout(8_000) });
+          secretStatus.push(upstream.status === 400 || upstream.status === 401
+            ? status('spotify', 'Spotify', 'invalid', 'Spotify OAuth credentials were rejected.', true, ['SPOTIFY_CLIENT_ID', 'SPOTIFY_CLIENT_SECRET'], 'oauth', 'https://developer.spotify.com/dashboard')
+            : upstream.ok
+              ? status('spotify', 'Spotify', 'authenticated', 'Spotify client credentials authenticated successfully.', true, ['SPOTIFY_CLIENT_ID', 'SPOTIFY_CLIENT_SECRET'], 'oauth', 'https://developer.spotify.com/dashboard')
+              : status('spotify', 'Spotify', 'error', `Spotify returned HTTP ${upstream.status}.`, true, ['SPOTIFY_CLIENT_ID', 'SPOTIFY_CLIENT_SECRET'], 'oauth', 'https://developer.spotify.com/dashboard'));
+        } catch {
+          secretStatus.push(status('spotify', 'Spotify', 'error', 'Spotify authentication timed out.', true, ['SPOTIFY_CLIENT_ID', 'SPOTIFY_CLIENT_SECRET'], 'oauth', 'https://developer.spotify.com/dashboard'));
+        }
+      }
+
+      const appleToken = Deno.env.get('APPLE_MUSIC_DEVELOPER_TOKEN')?.trim();
+      if (!appleToken) secretStatus.push(status('applemusic', 'Apple Music', 'missing', 'Missing server secret: APPLE_MUSIC_DEVELOPER_TOKEN.', true, ['APPLE_MUSIC_DEVELOPER_TOKEN', 'APPLE_MUSIC_STOREFRONT'], 'oauth', 'https://developer.apple.com/account'));
+      else {
+        const storefront = Deno.env.get('APPLE_MUSIC_STOREFRONT')?.trim() || 'us';
+        try {
+          const upstream = await fetch(`https://api.music.apple.com/v1/catalog/${encodeURIComponent(storefront)}/search?term=velora&types=songs&limit=1`, { headers: { Authorization: `Bearer ${appleToken}`, Accept: 'application/json' }, signal: AbortSignal.timeout(8_000) });
+          secretStatus.push(upstream.status === 401 || upstream.status === 403
+            ? status('applemusic', 'Apple Music', 'invalid', 'Apple Music rejected the developer token.', true, ['APPLE_MUSIC_DEVELOPER_TOKEN', 'APPLE_MUSIC_STOREFRONT'], 'oauth', 'https://developer.apple.com/account')
+            : upstream.ok
+              ? status('applemusic', 'Apple Music', 'authenticated', 'Apple Music developer token authenticated and API responded.', true, ['APPLE_MUSIC_DEVELOPER_TOKEN', 'APPLE_MUSIC_STOREFRONT'], 'oauth', 'https://developer.apple.com/account')
+              : status('applemusic', 'Apple Music', 'error', `Apple Music returned HTTP ${upstream.status}.`, true, ['APPLE_MUSIC_DEVELOPER_TOKEN', 'APPLE_MUSIC_STOREFRONT'], 'oauth', 'https://developer.apple.com/account'));
+        } catch {
+          secretStatus.push(status('applemusic', 'Apple Music', 'error', 'Apple Music connectivity timed out.', true, ['APPLE_MUSIC_DEVELOPER_TOKEN', 'APPLE_MUSIC_STOREFRONT'], 'oauth', 'https://developer.apple.com/account'));
+        }
+      }
+
+      const acoustidKey = Deno.env.get('ACOUSTID_CLIENT_KEY')?.trim();
+      secretStatus.push(acoustidKey
+        ? status('acoustid', 'AcoustID', 'configured', 'Client key is configured; real Chromaprint fingerprint generation is still required.', true, ['ACOUSTID_CLIENT_KEY'], 'api-key', 'https://acoustid.org/new-client')
+        : status('acoustid', 'AcoustID', 'missing', 'Missing server secret: ACOUSTID_CLIENT_KEY.', true, ['ACOUSTID_CLIENT_KEY'], 'api-key', 'https://acoustid.org/new-client'));
+
+      const ampacheUrl = Deno.env.get('AMPACHE_URL')?.trim();
+      const ampacheUser = Deno.env.get('AMPACHE_USERNAME')?.trim();
+      const ampachePassword = Deno.env.get('AMPACHE_PASSWORD')?.trim();
+      if (!ampacheUrl || !ampacheUser || !ampachePassword) {
+        secretStatus.push(status('ampache', 'Ampache', 'missing', 'Missing AMPACHE_URL, AMPACHE_USERNAME and/or AMPACHE_PASSWORD.', true, ['AMPACHE_URL', 'AMPACHE_USERNAME', 'AMPACHE_PASSWORD'], 'server-account', 'https://ampache.org/api/api-introduction.html'));
+      } else {
+        try {
+          const url = new URL(ampacheUrl);
+          url.pathname = `${url.pathname.replace(/\/$/, '')}/server/json.server.php`;
+          const upstream = await fetch(`${url}?action=ping&username=${encodeURIComponent(ampacheUser)}&format=json`, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8_000) });
+          secretStatus.push(upstream.ok
+            ? status('ampache', 'Ampache', 'configured', 'Ampache endpoint is reachable; complete server authentication is required.', true, ['AMPACHE_URL', 'AMPACHE_USERNAME', 'AMPACHE_PASSWORD'], 'server-account', 'https://ampache.org/api/api-introduction.html')
+            : status('ampache', 'Ampache', 'invalid', `Ampache returned HTTP ${upstream.status}.`, true, ['AMPACHE_URL', 'AMPACHE_USERNAME', 'AMPACHE_PASSWORD'], 'server-account', 'https://ampache.org/api/api-introduction.html'));
+        } catch {
+          secretStatus.push(status('ampache', 'Ampache', 'error', 'Ampache URL is invalid or unreachable.', true, ['AMPACHE_URL', 'AMPACHE_USERNAME', 'AMPACHE_PASSWORD'], 'server-account', 'https://ampache.org/api/api-introduction.html'));
+        }
+      }
+
+      const funkwhaleUrl = Deno.env.get('FUNKWHALE_URL')?.trim();
+      if (!funkwhaleUrl) {
+        secretStatus.push(status('funkwhale', 'Funkwhale', 'missing', 'Missing server secret: FUNKWHALE_URL.', true, ['FUNKWHALE_URL', 'FUNKWHALE_TOKEN'], 'server-account', 'https://docs.funkwhale.audio/'));
+      } else {
+        try {
+          const url = new URL(funkwhaleUrl);
+          url.pathname = `${url.pathname.replace(/\/$/, '')}/api/v1/instance/`;
+          const upstream = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8_000) });
+          secretStatus.push(upstream.ok
+            ? status('funkwhale', 'Funkwhale', 'connected', 'Funkwhale server responded successfully.', true, ['FUNKWHALE_URL', 'FUNKWHALE_TOKEN'], 'server-account', 'https://docs.funkwhale.audio/')
+            : status('funkwhale', 'Funkwhale', 'invalid', `Funkwhale returned HTTP ${upstream.status}.`, true, ['FUNKWHALE_URL', 'FUNKWHALE_TOKEN'], 'server-account', 'https://docs.funkwhale.audio/'));
+        } catch {
+          secretStatus.push(status('funkwhale', 'Funkwhale', 'error', 'Funkwhale URL is invalid or unreachable.', true, ['FUNKWHALE_URL', 'FUNKWHALE_TOKEN'], 'server-account', 'https://docs.funkwhale.audio/'));
+        }
+      }
+
+      const mopidyUrl = Deno.env.get('MOPIDY_RPC_URL')?.trim();
+      if (!mopidyUrl) {
+        secretStatus.push(status('mopidy', 'Mopidy', 'missing', 'Missing server secret: MOPIDY_RPC_URL.', true, ['MOPIDY_RPC_URL'], 'server-account', 'https://docs.mopidy.com/en/latest/api/http/'));
+      } else {
+        try {
+          const upstream = await fetch(mopidyUrl, { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'core.get_version' }), signal: AbortSignal.timeout(8_000) });
+          secretStatus.push(upstream.ok
+            ? status('mopidy', 'Mopidy', 'connected', 'Mopidy JSON-RPC endpoint responded successfully.', true, ['MOPIDY_RPC_URL'], 'server-account', 'https://docs.mopidy.com/en/latest/api/http/')
+            : status('mopidy', 'Mopidy', 'invalid', `Mopidy returned HTTP ${upstream.status}.`, true, ['MOPIDY_RPC_URL'], 'server-account', 'https://docs.mopidy.com/en/latest/api/http/'));
+        } catch {
+          secretStatus.push(status('mopidy', 'Mopidy', 'error', 'Mopidy RPC URL is invalid or unreachable.', true, ['MOPIDY_RPC_URL'], 'server-account', 'https://docs.mopidy.com/en/latest/api/http/'));
+        }
+      }
+
+      const bandcampProxy = Deno.env.get('BANDCAMP_PROXY_URL')?.trim();
+      if (!bandcampProxy) {
+        secretStatus.push(status('bandcamp', 'Bandcamp', 'missing', 'Missing official partner proxy URL or server credentials.', true, ['BANDCAMP_PROXY_URL', 'BANDCAMP_CLIENT_ID', 'BANDCAMP_CLIENT_SECRET'], 'proxy', 'https://bandcamp.com/developer'));
+      } else {
+        secretStatus.push(status('bandcamp', 'Bandcamp', 'configured', 'Official Bandcamp proxy URL is configured; account authorization is checked at request time.', true, ['BANDCAMP_PROXY_URL', 'BANDCAMP_CLIENT_ID', 'BANDCAMP_CLIENT_SECRET'], 'proxy', 'https://bandcamp.com/developer'));
+      }
+
+      const qobuzProxy = Deno.env.get('QOBUZ_PROXY_URL')?.trim();
+      if (!qobuzProxy) {
+        secretStatus.push(status('qobuz', 'Qobuz', 'missing', 'Missing official partner proxy URL or server credentials.', true, ['QOBUZ_PROXY_URL', 'QOBUZ_APP_ID', 'QOBUZ_APP_SECRET'], 'proxy', 'https://www.qobuz.com/applications'));
+      } else {
+        secretStatus.push(status('qobuz', 'Qobuz', 'configured', 'Official Qobuz partner proxy URL is configured; user entitlement is checked at request time.', true, ['QOBUZ_PROXY_URL', 'QOBUZ_APP_ID', 'QOBUZ_APP_SECRET'], 'proxy', 'https://www.qobuz.com/applications'));
+      }
+
+      const soundCloudId = Deno.env.get('SOUNDCLOUD_CLIENT_ID')?.trim();
+      const soundCloudSecret = Deno.env.get('SOUNDCLOUD_CLIENT_SECRET')?.trim();
+      secretStatus.push(soundCloudId && soundCloudSecret
+        ? status('soundcloud', 'SoundCloud', 'configured', 'OAuth application credentials are configured; user authorization is still required.', true, ['SOUNDCLOUD_CLIENT_ID', 'SOUNDCLOUD_CLIENT_SECRET'], 'oauth', 'https://developers.soundcloud.com/')
+        : status('soundcloud', 'SoundCloud', 'missing', 'Missing SOUNDCLOUD_CLIENT_ID and/or SOUNDCLOUD_CLIENT_SECRET.', true, ['SOUNDCLOUD_CLIENT_ID', 'SOUNDCLOUD_CLIENT_SECRET'], 'oauth', 'https://developers.soundcloud.com/'));
+
+      const personalProviders: Array<{ id: string; name: string; urlVar: string; userVar: string; passVar: string; authType: 'server-account' }> = [
+        { id: 'navidrome', name: 'Navidrome', urlVar: 'NAVIDROME_URL', userVar: 'NAVIDROME_USERNAME', passVar: 'NAVIDROME_PASSWORD', authType: 'server-account' },
+        { id: 'subsonic', name: 'Subsonic Compatible Server', urlVar: 'SUBSONIC_URL', userVar: 'SUBSONIC_USERNAME', passVar: 'SUBSONIC_PASSWORD', authType: 'server-account' },
+      ];
+      for (const provider of personalProviders) {
+        const baseUrl = Deno.env.get(provider.urlVar)?.trim();
+        const username = Deno.env.get(provider.userVar)?.trim();
+        const password = Deno.env.get(provider.passVar)?.trim();
+        const variables = [provider.urlVar, provider.userVar, provider.passVar];
+        if (!baseUrl || !username || !password) {
+          secretStatus.push(status(provider.id, provider.name, 'missing', `Missing server configuration: ${variables.join(', ')}.`, true, variables, provider.authType));
+        } else {
+          try {
+            const url = new URL(baseUrl);
+            url.pathname = `${url.pathname.replace(/\/$/, '')}/rest/ping.view`;
+            url.search = `?u=${encodeURIComponent(username)}&p=${encodeURIComponent(password)}&v=1.16.1&c=VELORA&f=json`;
+            const upstream = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8_000) });
+            secretStatus.push(upstream.ok
+              ? status(provider.id, provider.name, 'authenticated', 'Personal server credentials authenticated successfully.', true, variables, provider.authType)
+              : status(provider.id, provider.name, 'invalid', `Personal server returned HTTP ${upstream.status}.`, true, variables, provider.authType));
+          } catch {
+            secretStatus.push(status(provider.id, provider.name, 'error', 'Personal server URL is invalid or unreachable.', true, variables, provider.authType));
+          }
+        }
+      }
+
+      const publicStatuses = [
+        ...await Promise.all([
+        publicCheck('musicbrainz', 'MusicBrainz', 'https://musicbrainz.org/ws/2/recording/?query=recording%3Avelora&limit=1&fmt=json', 'https://musicbrainz.org/doc/MusicBrainz_API'),
+        publicCheck('deezer', 'Deezer', 'https://api.deezer.com/search?q=velora&limit=1', 'https://developers.deezer.com/api'),
+        publicCheck('lrclib', 'LRCLIB', 'https://lrclib.net/api/search?q=velora&limit=1', 'https://lrclib.net/docs'),
+        publicCheck('audius', 'Audius', 'https://api.audius.co/v1/tracks/search?query=velora&limit=1&app_name=VELORA', 'https://docs.audius.org/developers/api'),
+        publicCheck('internet-archive', 'Internet Archive', 'https://archive.org/advancedsearch.php?q=velora+AND+mediatype%3Aaudio&rows=1&output=json', 'https://archive.org/developers/index.html'),
+        ]),
+        status('coverartarchive', 'Cover Art Archive', 'public', 'Public artwork API; no private credential required.', false, [], 'none', 'https://musicbrainz.org/doc/Cover_Art_Archive/API'),
+      ];
+
+      const supabaseUrl = Deno.env.get('SUPABASE_URL')?.trim();
+      const supabaseAnon = Deno.env.get('SUPABASE_ANON_KEY')?.trim();
+      secretStatus.push(supabaseUrl && supabaseAnon
+        ? status('supabase-storage', 'VELORA Cloud Storage', 'connected', 'Supabase backend configuration is available.', true, ['SUPABASE_URL', 'SUPABASE_ANON_KEY'], 'supabase', 'https://supabase.com/dashboard')
+        : status('supabase-storage', 'VELORA Cloud Storage', 'missing', 'Supabase backend URL or anon key is missing.', true, ['SUPABASE_URL', 'SUPABASE_ANON_KEY'], 'supabase', 'https://supabase.com/dashboard'));
+
+      return jsonResponse(req, { providers: [...publicStatuses, ...secretStatus] });
+    }
 
     if (body.provider === 'musicbrainz') {
       const path = (body.path ?? '').trim();

@@ -6,14 +6,33 @@ import type {
 } from '../types/metadata.types';
 import { ISRCResolver } from './ISRCResolver';
 import { metadataMerger, scoreMetadataMatch } from './MetadataMerger';
+import { lastFmProvider } from '../providers/LastFmProvider';
+import { discogsProvider } from '../providers/DiscogsProvider';
+import { spotifyProvider } from '../providers/SpotifyProvider';
+import { youtubeDataProvider } from '../providers/YouTubeDataProvider';
+import { appleMusicProvider } from '../providers/AppleMusicProvider';
+import { deezerProvider } from '../providers/DeezerProvider';
+import type { ExternalMetadataProvider } from '../providers/ExternalMetadataProviders';
 
 export class MetadataResolver {
   private readonly mb: MusicBrainzProvider;
   private readonly isrc: ISRCResolver;
+  private readonly discoveryProviders: ExternalMetadataProvider[];
 
-  constructor(provider: MusicBrainzProvider = musicBrainzProvider) {
+  constructor(
+    provider: MusicBrainzProvider = musicBrainzProvider,
+    discoveryProviders: ExternalMetadataProvider[] = [
+      lastFmProvider,
+      discogsProvider,
+      spotifyProvider,
+      youtubeDataProvider,
+      appleMusicProvider,
+      deezerProvider,
+    ]
+  ) {
     this.mb = provider;
     this.isrc = new ISRCResolver(this.mb);
+    this.discoveryProviders = discoveryProviders;
   }
 
   public async identifyTrack(
@@ -33,6 +52,22 @@ export class MetadataResolver {
       rawMatches = isrcRes.recordings;
     } else {
       rawMatches = await this.mb.searchRecordings(query);
+    }
+
+    if (rawMatches.length === 0 || (query.title?.trim() && rawMatches.length < 3)) {
+      const discoveryQuery = [query.artist, query.title].filter((value) => value?.trim()).join(' ').trim();
+      if (discoveryQuery) {
+        const discoveryResults = await Promise.allSettled(
+          this.discoveryProviders.map((provider) =>
+            provider.isConfigured()
+              ? provider.search(discoveryQuery, 3, query.signal)
+              : Promise.resolve([])
+          )
+        );
+        for (const result of discoveryResults) {
+          if (result.status === 'fulfilled') rawMatches.push(...result.value);
+        }
+      }
     }
 
     const candidates = rawMatches

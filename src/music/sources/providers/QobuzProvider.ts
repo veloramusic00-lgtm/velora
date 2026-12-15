@@ -1,6 +1,7 @@
 import { createMusicError } from '../../errors/musicErrors';
 import type { Track } from '../../../types/velora';
 import type { AudioProvider, AudioSourceCandidate } from '../types/source.types';
+import { readPublicProviderConfiguration } from '../../config/providerConfiguration';
 
 /**
  * Official Qobuz Hi-Res Partner API Adapter.
@@ -34,7 +35,7 @@ export class QobuzProvider implements AudioProvider {
   }
 
   private getProxyUrl(): string | undefined {
-    return this.explicitProxyUrl ?? import.meta.env.VITE_QOBUZ_PROXY_URL;
+    return this.explicitProxyUrl ?? readPublicProviderConfiguration().qobuzProxyUrl ?? undefined;
   }
 
   public isConfigured(): boolean {

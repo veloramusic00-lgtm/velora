@@ -4,6 +4,7 @@ import { normalizeUnicodeText } from '../../metadata/utils/metadataNormalizer';
 import type { QualityVersionOption } from '../../quality/Quality.types';
 import type { Track } from '../../../types/velora';
 import type { AudioProvider, AudioSourceCandidate } from '../types/source.types';
+import { readPublicProviderConfiguration } from '../../config/providerConfiguration';
 
 interface AudiusArtwork {
   '480x480'?: string;
@@ -58,7 +59,7 @@ export class AudiusAudioProvider implements AudioProvider {
   constructor(options: { fetchFn?: typeof fetch; appName?: string } = {}) {
     this.fetchFn = options.fetchFn ?? fetch.bind(globalThis);
     this.appName =
-      options.appName ?? import.meta.env.VITE_AUDIUS_APP_NAME ?? 'VELORA';
+      options.appName ?? readPublicProviderConfiguration().audiusAppName;
     this.scheduler = new RateLimitedScheduler({
       providerName: 'Audius',
       minIntervalMs: 300,

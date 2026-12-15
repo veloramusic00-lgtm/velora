@@ -50,6 +50,8 @@ supabase secrets set \
 
 Personal server and Mopidy credentials must remain in Edge Function secrets. Add the matching variables listed in `.env.example` to the Supabase function environment rather than `VITE_*`.
 
+`Settings → Provider Connections` reports missing, invalid, configured, authenticated and connected states without returning credential values. Public APIs are marked `public` or `connected` and do not require credentials.
+
 ## Registration links
 
 - Last.fm: https://www.last.fm/api/account/create
