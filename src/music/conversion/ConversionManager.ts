@@ -1,8 +1,8 @@
 import { FFmpeg } from '@ffmpeg/ffmpeg';
 import ffmpegCoreURL from '@ffmpeg/core?url';
-import ffmpegWasmURL from '@ffmpeg/core/wasm?url';
 import type { ConversionJob, ConversionOutputFormat } from './Conversion.types';
 import { conversionStorage } from './ConversionStorage';
+import { loadFFmpegWasm } from './ffmpegWasmLoader';
 
 const STORAGE_KEY = 'velora_nexus_conversion_jobs_v1';
 
@@ -172,10 +172,15 @@ export class ConversionManager {
       if (!this.ffmpeg) this.ffmpeg = new FFmpeg();
       ffmpeg = this.ffmpeg;
       if (!this.ffmpeg.loaded) {
-        await this.ffmpeg.load({
-          coreURL: ffmpegCoreURL,
-          wasmURL: ffmpegWasmURL,
-        });
+        const wasmURL = await loadFFmpegWasm(controller.signal);
+        try {
+          await this.ffmpeg.load({
+            coreURL: ffmpegCoreURL,
+            wasmURL,
+          });
+        } finally {
+          URL.revokeObjectURL(wasmURL);
+        }
       }
       progressListener = ({ progress }: { progress: number }) => {
         if (controller.signal.aborted) return;

@@ -46,7 +46,7 @@ Therefore:
    - `VITE_SUPABASE_URL` -> `https://zbeegacjlvuqgrttutol.supabase.co`
    - `VITE_SUPABASE_ANON_KEY` -> Supabase public anon/publishable key
    - Optional: `VITE_APP_URL` -> `https://velora.indians.workers.dev`
-   - Optional: `VITE_ENABLE_ACOUSTID=false` / `VITE_JAMENDO_CLIENT_ID`
+   - Provider API secrets belong in Supabase Edge Function secrets, not Cloudflare build variables or `VITE_*` variables.
 2. **Never configure `SUPABASE_SERVICE_ROLE_KEY`, database passwords, or Cloudflare API tokens with a `VITE_` prefix.** Service role secrets remain exclusively on Supabase Edge Functions (`delete-account`, `metadata-proxy`).
 3. Local `.env`, `.env.*`, `.wrangler`, and `.dev.vars*` remain excluded via `.gitignore`.
 
@@ -61,6 +61,7 @@ Therefore:
    - **Build command:** `npm run build`
    - **Deploy command:** `npx wrangler deploy`
    - **Root directory:** `/` (default)
+   - FFmpeg's ~32 MB WebAssembly module is split by the Vite build into 8 MB static parts, each below Cloudflare's per-asset upload limit. The browser reassembles the parts before starting local conversion; no conversion feature is removed.
 5. Add **Build Environment Variables** under **Settings -> Build -> Variables and secrets**:
    - `VITE_SUPABASE_URL`
    - `VITE_SUPABASE_ANON_KEY`

@@ -32,6 +32,28 @@ export interface PublicProviderConfiguration {
   audioNativeBridge: string | null;
 }
 
+export type ProviderStatusLabel =
+  | 'Connected'
+  | 'Not Configured'
+  | 'Authentication Failed'
+  | 'API Error'
+  | 'Metadata Working'
+  | 'Playback Working';
+
+export function formatProviderStatusLabel(
+  provider: Pick<ProviderConfigurationStatus, 'state' | 'credentialRequired'>
+): ProviderStatusLabel {
+  if (provider.state === 'connected') {
+    return provider.credentialRequired ? 'Connected' : 'Metadata Working';
+  }
+  if (provider.state === 'authenticated') return 'Connected';
+  if (provider.state === 'missing') return 'Not Configured';
+  if (provider.state === 'invalid') return 'Authentication Failed';
+  if (provider.state === 'error') return 'API Error';
+  if (provider.state === 'public') return 'API Error';
+  return 'Not Configured';
+}
+
 export const providerDefinitions: ProviderConfigurationStatus[] = [
   { id: 'supabase-storage', name: 'VELORA Cloud Storage', state: 'checking', credentialRequired: true, message: 'Checking Supabase configuration.', configuredVariables: ['VITE_SUPABASE_URL', 'VITE_SUPABASE_ANON_KEY'], authType: 'supabase', registrationUrl: 'https://supabase.com/dashboard' },
   { id: 'musicbrainz', name: 'MusicBrainz', state: 'public', credentialRequired: false, message: 'Public metadata API; no private credential required.', configuredVariables: [], authType: 'none', registrationUrl: 'https://musicbrainz.org/doc/MusicBrainz_API' },

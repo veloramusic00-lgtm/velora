@@ -76,6 +76,6 @@ Verified across Desktop (`1440x900`), Tablet (`768x1024`), and Mobile (`360x800`
 ## 5. Transparent Service Limitations & External Requirements
 
 - **Live MusicBrainz / Jamendo / Cloudflare Deployment Secrets**:
-  - `JamendoAudioProvider` requires a configured `VITE_JAMENDO_CLIENT_ID` to query Jamendo open music directly.
+  - `JamendoAudioProvider` requires server-side `JAMENDO_CLIENT_ID` to query Jamendo; do not expose this credential via `VITE_*`.
   - Cloudflare Workers Builds / production site requires `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` configured in the Cloudflare build environment (public anon key only) for live production Supabase Auth, database sync, Storage, and `metadata-proxy` calls.
 - **Browser Audio Transparency**: Web Audio runs through OS/browser mixing pipelines; native USB DAC exclusive access (`WASAPI Exclusive` / `ASIO`) remains marked as unavailable in standard web browsers (`browser-standard` vs `web-audio-dsp`).

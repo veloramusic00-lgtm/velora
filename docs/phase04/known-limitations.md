@@ -7,7 +7,7 @@
 4. **Client Memory Envelope for Hashing**: `computeFileSha256Hex` hashes complete blobs via Web Crypto `crypto.subtle.digest` because Chrome Web Crypto lacks incremental streaming digest APIs; single Supabase uploads are capped at `50 MB`.
 
 ## External Credential Gates
-- **Jamendo**: Requires `VITE_JAMENDO_CLIENT_ID`.
+- **Jamendo**: Requires server-side `JAMENDO_CLIENT_ID`; do not expose it through `VITE_*`.
 - **SoundCloud**: Requires an access token injected at runtime by an approved OAuth flow; static `VITE_` access tokens are disabled.
 - **Bandcamp**: Requires approved OAuth partner backend proxy (`VITE_BANDCAMP_PROXY_URL`).
 - **Qobuz**: Requires licensed partner proxy (`VITE_QOBUZ_PROXY_URL`).

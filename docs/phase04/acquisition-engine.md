@@ -10,7 +10,7 @@
 |---|---|---|---|
 | `audius` | Audius Open Protocol | Yes (`api.audius.co/v1`) | Separates stream URLs from download URLs using `is_downloadable` and `has_original_file` flags. |
 | `internet-archive` | Internet Archive Open Audio | Yes (`archive.org`) | Restricts search/resolution to explicit Public Domain / Creative Commons `licenseurl` items and enumerates multiple container formats (`FLAC`, `WAV`, `OGG`, `MP3`). |
-| `jamendo` | Jamendo Creative Commons API | Requires `VITE_JAMENDO_CLIENT_ID` | Separates Jamendo stream from `audiodownload` only when `audiodownload_allowed` is true. |
+| `jamendo` | Jamendo Creative Commons API | Requires server-side `JAMENDO_CLIENT_ID` | Separates Jamendo stream from `audiodownload` only when `audiodownload_allowed` is true. |
 | `bandcamp` | Bandcamp Official Collection | Requires `VITE_BANDCAMP_PROXY_URL` | Official fan/label OAuth proxy adapter; refuses unauthenticated scraping (`AUDIO_SOURCE_UNAUTHORIZED`). |
 | `qobuz` | Qobuz Studio / Hi-Res | Requires `VITE_QOBUZ_PROXY_URL` | Closed partner API adapter requiring `app_id`, signed secret, and user token via backend proxy. |
 | `soundcloud` | SoundCloud API adapter | Requires an approved runtime OAuth token; no token flow is configured | Adapter enforces creator `downloadable` + `download_url` flags. |

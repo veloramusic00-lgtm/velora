@@ -11,6 +11,7 @@ import { usePlayer } from '../../context/PlayerContext';
 import { useTheme } from '../../context/ThemeContext';
 import {
   getProviderConnectionStatuses,
+  formatProviderStatusLabel,
   type ProviderConfigurationStatus,
 } from '../../music/config/providerConfiguration';
 
@@ -386,20 +387,19 @@ export function SettingsPage() {
             ) : (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 10 }}>
                 {providerStatuses.map((provider) => {
+                  const statusLabel = formatProviderStatusLabel(provider);
                   const color =
-                    provider.state === 'public' || provider.state === 'connected' || provider.state === 'authenticated'
+                    statusLabel === 'Connected' || statusLabel === 'Metadata Working' || statusLabel === 'Playback Working'
                       ? 'var(--v-success)'
-                      : provider.state === 'missing' || provider.state === 'invalid'
-                        ? 'var(--v-error)'
-                        : provider.state === 'checking' || provider.state === 'configured'
-                          ? 'var(--v-warning)'
-                          : 'var(--v-text-secondary)';
+                      : statusLabel === 'Not Configured'
+                        ? 'var(--v-warning)'
+                        : 'var(--v-error)';
                   return (
                     <div key={provider.id} className="v-card" style={{ padding: 14 }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                         <strong style={{ fontSize: 14 }}>{provider.name}</strong>
                         <span className="v-badge" style={{ color, borderColor: color, textTransform: 'capitalize' }}>
-                          {provider.state}
+                          {statusLabel}
                         </span>
                       </div>
                       <p style={{ margin: '8px 0', fontSize: 12, color: 'var(--v-text-secondary)', lineHeight: 1.45 }}>

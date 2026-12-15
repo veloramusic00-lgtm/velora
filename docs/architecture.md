@@ -7,7 +7,7 @@ VELORA preserves the approved Crimson / Ember Glass frontend and Web Audio engin
 1. **Presentation Layer (`src/pages/`, `src/components/`):** React UI routes and components preserving approved typography, responsive shells, and ColorOS 7 pill glow interactions.
 2. **State Orchestration (`src/context/`, `src/hooks/`):**
    - `ThemeContext`: Visual theme state synced bidirectionally with `user_settings.theme` on authentication.
-   - `AuthContext` (`useAuth`): Session management (`PKCE` + auto-refresh), email auth, Google OAuth, password recovery, account switching purge, and Edge Function account deletion.
+   - `AuthContext` (`useAuthContext`): Session management (`PKCE` + auto-refresh), email auth, Google OAuth, password recovery, account switching purge, and Edge Function account deletion.
    - `AppStateContext`: Account profile (`profiles`), preferences (`user_settings`), device heartbeat (`user_devices`), and toast/error handling.
    - `PlayerContext`: Local Web Audio synthesis/local-file playback (never persisted per 250ms tick to Postgres) paired with optimistic cloud mutations (`playlists`, `liked_tracks`, `listening_history`, debounced EQ sync).
 3. **Repositories (`src/repositories/`):** Encapsulated PostgREST, RPC, and Storage calls separated from React components (`catalog`, `profile`, `playlist`, `library`, `history`, `settings`, `storage`).

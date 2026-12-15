@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { providerDefinitions, readPublicProviderConfiguration } from './providerConfiguration';
+import {
+  formatProviderStatusLabel,
+  providerDefinitions,
+  readPublicProviderConfiguration,
+} from './providerConfiguration';
 
 describe('VELORA centralized provider configuration', () => {
   it('defines every registered provider and public endpoints without private credentials', () => {
@@ -45,5 +49,14 @@ describe('VELORA centralized provider configuration', () => {
     expect(config.audiusAppName).toBeTruthy();
     expect(config.supabaseUrl).toBeNull();
     expect(config.spotifyRedirectUri).toBeNull();
+  });
+
+  it('does not label unverified public or credentialed providers as connected', () => {
+    expect(formatProviderStatusLabel({ state: 'public', credentialRequired: false })).toBe('API Error');
+    expect(formatProviderStatusLabel({ state: 'missing', credentialRequired: true })).toBe('Not Configured');
+    expect(formatProviderStatusLabel({ state: 'invalid', credentialRequired: true })).toBe('Authentication Failed');
+    expect(formatProviderStatusLabel({ state: 'error', credentialRequired: true })).toBe('API Error');
+    expect(formatProviderStatusLabel({ state: 'connected', credentialRequired: false })).toBe('Metadata Working');
+    expect(formatProviderStatusLabel({ state: 'authenticated', credentialRequired: true })).toBe('Connected');
   });
 });

@@ -66,6 +66,10 @@ vi.mock('../ConversionStorage', () => ({
   },
 }));
 
+vi.mock('../ffmpegWasmLoader', () => ({
+  loadFFmpegWasm: vi.fn(async () => 'blob:ffmpeg-wasm-test'),
+}));
+
 import { ConversionManager } from '../ConversionManager';
 
 beforeEach(() => {

@@ -72,7 +72,7 @@ Applied live to `zbeegacjlvuqgrttutol` via `apply_migration`:
 - **Local Device Storage (`LocalAudioProvider.ts`):** Implemented and verified.
 - **Supabase Private Vault (`SupabaseAudioProvider.ts` & `user-audio` bucket):** Implemented with owner-only RLS, SHA-256 deduplication, and `1800s` signed URLs.
 - **Internet Archive Open Audio (`InternetArchiveAudioProvider.ts`):** Implemented for permissive Public Domain / Creative Commons recordings.
-- **Jamendo (`JamendoAudioProvider.ts`):** Clean REST v3 adapter implemented; requires external `VITE_JAMENDO_CLIENT_ID` / `JAMENDO_CLIENT_ID`.
+- **Jamendo (`JamendoAudioProvider.ts`):** Clean REST v3 adapter implemented; requires server-side `JAMENDO_CLIENT_ID`.
 - **Spotify, Apple Music, YouTube:** Evaluated and rejected in `provider-research.md` due to DRM / Terms of Service bans on raw stream acquisition.
 
 ## 7. Music Identification Capabilities
@@ -110,7 +110,7 @@ Applied live to `zbeegacjlvuqgrttutol` via `apply_migration`:
 
 ## 18. Known Limitations & Status Classification
 - **Implemented and verified:** Metadata normalization/merger/ISRC/cache, Cover Art Archive resolver & cache, Supabase Phase 03 schema/RLS/`user-audio` bucket, multi-script Hindi/English ranked search, TrackIdentifier, Local/Supabase/InternetArchive source adapters, IndexedDB Offline Library & SHA-256 verification, UI views, desktop & mobile responsive layouts.
-- **Implemented but requires external credentials:** `AcoustIDProvider` (`ACOUSTID_CLIENT_KEY`), `JamendoAudioProvider` (`VITE_JAMENDO_CLIENT_ID`), Edge Function remote deployment (`metadata-proxy` via Supabase CLI access token).
+- **Implemented but requires external credentials:** `AcoustIDProvider` (`ACOUSTID_CLIENT_KEY`), `JamendoAudioProvider` (`JAMENDO_CLIENT_ID` server-side), Edge Function remote deployment (`metadata-proxy` via Supabase CLI access token).
 - **Implemented with provider restrictions:** Direct browser MusicBrainz requests cannot customize HTTP `User-Agent` and respect strict `1 req/s` throttling; Internet Archive availability depends on upstream item `licenseurl`.
 - **Blocked by technical limitations:** Browser OS audio mixer resampling, no WASAPI/ASIO hardware DAC bypass, Chromaprint client WASM binary (~2 MB) unbundled.
 

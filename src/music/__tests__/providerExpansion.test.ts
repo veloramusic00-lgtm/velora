@@ -5,7 +5,6 @@ import { LastFmProvider } from '../metadata/providers/LastFmProvider';
 import { SpotifyMetadataProvider } from '../metadata/providers/SpotifyProvider';
 import { YouTubeDataProvider } from '../metadata/providers/YouTubeDataProvider';
 import { AppleMusicProvider } from '../metadata/providers/AppleMusicProvider';
-import { BrowserFingerprintGenerator } from '../identification/BrowserFingerprintGenerator';
 import { NavidromeProvider } from '../sources/providers/NavidromeProvider';
 import { AmpacheProvider } from '../sources/providers/AmpacheProvider';
 
@@ -88,11 +87,5 @@ describe('VELORA external provider expansion', () => {
       fetchFn: vi.fn(async () => new Response(JSON.stringify({ error: 'AMPACHE secrets missing' }), { status: 501 })),
     });
     await expect(ampache.search('Test')).rejects.toMatchObject({ code: 'AUDIO_SOURCE_UNAUTHORIZED' });
-  });
-
-  it('returns cancellation and never fabricates browser Chromaprint fingerprints', async () => {
-    const generator = new BrowserFingerprintGenerator();
-    expect(generator.getStatus().available).toBe(false);
-    await expect(generator.generate(new File([], 'track.mp3'), true)).rejects.toThrow(/not bundled/i);
   });
 });

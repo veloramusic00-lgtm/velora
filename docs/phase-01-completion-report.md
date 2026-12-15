@@ -26,7 +26,7 @@ Conducted during Stage Zero prior to file modification:
 - **Client Config & SDK (`src/lib/supabase/`):** `config.ts`, `client.ts` (PKCE, `persistSession: true`, `autoRefreshToken: true`), `database.types.ts` (generated from live Postgres schema), `errors.ts` (normalized safe messages + sanitized logger), `auth.ts`, `index.ts`.
 - **Repositories (`src/repositories/`):** `catalog.repository.ts`, `profile.repository.ts`, `playlist.repository.ts`, `library.repository.ts`, `history.repository.ts`, `settings.repository.ts`, `storage.repository.ts`.
 - **Migration & Sync (`src/services/migration.service.ts`):** Controlled `localStorage` -> Supabase migration gated by `velora_supabase_migration_v1_<userId>`.
-- **Contexts & Hooks (`src/context/`, `src/hooks/`):** `AuthContext.tsx` (`useAuth`), `AppStateContext.tsx` (account switch purge, profile/settings/device sync), `PlayerContext.tsx` (optimistic library mutations + rollback on error), `ThemeContext.tsx`.
+- **Contexts & Hooks (`src/context/`, `src/hooks/`):** `AuthContext.tsx` (`useAuthContext`), `AppStateContext.tsx` (account switch purge, profile/settings/device sync), `PlayerContext.tsx` (optimistic library mutations + rollback on error), `ThemeContext.tsx`.
 - **Server-Side Function (`supabase/functions/delete-account/index.ts`):** Deployed JWT-verified Edge Function for storage cleanup + `auth.admin.deleteUser()`.
 
 ---
