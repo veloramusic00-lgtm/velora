@@ -25,6 +25,7 @@ export function LyricsPanel() {
     inspectedTrack,
     currentTrack,
     positionSec,
+    seekTo,
   } = usePlayer();
   const [fontSize, setFontSize] = useState(17);
   const [lyricsResultsByTrack, setLyricsResultsByTrack] = useState<Map<string, LyricsLookupResult>>(
@@ -54,19 +55,23 @@ export function LyricsPanel() {
       lyricsResultsByTrack.has(trackKey)
     ) return;
     let active = true;
+    const controller = new AbortController();
 
-    void lookupLyrics({
-      title: trackTitle,
-      artistName: trackArtistName,
-      albumTitle: trackAlbumTitle,
-      durationSec: trackDurationSec,
-    }).then(
+    void lookupLyrics(
+      {
+        title: trackTitle,
+        artistName: trackArtistName,
+        albumTitle: trackAlbumTitle,
+        durationSec: trackDurationSec,
+      },
+      controller.signal
+    ).then(
       (result) => {
-        if (!active) return;
+        if (!active || controller.signal.aborted) return;
         setLyricsResultsByTrack((previous) => new Map(previous).set(trackKey, result));
       },
       () => {
-        if (!active) return;
+        if (!active || controller.signal.aborted) return;
         setLyricsResultsByTrack((previous) =>
           new Map(previous).set(trackKey, { status: 'unavailable', reason: 'network' })
         );
@@ -75,6 +80,7 @@ export function LyricsPanel() {
 
     return () => {
       active = false;
+      controller.abort();
     };
   }, [
     isLyricsOpen,
@@ -233,11 +239,33 @@ export function LyricsPanel() {
               </span>
               {displayLines.map((line, index) => {
                 const isActive = index === activeLineIndex;
+                const startTimeMs =
+                  useRemoteSync && currentTrack?.id === inspectedTrack.id
+                    ? remoteLyrics.syncedLines[index]?.startTimeMs
+                    : undefined;
+                const syncedTimeSec =
+                  typeof startTimeMs === 'number' && Number.isFinite(startTimeMs)
+                    ? startTimeMs / 1000
+                    : undefined;
+                const canSeekLine = typeof syncedTimeSec === 'number';
                 return (
                   <p
                     key={`${index}-${line}`}
                     ref={(element) => { lineRefs.current[index] = element; }}
                     aria-current={isActive ? 'true' : undefined}
+                    role={canSeekLine ? 'button' : undefined}
+                    tabIndex={canSeekLine ? 0 : undefined}
+                    onClick={canSeekLine ? () => seekTo(syncedTimeSec) : undefined}
+                    onKeyDown={
+                      canSeekLine
+                        ? (e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              seekTo(syncedTimeSec);
+                            }
+                          }
+                        : undefined
+                    }
                     style={{
                       fontSize,
                       lineHeight: 1.55,
@@ -245,6 +273,7 @@ export function LyricsPanel() {
                       color: isActive ? 'var(--v-text-primary)' : 'var(--v-text-secondary)',
                       opacity: activeLineIndex >= 0 && !isActive ? 0.65 : 1,
                       minHeight: line === '' ? 10 : undefined,
+                      cursor: canSeekLine ? 'pointer' : undefined,
                       transition: 'color 180ms ease, opacity 180ms ease',
                     }}
                   >

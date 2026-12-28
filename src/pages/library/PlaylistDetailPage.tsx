@@ -1,11 +1,13 @@
 import {
   ArrowDown,
   ArrowUp,
+  Copy,
   Edit3,
   Image as ImageIcon,
   Lock,
   Play,
   Plus,
+  Search,
   Share2,
   Shuffle,
   Trash2,
@@ -46,6 +48,7 @@ export function PlaylistDetailPage() {
     isLoadingLibrary,
     getTrackById,
     playTrack,
+    createPlaylist,
     renamePlaylist,
     updatePlaylistDescription,
     deletePlaylist,
@@ -95,6 +98,7 @@ export function PlaylistDetailPage() {
   const [shareOpen, setShareOpen] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [uploadingArtwork, setUploadingArtwork] = useState(false);
+  const [trackFilter, setTrackFilter] = useState('');
   const artworkFileRef = useRef<HTMLInputElement | null>(null);
 
   if (fetchingRemote || (isLoadingLibrary && !playlist)) {
@@ -132,7 +136,22 @@ export function PlaylistDetailPage() {
     .map((tid) => getTrackById(tid))
     .filter((t): t is NonNullable<typeof t> => Boolean(t));
 
+  const normalizedFilter = trackFilter.trim().toLowerCase();
+  const visibleTracks = normalizedFilter
+    ? tracks.filter(
+        (t) =>
+          t.title.toLowerCase().includes(normalizedFilter) ||
+          t.artistName.toLowerCase().includes(normalizedFilter) ||
+          (t.albumTitle ?? '').toLowerCase().includes(normalizedFilter)
+      )
+    : tracks;
+
   const totalSec = tracks.reduce((sum, t) => sum + t.durationSec, 0);
+
+  const handleDuplicate = () => {
+    const copy = createPlaylist(`${playlist.title} (Copy)`, playlist.description, playlist.trackIds);
+    navigate(`/library/playlist/${copy.id}`);
+  };
 
   const handleShuffle = () => {
     if (tracks.length === 0) return;
@@ -180,6 +199,15 @@ export function PlaylistDetailPage() {
               onClick={() => setShareOpen(true)}
             >
               <Share2 size={14} /> Share
+            </button>
+            <button
+              type="button"
+              className="v-btn v-btn--secondary"
+              style={{ minHeight: 36, padding: '0 14px', fontSize: 12.5 }}
+              aria-label="Duplicate playlist"
+              onClick={handleDuplicate}
+            >
+              <Copy size={14} /> Duplicate
             </button>
             {canEdit && (
               <>
@@ -247,23 +275,39 @@ export function PlaylistDetailPage() {
         </div>
       </header>
 
-      {/* Sort Bar (only when editable) */}
+      {/* Sort & Filter Bar */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
         <h2 className="v-section-head__title">Tracks</h2>
-        {canEdit && tracks.length > 1 && (
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            {(['title', 'artist', 'duration'] as const).map((field) => (
-              <button
-                key={field}
-                type="button"
-                className="v-pill"
-                onClick={() => sortPlaylistTracks(playlist.id, field)}
-              >
-                Sort by {field}
-              </button>
-            ))}
-          </div>
-        )}
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          {tracks.length > 0 && (
+            <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+              <Search size={13} color="var(--v-text-muted)" style={{ position: 'absolute', left: 10, pointerEvents: 'none' }} />
+              <input
+                type="search"
+                className="v-input"
+                aria-label="Search tracks in playlist"
+                placeholder="Search in playlist"
+                value={trackFilter}
+                onChange={(e) => setTrackFilter(e.target.value)}
+                style={{ minHeight: 32, padding: '0 10px 0 30px', fontSize: 12, width: 180 }}
+              />
+            </div>
+          )}
+          {canEdit && tracks.length > 1 && (
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {(['title', 'artist', 'duration'] as const).map((field) => (
+                <button
+                  key={field}
+                  type="button"
+                  className="v-pill"
+                  onClick={() => sortPlaylistTracks(playlist.id, field)}
+                >
+                  Sort by {field}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
       {tracks.length === 0 ? (
@@ -275,12 +319,16 @@ export function PlaylistDetailPage() {
             </button>
           )}
         </div>
+      ) : visibleTracks.length === 0 ? (
+        <div className="v-card" style={{ padding: 24, textAlign: 'center', fontSize: 13, color: 'var(--v-text-secondary)' }}>
+          No tracks in this playlist match &ldquo;{trackFilter.trim()}&rdquo;.
+        </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {tracks.map((track, idx) => (
+          {visibleTracks.map((track, idx) => (
             <div key={`${track.id}-${idx}`} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               <TrackRow track={track} index={idx} queueIds={tracks.map((x) => x.id)} />
-              {canEdit && (
+              {canEdit && !normalizedFilter && (
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, paddingRight: 4 }}>
                   <button
                     type="button"

@@ -1,4 +1,4 @@
-import { Check, Music, Play, UserPlus } from 'lucide-react';
+import { Check, Music, Play, Shuffle, UserPlus } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
 import { AlbumCard, ArtistCard } from '../../components/music/MediaCard';
 import { TrackRow } from '../../components/music/TrackRow';
@@ -104,14 +104,27 @@ export function ArtistDetailPage() {
             </div>
 
             {popularTracks[0] && (
-              <button
-                type="button"
-                className="sp-play-fab"
-                aria-label="Play Artist"
-                onClick={() => playTrack(popularTracks[0].id, popularTracks.map((t) => t.id))}
-              >
-                <Play size={22} fill="currentColor" style={{ marginLeft: 2 }} />
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <button
+                  type="button"
+                  className="v-icon-btn v-icon-btn--plain"
+                  aria-label="Shuffle Artist"
+                  onClick={() => {
+                    const shuffled = [...popularTracks].sort(() => Math.random() - 0.5);
+                    playTrack(shuffled[0].id, shuffled.map((t) => t.id));
+                  }}
+                >
+                  <Shuffle size={20} color="var(--v-accent)" />
+                </button>
+                <button
+                  type="button"
+                  className="sp-play-fab"
+                  aria-label="Play Artist"
+                  onClick={() => playTrack(popularTracks[0].id, popularTracks.map((t) => t.id))}
+                >
+                  <Play size={22} fill="currentColor" style={{ marginLeft: 2 }} />
+                </button>
+              </div>
             )}
           </div>
         </div>

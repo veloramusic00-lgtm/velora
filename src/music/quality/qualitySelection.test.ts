@@ -1,0 +1,110 @@
+import { describe, expect, it } from 'vitest';
+import type { AudioSourceCandidate } from '../sources/types/source.types';
+import { selectBestCandidateForQualityPreference } from './qualitySelection';
+
+function makeCandidate(overrides: Partial<AudioSourceCandidate>): AudioSourceCandidate {
+  return {
+    id: overrides.id ?? 'cand-1',
+    trackId: 'track-1',
+    providerId: 'audius',
+    providerLabel: 'Audius',
+    sourceType: 'remote-url',
+    streamUrl: 'https://example.com/audio.mp3',
+    requiresCors: true,
+    title: 'Sample',
+    artistName: 'Artist',
+    license: {
+      ownershipClass: 'open-license',
+      licenseName: 'CC BY 4.0',
+      downloadEligible: false,
+    },
+    available: true,
+    ...overrides,
+  };
+}
+
+describe('selectBestCandidateForQualityPreference', () => {
+  it('returns null when no eligible playable candidates exist', () => {
+    const res = selectBestCandidateForQualityPreference(
+      [
+        makeCandidate({ id: 'unavailable', available: false }),
+        makeCandidate({ id: 'no-url', streamUrl: null }),
+      ],
+      'lossless-preferred'
+    );
+    expect(res.candidate).toBeNull();
+    expect(res.verifiedLossless).toBe(false);
+    expect(res.isFallback).toBe(false);
+  });
+
+  it('prefers verified lossless over unverified lossless claim', () => {
+    const unverifiedFlac = makeCandidate({
+      id: 'unverified-flac',
+      quality: {
+        format: 'FLAC',
+        isLossless: true,
+        verifiedBySignature: false,
+        sampleRateHz: 96000,
+        bitDepth: 24,
+      },
+    });
+    const verifiedFlac = makeCandidate({
+      id: 'verified-flac',
+      quality: {
+        format: 'FLAC',
+        isLossless: true,
+        verifiedBySignature: true,
+        sampleRateHz: 44100,
+        bitDepth: 16,
+      },
+    });
+
+    const res = selectBestCandidateForQualityPreference(
+      [unverifiedFlac, verifiedFlac],
+      'lossless-preferred'
+    );
+    expect(res.candidate?.id).toBe('verified-flac');
+    expect(res.verifiedLossless).toBe(true);
+    expect(res.isFallback).toBe(false);
+  });
+
+  it('flags fallback honestly when lossless-preferred has no verified lossless candidate', () => {
+    const mp3 = makeCandidate({
+      id: 'mp3-320',
+      quality: {
+        format: 'MP3',
+        isLossless: false,
+        verifiedBySignature: true,
+        bitrateKbps: 320,
+      },
+    });
+    const res = selectBestCandidateForQualityPreference([mp3], 'lossless-preferred');
+    expect(res.candidate?.id).toBe('mp3-320');
+    expect(res.verifiedLossless).toBe(false);
+    expect(res.isFallback).toBe(true);
+  });
+
+  it('selects lowest-bitrate lossy stream in data-saving mode', () => {
+    const flac = makeCandidate({
+      id: 'verified-flac',
+      quality: {
+        format: 'FLAC',
+        isLossless: true,
+        verifiedBySignature: true,
+        bitrateKbps: 900,
+      },
+    });
+    const mp3High = makeCandidate({
+      id: 'mp3-320',
+      quality: { format: 'MP3', isLossless: false, verifiedBySignature: true, bitrateKbps: 320 },
+    });
+    const aacLow = makeCandidate({
+      id: 'aac-128',
+      quality: { format: 'AAC', isLossless: false, verifiedBySignature: true, bitrateKbps: 128 },
+    });
+
+    const res = selectBestCandidateForQualityPreference([flac, mp3High, aacLow], 'data-saving');
+    expect(res.candidate?.id).toBe('aac-128');
+    expect(res.verifiedLossless).toBe(false);
+  });
+});
