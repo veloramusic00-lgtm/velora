@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { AudioSourceCandidate } from '../sources/types/source.types';
-import { selectBestCandidateForQualityPreference } from './qualitySelection';
+import {
+  mapSettingsQualityPreference,
+  rankCandidatesForQualityPreference,
+  selectBestCandidateForQualityPreference,
+} from './qualitySelection';
 
 function makeCandidate(overrides: Partial<AudioSourceCandidate>): AudioSourceCandidate {
   return {
@@ -106,5 +110,31 @@ describe('selectBestCandidateForQualityPreference', () => {
     const res = selectBestCandidateForQualityPreference([flac, mp3High, aacLow], 'data-saving');
     expect(res.candidate?.id).toBe('aac-128');
     expect(res.verifiedLossless).toBe(false);
+  });
+
+  it('maps AppSettings quality preferences consistently', () => {
+    expect(mapSettingsQualityPreference('Lossless Preferred')).toBe('lossless-preferred');
+    expect(mapSettingsQualityPreference('Lossless (Demo)')).toBe('lossless-preferred');
+    expect(mapSettingsQualityPreference('Balanced (AAC/Opus)')).toBe('data-saving');
+    expect(mapSettingsQualityPreference('High Quality')).toBe('highest-available');
+    expect(mapSettingsQualityPreference('High Resolution (Demo)')).toBe('highest-available');
+    expect(mapSettingsQualityPreference(undefined)).toBe('highest-available');
+  });
+
+  it('ranks verified lossless above higher-claimed unverified sources', () => {
+    const ranked = rankCandidatesForQualityPreference(
+      [
+        makeCandidate({
+          id: 'unverified-hires',
+          quality: { isLossless: true, verifiedBySignature: false, sampleRateHz: 192000, bitDepth: 24 },
+        }),
+        makeCandidate({
+          id: 'verified-cd',
+          quality: { isLossless: true, verifiedBySignature: true, sampleRateHz: 44100, bitDepth: 16 },
+        }),
+      ],
+      'highest-available'
+    );
+    expect(ranked.map((c) => c.id)).toEqual(['verified-cd', 'unverified-hires']);
   });
 });

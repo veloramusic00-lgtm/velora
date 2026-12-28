@@ -1,3 +1,4 @@
+import type { AppSettings } from '../../types/velora';
 import type { AudioSourceCandidate } from '../sources/types/source.types';
 
 export type QualityPreferenceMode =
@@ -5,6 +6,22 @@ export type QualityPreferenceMode =
   | 'highest-available'
   | 'lossless-preferred'
   | 'data-saving';
+
+export function mapSettingsQualityPreference(
+  preference?: AppSettings['playback']['defaultQualityPreference']
+): QualityPreferenceMode {
+  switch (preference) {
+    case 'Lossless Preferred':
+    case 'Lossless (Demo)':
+      return 'lossless-preferred';
+    case 'Balanced (AAC/Opus)':
+      return 'data-saving';
+    case 'High Quality':
+    case 'High Resolution (Demo)':
+    default:
+      return 'highest-available';
+  }
+}
 
 export interface QualitySelectionResult {
   candidate: AudioSourceCandidate | null;
@@ -47,6 +64,29 @@ function qualityScore(candidate: AudioSourceCandidate): number {
 }
 
 /**
+ * Ranks eligible audio source candidates according to the requested quality preference.
+ * In `data-saving`, prefers lossy/lower-bitrate streams; otherwise prioritizes verified
+ * lossless sources first, then verified lossy, then bit depth / sample rate / bitrate.
+ */
+export function rankCandidatesForQualityPreference(
+  candidates: AudioSourceCandidate[],
+  preference: QualityPreferenceMode = 'highest-available'
+): AudioSourceCandidate[] {
+  const eligible = candidates.filter(isEligibleCandidate);
+  if (preference === 'data-saving') {
+    return [...eligible].sort((a, b) => {
+      const aLossless = isVerifiedLossless(a) ? 1 : 0;
+      const bLossless = isVerifiedLossless(b) ? 1 : 0;
+      if (aLossless !== bLossless) return aLossless - bLossless;
+      const aRate = a.quality?.bitrateKbps ?? Number.MAX_SAFE_INTEGER;
+      const bRate = b.quality?.bitrateKbps ?? Number.MAX_SAFE_INTEGER;
+      return aRate - bRate;
+    });
+  }
+  return [...eligible].sort((a, b) => qualityScore(b) - qualityScore(a));
+}
+
+/**
  * Selects the best eligible audio source candidate for the user's quality preference.
  * Never labels unverified remote sources as lossless, and reports explicitly when falling
  * back from a lossless-preferred request.
@@ -55,8 +95,8 @@ export function selectBestCandidateForQualityPreference(
   candidates: AudioSourceCandidate[],
   preference: QualityPreferenceMode
 ): QualitySelectionResult {
-  const eligible = candidates.filter(isEligibleCandidate);
-  if (eligible.length === 0) {
+  const ranked = rankCandidatesForQualityPreference(candidates, preference);
+  if (ranked.length === 0) {
     return {
       candidate: null,
       verifiedLossless: false,
@@ -65,28 +105,18 @@ export function selectBestCandidateForQualityPreference(
     };
   }
 
+  const best = ranked[0];
   if (preference === 'data-saving') {
-    const sortedByLowestBitrate = [...eligible].sort((a, b) => {
-      const aLossy = isVerifiedLossless(a) ? 1 : 0;
-      const bLossy = isVerifiedLossless(b) ? 1 : 0;
-      if (aLossy !== bLossy) return aLossy - bLossy;
-      const aRate = a.quality?.bitrateKbps ?? Number.MAX_SAFE_INTEGER;
-      const bRate = b.quality?.bitrateKbps ?? Number.MAX_SAFE_INTEGER;
-      return aRate - bRate;
-    });
-    const chosen = sortedByLowestBitrate[0];
     return {
-      candidate: chosen,
-      verifiedLossless: isVerifiedLossless(chosen),
+      candidate: best,
+      verifiedLossless: isVerifiedLossless(best),
       isFallback: false,
-      reason: chosen.quality?.bitrateKbps
-        ? `Selected lower-bitrate stream (${chosen.quality.bitrateKbps} kbps) for data saving.`
+      reason: best.quality?.bitrateKbps
+        ? `Selected lower-bitrate stream (${best.quality.bitrateKbps} kbps) for data saving.`
         : 'Selected available stream for data saving.',
     };
   }
 
-  const ranked = [...eligible].sort((a, b) => qualityScore(b) - qualityScore(a));
-  const best = ranked[0];
   const bestIsVerifiedLossless = isVerifiedLossless(best);
 
   if (preference === 'lossless-preferred' && !bestIsVerifiedLossless) {

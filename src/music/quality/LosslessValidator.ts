@@ -11,7 +11,8 @@ const LOSSLESS_FORMATS = new Set(['FLAC', 'WAV', 'AIFF', 'ALAC']);
 export function validateLosslessAudio(
   fileName: string,
   parsed: ParsedAudioHeaderMetadata,
-  headerBuffer?: ArrayBuffer
+  headerBuffer?: ArrayBuffer,
+  fileSizeBytes?: number
 ): LosslessValidationResult {
   const suspiciousReasons: string[] = [];
   let suspiciousUpsample = false;
@@ -67,6 +68,24 @@ export function validateLosslessAudio(
         );
       }
     }
+  }
+
+  // Catch implausibly low bitrate reported for full-size stereo CD-rate or higher lossless audio.
+  // Skip tiny header-only buffers (< 64 KiB) where size/duration division cannot yield real bitrate.
+  const hasRealFileSize = fileSizeBytes === undefined || fileSizeBytes >= 65_536;
+  if (
+    hasRealFileSize &&
+    LOSSLESS_FORMATS.has(fmt) &&
+    typeof parsed.bitrateKbps === 'number' &&
+    parsed.bitrateKbps > 0 &&
+    parsed.bitrateKbps < 200 &&
+    (parsed.sampleRateHz == null || parsed.sampleRateHz >= 44100) &&
+    (parsed.channels == null || parsed.channels >= 2)
+  ) {
+    suspiciousUpsample = true;
+    suspiciousReasons.push(
+      `Reported bitrate (${parsed.bitrateKbps} kbps) is implausibly low for genuine ${fmt} audio; source may be lossy or metadata may be inaccurate.`
+    );
   }
 
   const isVerifiedLosslessContainer =

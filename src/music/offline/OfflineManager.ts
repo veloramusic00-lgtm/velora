@@ -139,6 +139,21 @@ export class OfflineManager {
         throw createMusicError('AUDIO_ASSET_CORRUPTED', 'Downloaded audio file is empty (0 bytes).');
       }
 
+      const contentEncoding = (response.headers.get('content-encoding') ?? '').trim();
+      if (
+        !contentEncoding &&
+        totalBytes !== null &&
+        Number.isFinite(totalBytes) &&
+        totalBytes > 0 &&
+        blob.size !== totalBytes
+      ) {
+        throw createMusicError(
+          'AUDIO_ASSET_CORRUPTED',
+          `Downloaded audio file is incomplete (${blob.size} of ${totalBytes} bytes received).`,
+          { retryable: true }
+        );
+      }
+
       const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
       if (contentType.includes('text/html')) {
         throw createMusicError(

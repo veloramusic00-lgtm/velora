@@ -69,6 +69,17 @@ export function buildAudioDiagnosticSnapshot(params: {
       'Browser Web Audio mixes at 32-bit float and delegates hardware sample-rate control to the operating system mixer.'
     );
   }
+  if (
+    sampleRateHz !== null &&
+    outputSampleRateHz !== null &&
+    sampleRateHz > 0 &&
+    outputSampleRateHz > 0 &&
+    sampleRateHz !== outputSampleRateHz
+  ) {
+    transparencyNotes.push(
+      `Browser/OS output resampling detected: source is ${(sampleRateHz / 1000).toFixed(1).replace(/\.0$/, '')} kHz while output AudioContext runs at ${(outputSampleRateHz / 1000).toFixed(1).replace(/\.0$/, '')} kHz.`
+    );
+  }
   if (dspActive) {
     transparencyNotes.push(
       `Signal passes through active browser DSP stages (${[

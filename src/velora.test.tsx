@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
+import { DEFAULT_APP_SETTINGS } from './context/AppStateContext';
 import { TRACKS } from './data/catalog';
 import { normalizeBackendError } from './lib/supabase/errors';
 import { validateStorageImageFile } from './repositories/storage.repository';
@@ -20,6 +21,13 @@ describe('VELORA Core Application Verification', () => {
   });
 
   it('navigates from Onboarding to Home and filters discovery categories', async () => {
+    window.localStorage.setItem(
+      'velora_settings_v1',
+      JSON.stringify({
+        ...DEFAULT_APP_SETTINGS,
+        general: { ...DEFAULT_APP_SETTINGS.general, demoOfflineMode: true },
+      })
+    );
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: /Skip Intro/i }));
 

@@ -8,7 +8,7 @@ export class AudioQualityAnalyzer {
   public async analyzeFile(file: File): Promise<AudioQualityReport> {
     const { parsed, headerBuffer } = await detectAudioFormatAndHeader(file);
     const { tags, bitrateMode } = extractEmbeddedTagsFromBuffer(headerBuffer);
-    const losslessCheck = validateLosslessAudio(file.name, parsed, headerBuffer);
+    const losslessCheck = validateLosslessAudio(file.name, parsed, headerBuffer, file.size);
 
     const effectiveBitrateMode =
       bitrateMode !== 'unknown'

@@ -57,6 +57,7 @@ import type { OfflineStoredAssetRecord } from '../music/offline/OfflineDatabase'
 import { offlineManager } from '../music/offline/OfflineManager';
 import type { QualityVersionOption } from '../music/quality/Quality.types';
 import { audioQualityAnalyzer } from '../music/quality/AudioQualityAnalyzer';
+import { mapSettingsQualityPreference } from '../music/quality/qualitySelection';
 import { defaultAcquisitionManager } from '../music/sources/services/AcquisitionManager';
 import {
   audioSourceResolver,
@@ -1763,8 +1764,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           const refreshed = refreshedOutcome?.candidate;
           const refreshedCandidates =
             refreshed?.streamUrl && !attempted.has(refreshed.streamUrl) ? [refreshed] : [];
+          const qualityPreference = mapSettingsQualityPreference(
+            settings.playback.defaultQualityPreference
+          );
           return audioSourceResolver
-            .findAlternativeSources(track, attempted)
+            .findAlternativeSources(track, attempted, undefined, qualityPreference)
             .then((alternatives) => [...refreshedCandidates, ...alternatives]);
         })
         .then(async (candidates) => {

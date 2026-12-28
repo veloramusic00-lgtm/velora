@@ -26,6 +26,10 @@ import {
 } from '../../metadata/utils/metadataNormalizer';
 import { validateIsrc } from '../../metadata/utils/metadataValidator';
 import { getSearchTelemetrySnapshot } from '../../search/SearchTelemetry';
+import {
+  rankCandidatesForQualityPreference,
+  type QualityPreferenceMode,
+} from '../../quality/qualitySelection';
 
 export interface ResolvedSourceOutcome {
   candidate: AudioSourceCandidate | null;
@@ -446,7 +450,8 @@ export class AudioSourceResolver {
   public async findAlternativeSources(
     track: Track,
     excludedUrls: ReadonlySet<string>,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    qualityPreference: QualityPreferenceMode = 'highest-available'
   ): Promise<AudioSourceCandidate[]> {
     if (signal?.aborted) {
       throw new DOMException('Source resolution cancelled', 'AbortError');
@@ -494,28 +499,29 @@ export class AudioSourceResolver {
       result.status === 'fulfilled' ? result.value : []
     );
 
-    return candidates
-      .filter(
-        (candidate) =>
-          candidate.available &&
-          candidate.streamUrl &&
-          !excludedUrls.has(candidate.streamUrl) &&
-          isSafeAudioUrl(candidate.streamUrl) &&
-          matchesTrackIdentity(track, candidate)
-      )
-      .sort((a, b) => {
-        const aVerified = a.quality?.verifiedBySignature === true ? 1 : 0;
-        const bVerified = b.quality?.verifiedBySignature === true ? 1 : 0;
-        const aLossless = aVerified && a.quality?.isLossless === true ? 1 : 0;
-        const bLossless = bVerified && b.quality?.isLossless === true ? 1 : 0;
-        return (
-          bLossless - aLossless ||
-          bVerified - aVerified ||
-          (providerPriority.get(a.providerId) ?? Number.MAX_SAFE_INTEGER) -
-            (providerPriority.get(b.providerId) ?? Number.MAX_SAFE_INTEGER) ||
-          a.providerId.localeCompare(b.providerId)
-        );
-      });
+    const filtered = candidates.filter(
+      (candidate) =>
+        candidate.available &&
+        candidate.streamUrl &&
+        !excludedUrls.has(candidate.streamUrl) &&
+        isSafeAudioUrl(candidate.streamUrl) &&
+        matchesTrackIdentity(track, candidate)
+    );
+
+    const ranked = rankCandidatesForQualityPreference(filtered, qualityPreference);
+    const rankedOrder = new Map(ranked.map((candidate, index) => [candidate, index]));
+
+    return ranked.sort((a, b) => {
+      const rankDiff =
+        (rankedOrder.get(a) ?? Number.MAX_SAFE_INTEGER) -
+        (rankedOrder.get(b) ?? Number.MAX_SAFE_INTEGER);
+      if (rankDiff !== 0) return rankDiff;
+      return (
+        (providerPriority.get(a.providerId) ?? Number.MAX_SAFE_INTEGER) -
+          (providerPriority.get(b.providerId) ?? Number.MAX_SAFE_INTEGER) ||
+        a.providerId.localeCompare(b.providerId)
+      );
+    });
   }
 }
 

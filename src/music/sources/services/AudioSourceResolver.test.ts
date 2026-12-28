@@ -119,4 +119,34 @@ describe('AudioSourceResolver failover candidates', () => {
 
     expect(alternatives.map(({ id }) => id)).toEqual(['verified-lossless', 'reported']);
   });
+
+  it('respects data-saving preference during failover ranking', async () => {
+    const source = provider([
+      candidate({
+        id: 'verified-lossless',
+        streamUrl: 'https://fallback.example/lossless',
+        quality: { verifiedBySignature: true, isLossless: true, bitrateKbps: 900 },
+      }),
+      candidate({
+        id: 'aac-128',
+        streamUrl: 'https://fallback.example/aac-128',
+        quality: { verifiedBySignature: true, isLossless: false, bitrateKbps: 128 },
+      }),
+      candidate({
+        id: 'mp3-320',
+        streamUrl: 'https://fallback.example/mp3-320',
+        quality: { verifiedBySignature: true, isLossless: false, bitrateKbps: 320 },
+      }),
+    ]);
+    const resolver = new AudioSourceResolver([source], [source]);
+
+    const alternatives = await resolver.findAlternativeSources(
+      track(),
+      new Set(),
+      undefined,
+      'data-saving'
+    );
+
+    expect(alternatives.map(({ id }) => id)).toEqual(['aac-128', 'mp3-320', 'verified-lossless']);
+  });
 });
