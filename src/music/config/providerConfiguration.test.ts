@@ -63,5 +63,15 @@ describe('VELORA centralized provider configuration', () => {
     expect(formatProviderStatusLabel({ state: 'connected', credentialRequired: false })).toBe('Metadata Working');
     expect(formatProviderStatusLabel({ state: 'connected', credentialRequired: true })).toBe('Connected');
     expect(formatProviderStatusLabel({ state: 'authenticated', credentialRequired: true })).toBe('Authenticated');
+    expect(formatProviderStatusLabel({ state: 'degraded', credentialRequired: false })).toBe('Degraded');
+    expect(formatProviderStatusLabel({ state: 'not-tested', credentialRequired: false })).toBe('Not Tested');
+    expect(formatProviderStatusLabel({ state: 'config-error', credentialRequired: true })).toBe('Configuration Error');
+    expect(formatProviderStatusLabel({ state: 'infrastructure-error', credentialRequired: true })).toBe('Infrastructure Error');
+  });
+
+  it('populates explicit capabilities for every provider definition', () => {
+    for (const provider of providerDefinitions) {
+      expect(provider.capabilities && provider.capabilities.length > 0).toBe(true);
+    }
   });
 });

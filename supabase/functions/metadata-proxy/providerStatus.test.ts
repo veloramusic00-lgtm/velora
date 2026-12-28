@@ -114,4 +114,17 @@ describe('collectProviderStatuses', () => {
     expect(await checkWith(async () => new Response('down', { status: 503 }))).toBe('unavailable');
     expect(await checkWith(async () => { throw new Error('timeout'); })).toBe('unavailable');
   });
+
+  it('supports single-provider filtering and stamps checkedAtIso / lastSuccessAtIso', async () => {
+    const statuses = await collectProviderStatuses({
+      getEnv: makeEnv({ SPOTIFY_CLIENT_ID: 'sp-id', SPOTIFY_CLIENT_SECRET: 'sp-secret' }),
+      providerId: 'spotify',
+      fetchFn: async () => new Response(JSON.stringify({ access_token: 'tok' }), { status: 200 }),
+    });
+    expect(statuses.length).toBe(1);
+    expect(statuses[0].id).toBe('spotify');
+    expect(statuses[0].state).toBe('authenticated');
+    expect(statuses[0].checkedAtIso).toBeTruthy();
+    expect(statuses[0].lastSuccessAtIso).toBe(statuses[0].checkedAtIso);
+  });
 });

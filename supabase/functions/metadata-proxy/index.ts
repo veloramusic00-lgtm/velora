@@ -155,6 +155,7 @@ serve(async (req: Request) => {
   try {
     const body = (await req.json()) as {
       action?: 'provider_status';
+      providerId?: string;
       provider?:
         | 'musicbrainz'
         | 'acoustid'
@@ -178,11 +179,16 @@ serve(async (req: Request) => {
     };
 
     if (body.action === 'provider_status') {
+      const requestedId =
+        typeof body.providerId === 'string' && /^[a-z0-9-]+$/i.test(body.providerId.trim())
+          ? body.providerId.trim().toLowerCase()
+          : undefined;
       const providers = await collectProviderStatuses({
         getEnv: (name) => Deno.env.get(name),
         authHeader: req.headers.get('authorization'),
+        ...(requestedId ? { providerId: requestedId } : {}),
       });
-      return jsonResponse(req, { providers });
+      return jsonResponse(req, { providers, checkedAtIso: new Date().toISOString() });
     }
 
     if (body.provider === 'musicbrainz') {

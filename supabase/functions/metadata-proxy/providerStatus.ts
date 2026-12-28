@@ -33,12 +33,15 @@ export interface ProviderStatusEntry {
   configuredVariables: string[];
   authType: ProviderAuthType;
   registrationUrl?: string;
+  checkedAtIso?: string;
+  lastSuccessAtIso?: string | null;
 }
 
 export interface ProviderStatusOptions {
   getEnv: (name: string) => string | undefined;
   fetchFn?: typeof fetch;
   authHeader?: string | null;
+  providerId?: string;
 }
 
 function entry(
@@ -116,8 +119,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export async function collectProviderStatuses(
   options: ProviderStatusOptions
 ): Promise<ProviderStatusEntry[]> {
-  const { getEnv, authHeader } = options;
+  const { getEnv, authHeader, providerId } = options;
   const fetchFn = options.fetchFn ?? fetch;
+  const checkedAtIso = new Date().toISOString();
+  const finalize = (items: ProviderStatusEntry[]): ProviderStatusEntry[] => {
+    const filtered = providerId ? items.filter((item) => item.id === providerId) : items;
+    return filtered.map((item) => ({
+      ...item,
+      checkedAtIso,
+      lastSuccessAtIso:
+        item.state === 'connected' || item.state === 'authenticated' ? checkedAtIso : null,
+    }));
+  };
 
   const publicCheck = async (
     id: string,
@@ -707,5 +720,5 @@ export async function collectProviderStatuses(
     }
   }
 
-  return [...publicStatuses, ...secretStatus];
+  return finalize([...publicStatuses, ...secretStatus]);
 }

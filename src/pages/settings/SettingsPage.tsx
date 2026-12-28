@@ -10,8 +10,9 @@ import { useAuthContext } from '../../context/AuthContext';
 import { usePlayer } from '../../context/PlayerContext';
 import { useTheme } from '../../context/ThemeContext';
 import {
-  getProviderConnectionStatuses,
+  getProviderHealthSnapshot,
   formatProviderStatusLabel,
+  testSingleProviderConnection,
   type ProviderConfigurationStatus,
 } from '../../music/config/providerConfiguration';
 import { addonManager } from '../../music/addons/addonManager';
@@ -45,6 +46,8 @@ export function SettingsPage() {
   const [confirmClearType, setConfirmClearType] = useState<'history' | 'search' | null>(null);
   const [providerStatuses, setProviderStatuses] = useState<ProviderConfigurationStatus[]>([]);
   const [providerStatusLoading, setProviderStatusLoading] = useState(false);
+  const [providerInfraError, setProviderInfraError] = useState<string | null>(null);
+  const [testingProviderIds, setTestingProviderIds] = useState<Set<string>>(() => new Set());
   const [addons, setAddons] = useState(() => addonManager.listAddons());
   const telemetrySummary = activeCat === 'Provider Connections' ? getSearchTelemetrySummary() : null;
 
@@ -52,9 +55,12 @@ export function SettingsPage() {
     if (activeCat !== 'Provider Connections') return;
     const controller = new AbortController();
     setProviderStatusLoading(true);
-    void getProviderConnectionStatuses(controller.signal)
-      .then((statuses) => {
-        if (!controller.signal.aborted) setProviderStatuses(statuses);
+    void getProviderHealthSnapshot({ signal: controller.signal })
+      .then((snapshot) => {
+        if (!controller.signal.aborted) {
+          setProviderStatuses(snapshot.providers);
+          setProviderInfraError(snapshot.infrastructureError);
+        }
       })
       .finally(() => {
         if (!controller.signal.aborted) setProviderStatusLoading(false);
@@ -66,9 +72,30 @@ export function SettingsPage() {
     const controller = new AbortController();
     setProviderStatusLoading(true);
     try {
-      setProviderStatuses(await getProviderConnectionStatuses(controller.signal));
+      const snapshot = await getProviderHealthSnapshot({ signal: controller.signal, forceRefresh: true });
+      setProviderStatuses(snapshot.providers);
+      setProviderInfraError(snapshot.infrastructureError);
     } finally {
       setProviderStatusLoading(false);
+    }
+  };
+
+  const testProvider = async (providerId: string) => {
+    setTestingProviderIds((prev) => new Set(prev).add(providerId));
+    try {
+      const result = await testSingleProviderConnection(providerId);
+      if (result.infrastructureError) setProviderInfraError(result.infrastructureError);
+      if (result.status) {
+        setProviderStatuses((prev) =>
+          prev.map((item) => (item.id === providerId ? result.status! : item))
+        );
+      }
+    } finally {
+      setTestingProviderIds((prev) => {
+        const next = new Set(prev);
+        next.delete(providerId);
+        return next;
+      });
     }
   };
 
@@ -455,9 +482,26 @@ export function SettingsPage() {
                 disabled={providerStatusLoading}
                 onClick={() => void refreshProviderStatuses()}
               >
-                {providerStatusLoading ? 'Checking…' : 'Refresh Status'}
+                {providerStatusLoading ? 'Checking…' : 'Refresh All'}
               </button>
             </div>
+
+            {providerInfraError && (
+              <div
+                role="alert"
+                className="v-card"
+                style={{
+                  padding: 12,
+                  borderColor: 'var(--v-error)',
+                  fontSize: 12.5,
+                  color: 'var(--v-text-primary)',
+                  lineHeight: 1.45,
+                }}
+              >
+                <strong style={{ color: 'var(--v-error)' }}>Infrastructure Error: </strong>
+                {providerInfraError}
+              </div>
+            )}
 
             {providerStatuses.length === 0 ? (
               <p style={{ fontSize: 13, color: 'var(--v-text-secondary)' }}>
@@ -467,48 +511,82 @@ export function SettingsPage() {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 10 }}>
                 {providerStatuses.map((provider) => {
                   const statusLabel = formatProviderStatusLabel(provider);
+                  const isTesting = testingProviderIds.has(provider.id);
                   const color =
                     statusLabel === 'Connected' ||
+                    statusLabel === 'Operational' ||
                     statusLabel === 'Authenticated' ||
                     statusLabel === 'Metadata Working' ||
                     statusLabel === 'Playback Working'
                       ? 'var(--v-success)'
                       : statusLabel === 'Not Configured' ||
                           statusLabel === 'Configured' ||
+                          statusLabel === 'Not Tested' ||
                           statusLabel === 'Checking…' ||
                           statusLabel === 'Public (Unverified)' ||
-                          statusLabel === 'Rate Limited'
+                          statusLabel === 'Rate Limited' ||
+                          statusLabel === 'Degraded'
                         ? 'var(--v-warning)'
                         : 'var(--v-error)';
                   return (
-                    <div key={provider.id} className="v-card" style={{ padding: 14 }}>
+                    <div key={provider.id} className="v-card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 6 }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                         <strong style={{ fontSize: 14 }}>{provider.name}</strong>
-                        <span className="v-badge" style={{ color, borderColor: color, textTransform: 'capitalize' }}>
-                          {statusLabel}
+                        <span className="v-badge" style={{ color, borderColor: color }}>
+                          {isTesting ? 'Checking…' : statusLabel}
                         </span>
                       </div>
-                      <p style={{ margin: '8px 0', fontSize: 12, color: 'var(--v-text-secondary)', lineHeight: 1.45 }}>
+                      {provider.capabilities && provider.capabilities.length > 0 && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                          {provider.capabilities.map((cap) => (
+                            <span key={cap} className="v-badge" style={{ fontSize: 10 }}>
+                              {cap}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <p style={{ margin: '4px 0', fontSize: 12, color: 'var(--v-text-secondary)', lineHeight: 1.45 }}>
                         {provider.message}
                       </p>
-                      {provider.credentialRequired && provider.configuredVariables.length > 0 && (
-                        <p style={{ margin: '0 0 8px', fontSize: 11, color: 'var(--v-text-secondary)' }}>
+                      {!provider.credentialRequired ? (
+                        <p style={{ margin: 0, fontSize: 11, color: 'var(--v-text-muted)' }}>
+                          No private credentials required.
+                        </p>
+                      ) : provider.configuredVariables.length > 0 ? (
+                        <p style={{ margin: 0, fontSize: 11, color: 'var(--v-text-secondary)' }}>
                           Variables: {provider.configuredVariables.join(', ')}
                         </p>
+                      ) : null}
+                      {(provider.checkedAtIso || provider.lastSuccessAtIso) && (
+                        <p style={{ margin: 0, fontSize: 10.5, color: 'var(--v-text-muted)' }}>
+                          {provider.checkedAtIso ? `Checked: ${new Date(provider.checkedAtIso).toLocaleTimeString()}` : ''}
+                          {provider.lastSuccessAtIso ? ` • Last OK: ${new Date(provider.lastSuccessAtIso).toLocaleTimeString()}` : ''}
+                        </p>
                       )}
-                      {provider.registrationUrl &&
-                        (provider.state === 'missing' ||
-                          provider.state === 'invalid' ||
-                          provider.state === 'configured') && (
-                        <a
-                          href={provider.registrationUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          style={{ fontSize: 12, color: 'var(--v-accent)' }}
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="v-btn v-btn--secondary"
+                          style={{ minHeight: 28, padding: '0 10px', fontSize: 11.5 }}
+                          disabled={isTesting}
+                          onClick={() => void testProvider(provider.id)}
                         >
-                          Credential registration
-                        </a>
-                      )}
+                          {isTesting ? 'Testing…' : 'Test Connection'}
+                        </button>
+                        {provider.registrationUrl &&
+                          (provider.state === 'missing' ||
+                            provider.state === 'invalid' ||
+                            provider.state === 'configured') && (
+                          <a
+                            href={provider.registrationUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{ fontSize: 12, color: 'var(--v-accent)' }}
+                          >
+                            Credential registration
+                          </a>
+                        )}
+                      </div>
                     </div>
                   );
                 })}
