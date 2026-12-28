@@ -2,8 +2,9 @@ import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createTheAudioDBProxy } from './theaudiodb.ts';
 import { searchJamendoTracks } from './jamendo.ts';
 import { collectProviderStatuses } from './providerStatus.ts';
+import { createRateLimiter, getRateLimitClientKey } from '../_shared/rateLimit.ts';
 
-const ALLOWED_ORIGINS = new Set([
+const DEFAULT_ALLOWED_ORIGINS = [
   'https://velora.veloramusic00.workers.dev',
   'http://localhost:5173',
   'http://127.0.0.1:5173',
@@ -11,17 +12,39 @@ const ALLOWED_ORIGINS = new Set([
   'http://127.0.0.1:4173',
   'capacitor://localhost',
   'https://localhost',
-]);
+];
 
-function getCorsHeaders(req: Request): Record<string, string> {
-  const origin = req.headers.get('origin') ?? '';
-  const allowOrigin = ALLOWED_ORIGINS.has(origin) ? origin : 'https://velora.veloramusic00.workers.dev';
-  return {
-    'Access-Control-Allow-Origin': allowOrigin,
+const metadataLimiter = createRateLimiter({ maxRequests: 60, windowMs: 60_000 });
+
+function getAllowedOrigins(): Set<string> {
+  const allowed = new Set(DEFAULT_ALLOWED_ORIGINS);
+  const extra = Deno.env.get('ALLOWED_ORIGINS') ?? '';
+  for (const raw of extra.split(',')) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:' || parsed.protocol === 'capacitor:') {
+        allowed.add(parsed.origin);
+      }
+    } catch {
+      // Ignore malformed origin entries
+    }
+  }
+  return allowed;
+}
+
+function getCorsHeaders(req: Request, allowedOrigins = getAllowedOrigins()): Record<string, string> {
+  const origin = req.headers.get('origin');
+  const baseHeaders: Record<string, string> = {
     'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
     Vary: 'Origin',
   };
+  if (origin && allowedOrigins.has(origin)) {
+    return { ...baseHeaders, 'Access-Control-Allow-Origin': origin };
+  }
+  return baseHeaders;
 }
 
 const MB_USER_AGENT = 'VELORA/1.0 (https://velora.audio)';
@@ -82,10 +105,11 @@ function jsonResponse(req: Request, payload: unknown, status = 200): Response {
 }
 
 serve(async (req: Request) => {
+  const allowedOrigins = getAllowedOrigins();
   const origin = req.headers.get('origin');
-  const corsHeaders = getCorsHeaders(req);
+  const corsHeaders = getCorsHeaders(req, allowedOrigins);
 
-  if (origin && !ALLOWED_ORIGINS.has(origin)) {
+  if (origin && !allowedOrigins.has(origin)) {
     return jsonResponse(req, { error: 'Origin not allowed' }, 403);
   }
 
@@ -95,6 +119,19 @@ serve(async (req: Request) => {
 
   if (req.method !== 'POST') {
     return jsonResponse(req, { error: 'Method not allowed' }, 405);
+  }
+
+  const rl = metadataLimiter.check(getRateLimitClientKey(req));
+  if (!rl.allowed) {
+    return new Response(JSON.stringify({ error: 'Rate limit exceeded' }), {
+      status: 429,
+      headers: {
+        ...corsHeaders,
+        'Content-Type': 'application/json',
+        'Retry-After': String(rl.retryAfterSec),
+        'Cache-Control': 'no-store',
+      },
+    });
   }
 
   try {

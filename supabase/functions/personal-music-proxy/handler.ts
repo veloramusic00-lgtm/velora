@@ -1,3 +1,4 @@
+import { createRateLimiter, getRateLimitClientKey } from '../_shared/rateLimit.ts';
 import {
   buildAllowedOrigins,
   decryptPersonalCredentials,
@@ -67,6 +68,8 @@ export interface PersonalMusicProxyOptions {
   getEnv: (name: string) => string | undefined;
   fetchFn?: typeof fetch;
   nowMs?: () => number;
+  maxPostRequestsPerMin?: number;
+  maxStreamRequestsPerMin?: number;
 }
 
 function json(
@@ -178,6 +181,14 @@ function combineSignals(reqSignal: AbortSignal | undefined, timeoutMs: number): 
 export function createPersonalMusicProxyHandler(options: PersonalMusicProxyOptions) {
   const fetchFn = options.fetchFn ?? fetch;
   const nowMs = options.nowMs ?? Date.now;
+  const postLimiter = createRateLimiter({
+    maxRequests: options.maxPostRequestsPerMin ?? 60,
+    windowMs: 60_000,
+  });
+  const streamLimiter = createRateLimiter({
+    maxRequests: options.maxStreamRequestsPerMin ?? 120,
+    windowMs: 60_000,
+  });
 
   function getEncryptionSecret(): string | null {
     const key =
@@ -303,6 +314,15 @@ export function createPersonalMusicProxyHandler(options: PersonalMusicProxyOptio
       const user = await options.store.authenticateBearer(bearer);
       if (!user) {
         return json(headers, { error: 'Invalid or expired user session.' }, 401);
+      }
+
+      const rl = postLimiter.check(getRateLimitClientKey(req, user.id), nowMs());
+      if (!rl.allowed) {
+        return json(
+          { ...headers, 'Retry-After': String(rl.retryAfterSec) },
+          { error: 'Rate limit exceeded. Please try again shortly.' },
+          429
+        );
       }
 
       let body: Record<string, unknown>;
@@ -678,6 +698,15 @@ export function createPersonalMusicProxyHandler(options: PersonalMusicProxyOptio
       if (!user) {
         return json(headers, { error: 'Invalid or expired user session.' }, 401);
       }
+
+      const rl = postLimiter.check(getRateLimitClientKey(req, user.id), nowMs());
+      if (!rl.allowed) {
+        return json(
+          { ...headers, 'Retry-After': String(rl.retryAfterSec) },
+          { error: 'Rate limit exceeded. Please try again shortly.' },
+          429
+        );
+      }
       if (!isValidPersonalProvider(queryProvider)) {
         return json(headers, { error: 'Unsupported personal music provider.' }, 400);
       }
@@ -689,6 +718,15 @@ export function createPersonalMusicProxyHandler(options: PersonalMusicProxyOptio
       provider = queryProvider;
       trackId = validTrackId;
       connectionId = queryConnectionId;
+    }
+
+    const streamRl = streamLimiter.check(getRateLimitClientKey(req, userId), nowMs());
+    if (!streamRl.allowed) {
+      return json(
+        { ...headers, 'Retry-After': String(streamRl.retryAfterSec) },
+        { error: 'Stream request rate limit exceeded.' },
+        429
+      );
     }
 
     const resolvedConn = await resolveOwnedConnection(userId, provider, connectionId, headers);
