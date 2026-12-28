@@ -635,7 +635,7 @@ export async function collectProviderStatuses(
   // Public APIs (including live Cover Art Archive check)
   const publicStatuses = await Promise.all([
     publicCheck('musicbrainz', 'MusicBrainz', 'https://musicbrainz.org/ws/2/recording/?query=recording%3Avelora&limit=1&fmt=json', 'https://musicbrainz.org/doc/MusicBrainz_API'),
-    publicCheck('coverartarchive', 'Cover Art Archive', 'https://coverartarchive.org/release/f5093c06-23e3-404f-aeaa-40f72885ee1c', 'https://musicbrainz.org/doc/Cover_Art_Archive/API'),
+    publicCheck('coverartarchive', 'Cover Art Archive', 'https://coverartarchive.org/', 'https://musicbrainz.org/doc/Cover_Art_Archive/API'),
     publicCheck('deezer', 'Deezer', 'https://api.deezer.com/search?q=velora&limit=1', 'https://developers.deezer.com/api'),
     publicCheck('lrclib', 'LRCLIB', 'https://lrclib.net/api/search?q=velora&limit=1', 'https://lrclib.net/docs'),
     publicCheck('audius', 'Audius', 'https://api.audius.co/v1/tracks/search?query=velora&limit=1&app_name=VELORA', 'https://docs.audius.org/developers/api'),
