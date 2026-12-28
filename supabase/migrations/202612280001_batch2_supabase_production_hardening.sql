@@ -2,21 +2,10 @@
 -- Non-destructive additive migration. Do not apply automatically without review.
 
 -- 1. Covering indexes for frequent music/user/provider lookups
+-- (Reuses existing idx_audio_assets_track_id, idx_tracks_isrc, and idx_tracks_mb_rec_unique)
 CREATE INDEX IF NOT EXISTS idx_audio_assets_owner_status
   ON public.audio_assets(owner_user_id, availability_status)
   WHERE owner_user_id IS NOT NULL;
-
-CREATE INDEX IF NOT EXISTS idx_audio_assets_track_id
-  ON public.audio_assets(track_id)
-  WHERE track_id IS NOT NULL;
-
-CREATE INDEX IF NOT EXISTS idx_tracks_isrc_lookup
-  ON public.tracks(isrc)
-  WHERE isrc IS NOT NULL;
-
-CREATE INDEX IF NOT EXISTS idx_tracks_mb_recording_id
-  ON public.tracks(musicbrainz_recording_id)
-  WHERE musicbrainz_recording_id IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_nexus_provider_accounts_owner_status
   ON public.nexus_provider_accounts(user_id, provider_key, status);
