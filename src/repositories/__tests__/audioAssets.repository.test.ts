@@ -24,8 +24,10 @@ vi.mock('../../lib/supabase', () => ({
 }));
 
 import {
+  createSignedAudioUrl,
   deletePrivateUserAudioAsset,
   fetchPrivateUserAudioTracks,
+  isOwnedPrivateStoragePath,
   validateUserAudioUpload,
 } from '../audioAssets.repository';
 
@@ -186,5 +188,21 @@ describe('private audio library hydration', () => {
     expect(calls).toContainEqual(['eq', 'owner_user_id', 'owner-1']);
     expect(mocks.storageFrom).toHaveBeenCalledWith('user-audio');
     expect(mocks.remove).toHaveBeenCalledWith(['owner-1/private.flac']);
+  });
+
+  it('validates private audio storage bucket, path traversal, and owner prefix', async () => {
+    expect(isOwnedPrivateStoragePath('user-1/track.flac', 'user-1')).toBe(true);
+    expect(isOwnedPrivateStoragePath('user-2/track.flac', 'user-1')).toBe(false);
+    expect(isOwnedPrivateStoragePath('user-1/../user-2/track.flac', 'user-1')).toBe(false);
+
+    await expect(
+      createSignedAudioUrl('user-1/track.flac', 'avatars', 300, 'user-1')
+    ).rejects.toThrow(/bucket/i);
+    await expect(
+      createSignedAudioUrl('user-1/../user-2/track.flac', 'user-audio', 300, 'user-1')
+    ).rejects.toThrow(/path/i);
+    await expect(
+      createSignedAudioUrl('user-2/track.flac', 'user-audio', 300, 'user-1')
+    ).rejects.toThrow(/owner/i);
   });
 });

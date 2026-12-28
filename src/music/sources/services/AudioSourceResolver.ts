@@ -223,8 +223,11 @@ export class AudioSourceResolver {
     // 2. Registered providers (Local -> Supabase private signed URL -> Authorized open external)
     for (const provider of this.providers) {
       const registration = nexusProviderRegistry.list().find((item) => item.provider.id === provider.id);
+      const providerAccounts = activeAccounts.filter((account) => account.providerId === provider.id);
+      if ('setActiveConnectionAvailable' in provider && typeof provider.setActiveConnectionAvailable === 'function') {
+        provider.setActiveConnectionAvailable(providerAccounts.length > 0);
+      }
       if (registration && provider.id !== 'supabase-storage') {
-        const providerAccounts = activeAccounts.filter((account) => account.providerId === provider.id);
         const eligibility = nexusProviderRegistry.isEligible(provider.id, {
           operation: 'full-playback',
           authorizedAccountIds: providerAccounts.map((account) => account.accountId),
@@ -257,6 +260,18 @@ export class AudioSourceResolver {
         }
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') throw err;
+        if (
+          typeof err === 'object' &&
+          err !== null &&
+          'code' in err &&
+          err.code === 'AUDIO_SOURCE_UNAUTHORIZED'
+        ) {
+          return {
+            candidate: null,
+            checkedProviders: checked,
+            error: err as MusicInfrastructureError,
+          };
+        }
         const detail =
           err instanceof Error
             ? err.message

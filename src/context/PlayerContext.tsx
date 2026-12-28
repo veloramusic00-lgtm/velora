@@ -1632,7 +1632,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
                 : hydratedTrack.artworkUrl,
               streamUrl: candidate.streamUrl,
               durationSec: hydratedTrack.durationSec,
-              mimeType: undefined,
+              mimeType: candidate.mimeType,
+              ...(candidate.requestHeaders ? { requestHeaders: candidate.requestHeaders } : {}),
             }, {
               positionSec: startSec,
               autoplay,
@@ -1671,6 +1672,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
                       : upcoming.artworkUrl,
                     streamUrl: outcome.candidate.streamUrl,
                     durationSec: upcoming.durationSec,
+                    mimeType: outcome.candidate.mimeType,
+                    ...(outcome.candidate.requestHeaders
+                      ? { requestHeaders: outcome.candidate.requestHeaders }
+                      : {}),
                   };
                 })
               ).then((nativeQueue) => {

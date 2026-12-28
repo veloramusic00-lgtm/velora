@@ -87,6 +87,7 @@ export interface NativeTrackPayload {
   streamUrl: string;
   durationSec?: number;
   mimeType?: string;
+  requestHeaders?: Record<string, string>;
 }
 
 export interface NativeSourceQuality {

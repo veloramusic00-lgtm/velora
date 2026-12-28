@@ -24,14 +24,20 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.datasource.DataSource;
+import androidx.media3.datasource.DefaultDataSource;
+import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.datasource.ResolvingDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.session.MediaSession;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -56,6 +62,7 @@ public class VeloraPlaybackManager {
     private MediaSession mediaSession;
     private final List<VeloraTrack> queue = new ArrayList<>();
     private final Map<String, VeloraTrack> tracksById = new HashMap<>();
+    private final Map<String, Map<String, String>> requestHeadersByUri = new ConcurrentHashMap<>();
     private final List<StateListener> listeners = new CopyOnWriteArrayList<>();
     private AudioManager audioManager;
     private AudioDeviceCallback audioDeviceCallback;
@@ -95,7 +102,22 @@ public class VeloraPlaybackManager {
                 .setContentType(C.CONTENT_TYPE_MUSIC)
                 .build();
 
+        DefaultHttpDataSource.Factory httpDataSourceFactory = new DefaultHttpDataSource.Factory()
+                .setUserAgent("VELORA-Android/1.0")
+                .setConnectTimeoutMs(15_000)
+                .setReadTimeoutMs(30_000)
+                .setAllowCrossProtocolRedirects(false);
+        DataSource.Factory upstreamFactory = new DefaultDataSource.Factory(appContext, httpDataSourceFactory);
+        DataSource.Factory resolvingFactory = new ResolvingDataSource.Factory(upstreamFactory, dataSpec -> {
+            Map<String, String> headers = requestHeadersByUri.get(dataSpec.uri.toString());
+            if (headers == null || headers.isEmpty()) {
+                return dataSpec;
+            }
+            return dataSpec.withAdditionalHeaders(headers);
+        });
+
         player = new ExoPlayer.Builder(appContext)
+                .setMediaSourceFactory(new DefaultMediaSourceFactory(resolvingFactory))
                 .setAudioAttributes(audioAttributes, true)
                 .setHandleAudioBecomingNoisy(true)
                 .build();
@@ -305,6 +327,9 @@ public class VeloraPlaybackManager {
             if (!isValidTrack(track) || tracksById.containsKey(track.id)) continue;
             queue.add(track);
             tracksById.put(track.id, track);
+            if (track.streamUrl != null && !track.requestHeaders.isEmpty()) {
+                requestHeadersByUri.put(track.streamUrl, track.requestHeaders);
+            }
             additions.add(buildMediaItem(track));
         }
         if (!additions.isEmpty()) {
@@ -331,6 +356,7 @@ public class VeloraPlaybackManager {
         synchronized (this) {
             queue.clear();
             tracksById.clear();
+            requestHeadersByUri.clear();
             clearPlaybackError();
             clearSourceQuality();
         }
@@ -445,8 +471,14 @@ public class VeloraPlaybackManager {
     private void initializeTracks(List<VeloraTrack> tracks) {
         queue.clear();
         tracksById.clear();
+        requestHeadersByUri.clear();
         queue.addAll(tracks);
-        for (VeloraTrack track : tracks) tracksById.put(track.id, track);
+        for (VeloraTrack track : tracks) {
+            tracksById.put(track.id, track);
+            if (track.streamUrl != null && !track.requestHeaders.isEmpty()) {
+                requestHeadersByUri.put(track.streamUrl, track.requestHeaders);
+            }
+        }
     }
 
     private boolean isValidStreamUrl(String streamUrl) {
@@ -454,11 +486,20 @@ public class VeloraPlaybackManager {
         try {
             Uri uri = Uri.parse(streamUrl);
             String scheme = uri.getScheme();
-            if ("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme)) {
-                return uri.getHost() != null && !uri.getHost().isEmpty();
+            if ("file".equalsIgnoreCase(scheme) || "content".equalsIgnoreCase(scheme)) {
+                return uri.getPath() != null && !uri.getPath().trim().isEmpty();
             }
-            return ("file".equalsIgnoreCase(scheme) || "content".equalsIgnoreCase(scheme)) &&
-                    uri.getPath() != null && !uri.getPath().isEmpty();
+            String host = uri.getHost();
+            if (host == null || host.trim().isEmpty()) return false;
+            if (uri.getUserInfo() != null && !uri.getUserInfo().isEmpty()) return false;
+            if ("https".equalsIgnoreCase(scheme)) return true;
+            if ("http".equalsIgnoreCase(scheme)) {
+                String normalizedHost = host.toLowerCase();
+                return "localhost".equals(normalizedHost)
+                        || "127.0.0.1".equals(normalizedHost)
+                        || "10.0.2.2".equals(normalizedHost);
+            }
+            return false;
         } catch (IllegalArgumentException ignored) {
             return false;
         }
@@ -644,8 +685,9 @@ public class VeloraPlaybackManager {
         } catch (Exception ignored) {
             // Queue persistence is a recovery aid and must never interrupt playback.
         }
+    }
 
-        private void restorePersistedQueue() {
+    private void restorePersistedQueue() {
             if (appContext == null || player == null) return;
             try {
                 SharedPreferences preferences = appContext.getSharedPreferences(
@@ -695,6 +737,5 @@ public class VeloraPlaybackManager {
             } catch (Exception ignored) {
                 // A stale native queue snapshot must never prevent a fresh web playback session.
             }
-        }
     }
 }

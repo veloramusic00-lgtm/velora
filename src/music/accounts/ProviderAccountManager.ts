@@ -1,4 +1,5 @@
 import { getOptionalSupabaseClient } from '../../lib/supabase/client';
+import { navidromeProvider, subsonicProvider } from '../sources/providers/PersonalMusicProviders';
 
 export interface ProviderAccountRecord {
   accountId: string;
@@ -17,7 +18,11 @@ export class ProviderAccountManager {
 
     const { data: { user }, error: authError } = await client.auth.getUser();
     if (authError) throw new Error('Unable to verify the current user session.');
-    if (!user) return [];
+    if (!user) {
+      navidromeProvider.setActiveConnectionAvailable(false);
+      subsonicProvider.setActiveConnectionAvailable(false);
+      return [];
+    }
 
     const { data, error } = await client
       .from('nexus_provider_accounts')
@@ -26,7 +31,7 @@ export class ProviderAccountManager {
       .order('created_at', { ascending: false });
     if (error) throw new Error('Unable to load provider account status.');
 
-    return data.map((record) => ({
+    const mapped = data.map((record) => ({
       accountId: record.id,
       providerId: record.provider_key,
       label: record.account_label,
@@ -35,6 +40,13 @@ export class ProviderAccountManager {
       regionCode: record.region_code,
       entitlement: record.entitlement as ProviderAccountRecord['entitlement'],
     }));
+    navidromeProvider.setActiveConnectionAvailable(
+      mapped.some((account) => account.providerId === 'navidrome' && account.status === 'connected')
+    );
+    subsonicProvider.setActiveConnectionAvailable(
+      mapped.some((account) => account.providerId === 'subsonic' && account.status === 'connected')
+    );
+    return mapped;
   }
 
   public async getActiveAccounts(providerId: string): Promise<ProviderAccountRecord[]> {

@@ -14,6 +14,8 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 
@@ -81,6 +83,46 @@ public class VeloraPlaybackPlugin extends Plugin {
         return manager;
     }
 
+    private static boolean isAllowedStreamUri(Uri uri) {
+        if (uri == null) return false;
+        String scheme = uri.getScheme();
+        if ("file".equalsIgnoreCase(scheme) || "content".equalsIgnoreCase(scheme)) {
+            return uri.getPath() != null && !uri.getPath().trim().isEmpty();
+        }
+        String host = uri.getHost();
+        if (host == null || host.trim().isEmpty()) return false;
+        if (uri.getUserInfo() != null && !uri.getUserInfo().isEmpty()) return false;
+        if ("https".equalsIgnoreCase(scheme)) return true;
+        if ("http".equalsIgnoreCase(scheme)) {
+            String normalizedHost = host.toLowerCase();
+            return "localhost".equals(normalizedHost)
+                    || "127.0.0.1".equals(normalizedHost)
+                    || "10.0.2.2".equals(normalizedHost);
+        }
+        return false;
+    }
+
+    private static Map<String, String> extractRequestHeaders(JSONObject object) {
+        JSONObject rawHeaders = object.optJSONObject("requestHeaders");
+        if (rawHeaders == null) return null;
+        Map<String, String> headers = new HashMap<>();
+        Iterator<String> keys = rawHeaders.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            if (key == null) continue;
+            String trimmedKey = key.trim();
+            if (!("Authorization".equalsIgnoreCase(trimmedKey) || trimmedKey.regionMatches(true, 0, "X-", 0, 2))) {
+                continue;
+            }
+            String value = rawHeaders.optString(key, "");
+            if (value.isEmpty() || value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0) {
+                continue;
+            }
+            headers.put(trimmedKey, value);
+        }
+        return headers.isEmpty() ? null : headers;
+    }
+
     private VeloraTrack trackFromObject(JSONObject object) {
         if (object == null || !object.has("id") || object.isNull("id")) return null;
         String id = object.optString("id");
@@ -92,17 +134,7 @@ public class VeloraPlaybackPlugin extends Plugin {
         String streamUrl = object.optString("streamUrl", null);
         if (streamUrl == null || streamUrl.trim().isEmpty()) return null;
         Uri uri = Uri.parse(streamUrl);
-        String scheme = uri.getScheme();
-        if (!("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme) ||
-                "file".equalsIgnoreCase(scheme) || "content".equalsIgnoreCase(scheme))) {
-            return null;
-        }
-        if (("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme)) &&
-                (uri.getHost() == null || uri.getHost().trim().isEmpty())) {
-            return null;
-        }
-        if (("file".equalsIgnoreCase(scheme) || "content".equalsIgnoreCase(scheme)) &&
-                (uri.getPath() == null || uri.getPath().trim().isEmpty())) {
+        if (!isAllowedStreamUri(uri)) {
             return null;
         }
         return new VeloraTrack(
@@ -113,7 +145,8 @@ public class VeloraPlaybackPlugin extends Plugin {
                 object.optString("artworkUrl", null),
                 streamUrl,
                 durationMs,
-                object.optString("mimeType", null)
+                object.optString("mimeType", null),
+                extractRequestHeaders(object)
         );
     }
 

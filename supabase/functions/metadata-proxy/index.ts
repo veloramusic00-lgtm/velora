@@ -345,29 +345,110 @@ serve(async (req: Request) => {
         ? status('soundcloud', 'SoundCloud', 'configured', 'OAuth application credentials are configured; user authorization is still required.', true, ['SOUNDCLOUD_CLIENT_ID', 'SOUNDCLOUD_CLIENT_SECRET'], 'oauth', 'https://developers.soundcloud.com/')
         : status('soundcloud', 'SoundCloud', 'missing', 'Missing SOUNDCLOUD_CLIENT_ID and/or SOUNDCLOUD_CLIENT_SECRET.', true, ['SOUNDCLOUD_CLIENT_ID', 'SOUNDCLOUD_CLIENT_SECRET'], 'oauth', 'https://developers.soundcloud.com/'));
 
-      const personalProviders: Array<{ id: string; name: string; urlVar: string; userVar: string; passVar: string; authType: 'server-account' }> = [
-        { id: 'navidrome', name: 'Navidrome', urlVar: 'NAVIDROME_URL', userVar: 'NAVIDROME_USERNAME', passVar: 'NAVIDROME_PASSWORD', authType: 'server-account' },
-        { id: 'subsonic', name: 'Subsonic Compatible Server', urlVar: 'SUBSONIC_URL', userVar: 'SUBSONIC_USERNAME', passVar: 'SUBSONIC_PASSWORD', authType: 'server-account' },
+      const encKeyConfigured = Boolean(
+        Deno.env.get('PERSONAL_MUSIC_ENCRYPTION_KEY')?.trim() ||
+          Deno.env.get('VELORA_TOKEN_ENCRYPTION_KEY')?.trim()
+      );
+      let userPersonalProviders = new Map<string, { status: string; label: string }>();
+      const authHeader = req.headers.get('authorization');
+      const sbUrl = Deno.env.get('SUPABASE_URL')?.trim();
+      const sbAnon = Deno.env.get('SUPABASE_ANON_KEY')?.trim();
+      if (authHeader?.startsWith('Bearer ') && sbUrl && sbAnon) {
+        try {
+          const userRes = await fetch(`${sbUrl.replace(/\/$/, '')}/auth/v1/user`, {
+            headers: { Authorization: authHeader, apikey: sbAnon },
+            signal: AbortSignal.timeout(5_000),
+          });
+          if (userRes.ok) {
+            const acctRes = await fetch(
+              `${sbUrl.replace(/\/$/, '')}/rest/v1/nexus_provider_accounts?select=provider_key,status,account_label&provider_key=in.(navidrome,subsonic)`,
+              {
+                headers: { Authorization: authHeader, apikey: sbAnon },
+                signal: AbortSignal.timeout(5_000),
+              }
+            );
+            if (acctRes.ok) {
+              const rows = (await acctRes.json()) as Array<{
+                provider_key: string;
+                status: string;
+                account_label: string;
+              }>;
+              for (const row of rows) {
+                if (!userPersonalProviders.has(row.provider_key) || row.status === 'connected') {
+                  userPersonalProviders.set(row.provider_key, {
+                    status: row.status,
+                    label: row.account_label,
+                  });
+                }
+              }
+            }
+          }
+        } catch {
+          // Leave userPersonalProviders empty when user session lookup fails
+        }
+      }
+
+      const personalProviders: Array<{ id: string; name: string; authType: 'server-account'; docsUrl: string }> = [
+        { id: 'navidrome', name: 'Navidrome', authType: 'server-account', docsUrl: 'https://www.navidrome.org/docs/developer/api/' },
+        { id: 'subsonic', name: 'Subsonic Compatible Server', authType: 'server-account', docsUrl: 'https://opensubsonic.netlify.app/' },
       ];
       for (const provider of personalProviders) {
-        const baseUrl = Deno.env.get(provider.urlVar)?.trim();
-        const username = Deno.env.get(provider.userVar)?.trim();
-        const password = Deno.env.get(provider.passVar)?.trim();
-        const variables = [provider.urlVar, provider.userVar, provider.passVar];
-        if (!baseUrl || !username || !password) {
-          secretStatus.push(status(provider.id, provider.name, 'missing', `Missing server configuration: ${variables.join(', ')}.`, true, variables, provider.authType));
+        const variables = ['PERSONAL_MUSIC_ENCRYPTION_KEY', 'PLAYBACK_TOKEN_SECRET'];
+        if (!encKeyConfigured) {
+          secretStatus.push(
+            status(
+              provider.id,
+              provider.name,
+              'missing',
+              'Missing server secret: PERSONAL_MUSIC_ENCRYPTION_KEY (required for encrypted user connections).',
+              true,
+              variables,
+              provider.authType,
+              provider.docsUrl
+            )
+          );
+          continue;
+        }
+        const userConn = userPersonalProviders.get(provider.id);
+        if (!userConn) {
+          secretStatus.push(
+            status(
+              provider.id,
+              provider.name,
+              'missing',
+              `No per-user encrypted ${provider.name} connection is configured for this account.`,
+              true,
+              variables,
+              provider.authType,
+              provider.docsUrl
+            )
+          );
+        } else if (userConn.status === 'connected') {
+          secretStatus.push(
+            status(
+              provider.id,
+              provider.name,
+              'authenticated',
+              `Connected to your encrypted personal server (${userConn.label}).`,
+              true,
+              variables,
+              provider.authType,
+              provider.docsUrl
+            )
+          );
         } else {
-          try {
-            const url = new URL(baseUrl);
-            url.pathname = `${url.pathname.replace(/\/$/, '')}/rest/ping.view`;
-            url.search = `?u=${encodeURIComponent(username)}&p=${encodeURIComponent(password)}&v=1.16.1&c=VELORA&f=json`;
-            const upstream = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8_000) });
-            secretStatus.push(upstream.ok
-              ? status(provider.id, provider.name, 'authenticated', 'Personal server credentials authenticated successfully.', true, variables, provider.authType)
-              : status(provider.id, provider.name, 'invalid', `Personal server returned HTTP ${upstream.status}.`, true, variables, provider.authType));
-          } catch {
-            secretStatus.push(status(provider.id, provider.name, 'error', 'Personal server URL is invalid or unreachable.', true, variables, provider.authType));
-          }
+          secretStatus.push(
+            status(
+              provider.id,
+              provider.name,
+              'invalid',
+              `Personal server connection (${userConn.label}) is ${userConn.status}.`,
+              true,
+              variables,
+              provider.authType,
+              provider.docsUrl
+            )
+          );
         }
       }
 
@@ -663,38 +744,14 @@ serve(async (req: Request) => {
     }
 
     if (body.provider === 'navidrome' || body.provider === 'subsonic') {
-      const baseUrl = Deno.env.get(body.provider === 'navidrome' ? 'NAVIDROME_URL' : 'SUBSONIC_URL');
-      const username = Deno.env.get(body.provider === 'navidrome' ? 'NAVIDROME_USERNAME' : 'SUBSONIC_USERNAME');
-      const password = Deno.env.get(body.provider === 'navidrome' ? 'NAVIDROME_PASSWORD' : 'SUBSONIC_PASSWORD');
-      if (!baseUrl || !username || !password) {
-        return jsonResponse(req, { error: `${body.provider.toUpperCase()} credentials and server URL are not configured.` }, 501);
-      }
-      let base: URL;
-      try {
-        base = new URL(baseUrl);
-        if (!['https:', 'http:'].includes(base.protocol)) throw new Error('Invalid protocol');
-      } catch {
-        return jsonResponse(req, { error: 'Configured personal music server URL is invalid.' }, 500);
-      }
-      const params = new URLSearchParams({
-        u: username,
-        p: password,
-        v: '1.16.1',
-        c: 'VELORA',
-        f: 'json',
-        query: body.params?.query ?? '',
-        songCount: body.params?.limit ?? '20',
-      });
-      base.pathname = `${base.pathname.replace(/\/$/, '')}/rest/search3.view`;
-      base.search = `?${params}`;
-      const upstream = await fetch(base, {
-        headers: { Accept: 'application/json' },
-        signal: AbortSignal.timeout(12_000),
-      });
-      return new Response(await upstream.text(), {
-        status: upstream.status,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
+      return jsonResponse(
+        req,
+        {
+          error:
+            'Shared global personal server credentials are disabled. Use personal-music-proxy with an authenticated per-user encrypted connection.',
+        },
+        403
+      );
     }
 
     if (body.provider === 'ampache') {

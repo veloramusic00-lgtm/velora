@@ -43,6 +43,7 @@ export interface AudioSourceCandidate {
   streamUrl: string | null;
   downloadUrl?: string | null;
   requiresCors: boolean;
+  requestHeaders?: Record<string, string>;
   expiresAtMs?: number | null;
   storageBucket?: string | null;
   storagePath?: string | null;

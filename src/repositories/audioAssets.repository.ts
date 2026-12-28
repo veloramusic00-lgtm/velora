@@ -175,15 +175,54 @@ export async function uploadPrivateUserAudioAsset(params: {
   return mapDbAsset(inserted);
 }
 
+export function isOwnedPrivateStoragePath(storagePath: string, ownerUserId: string): boolean {
+  if (!storagePath || !ownerUserId) return false;
+  if (storagePath.startsWith('/') || storagePath.includes('..') || storagePath.includes('\\')) {
+    return false;
+  }
+  if (/[\u0000-\u001f\u007f]/.test(storagePath)) return false;
+  return storagePath.startsWith(`${ownerUserId}/`) && storagePath.length > ownerUserId.length + 1;
+}
+
 export async function createSignedAudioUrl(
   storagePath: string,
   bucket = 'user-audio',
-  expiresInSec = 1800
+  expiresInSec = 1800,
+  expectedOwnerUserId?: string
 ): Promise<{ signedUrl: string; expiresAtMs: number }> {
+  if (bucket !== 'user-audio') {
+    throw new Error('Unsupported private audio storage bucket.');
+  }
+  if (!storagePath || storagePath.startsWith('/') || storagePath.includes('..') || storagePath.includes('\\')) {
+    throw new Error('Invalid private audio storage path.');
+  }
+
   const supabase = getSupabaseClient();
+  const maybeAuth = (supabase as unknown as {
+    auth?: { getUser?: () => Promise<{ data: { user: { id: string } | null }; error: Error | null }> };
+  }).auth;
+  if (maybeAuth?.getUser) {
+    const {
+      data: { user },
+      error: authError,
+    } = await maybeAuth.getUser();
+    if (authError || !user) {
+      throw new Error('Authentication required to sign private audio URLs.');
+    }
+    if (expectedOwnerUserId && expectedOwnerUserId !== user.id) {
+      throw new Error('Access denied: private audio owner mismatch.');
+    }
+    if (!isOwnedPrivateStoragePath(storagePath, user.id)) {
+      throw new Error('Access denied: private audio storage path does not belong to the signed-in user.');
+    }
+  } else if (expectedOwnerUserId && !isOwnedPrivateStoragePath(storagePath, expectedOwnerUserId)) {
+    throw new Error('Access denied: private audio storage path does not belong to the owner.');
+  }
+
+  const boundedExpiresSec = Math.max(30, Math.min(1800, Math.floor(expiresInSec)));
   const { data, error } = await supabase.storage
     .from(bucket)
-    .createSignedUrl(storagePath, expiresInSec);
+    .createSignedUrl(storagePath, boundedExpiresSec);
 
   if (error || !data?.signedUrl) {
     throw logBackendError('audioStorage.signUrl', error ?? new Error('Unable to sign audio URL'));
@@ -191,7 +230,7 @@ export async function createSignedAudioUrl(
 
   return {
     signedUrl: data.signedUrl,
-    expiresAtMs: Date.now() + expiresInSec * 1000,
+    expiresAtMs: Date.now() + boundedExpiresSec * 1000,
   };
 }
 
@@ -279,7 +318,8 @@ export async function fetchPrivateUserAudioTracks(userId: string): Promise<Track
           const signed = await createSignedAudioUrl(
             storagePath,
             asset.storageBucket ?? 'user-audio',
-            1800
+            1800,
+            userId
           );
           const verified = asset.verifiedBySignature;
           const lossless = verified && asset.isLossless;
