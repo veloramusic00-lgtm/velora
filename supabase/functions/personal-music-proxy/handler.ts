@@ -1,4 +1,5 @@
 import { createRateLimiter, getRateLimitClientKey } from '../_shared/rateLimit.ts';
+import { validateAudioStreamHeaders } from '../../../src/audio/utils/streamValidation.ts';
 import {
   buildAllowedOrigins,
   decryptPersonalCredentials,
@@ -1047,6 +1048,17 @@ export function createPersonalMusicProxyHandler(options: PersonalMusicProxyOptio
         { error: err instanceof Error ? err.message : 'Upstream personal music stream failed.' },
         502
       );
+    }
+
+    if (upstream.status === 200 || upstream.status === 206) {
+      const streamCheck = validateAudioStreamHeaders(upstream.status, upstream.headers);
+      if (!streamCheck.ok) {
+        return json(
+          headers,
+          { error: streamCheck.reason ?? 'Personal music server did not return a valid audio stream.' },
+          502
+        );
+      }
     }
 
     const responseHeaders = new Headers(headers);

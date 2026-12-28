@@ -46,5 +46,6 @@ public class VeloraPlaybackService extends MediaSessionService {
                 stopSelf();
             }
         }
+        super.onTaskRemoved(rootIntent);
     }
 }

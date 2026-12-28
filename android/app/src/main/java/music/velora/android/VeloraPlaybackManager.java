@@ -17,6 +17,7 @@ import android.os.Handler;
 import android.os.Looper;
 
 import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.Format;
@@ -455,6 +456,7 @@ public class VeloraPlaybackManager {
             player.release();
             player = null;
         }
+        requestHeadersByUri.clear();
         audioManager = null;
         appContext = null;
     }
@@ -649,9 +651,11 @@ public class VeloraPlaybackManager {
                 }
             }
         };
-        context.registerReceiver(
+        ContextCompat.registerReceiver(
+                context,
                 becomingNoisyReceiver,
-                new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+                new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                ContextCompat.RECEIVER_NOT_EXPORTED
         );
     }
 
