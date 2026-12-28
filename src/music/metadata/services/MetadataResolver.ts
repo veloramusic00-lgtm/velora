@@ -6,6 +6,7 @@ import type {
 } from '../types/metadata.types';
 import { ISRCResolver } from './ISRCResolver';
 import { metadataMerger, scoreMetadataMatch } from './MetadataMerger';
+import { validateIsrc } from '../utils/metadataValidator';
 import { lastFmProvider } from '../providers/LastFmProvider';
 import { discogsProvider } from '../providers/DiscogsProvider';
 import { spotifyProvider } from '../providers/SpotifyProvider';
@@ -70,9 +71,24 @@ export class MetadataResolver {
       }
     }
 
-    const candidates = rawMatches
+    const scored = rawMatches
       .map((rec) => scoreMetadataMatch(query, rec))
       .sort((a, b) => b.confidence - a.confidence);
+
+    const seenMbids = new Set<string>();
+    const seenIsrcs = new Set<string>();
+    const candidates: MetadataMatchCandidate[] = [];
+    for (const candidate of scored) {
+      const mbid = candidate.recording.mbid?.trim().toLowerCase() ?? '';
+      const edition = (candidate.recording.editionTag ?? '').trim().toLowerCase() || 'standard';
+      const isrcCheck = validateIsrc(candidate.recording.primaryIsrc);
+      const isrc = isrcCheck.valid && isrcCheck.normalized ? `${isrcCheck.normalized}:${edition}` : '';
+      if (mbid && seenMbids.has(mbid)) continue;
+      if (isrc && seenIsrcs.has(isrc)) continue;
+      if (mbid) seenMbids.add(mbid);
+      if (isrc) seenIsrcs.add(isrc);
+      candidates.push(candidate);
+    }
 
     const bestMatch = candidates[0] ?? null;
     const merged =

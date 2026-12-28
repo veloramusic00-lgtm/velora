@@ -51,7 +51,7 @@ serve(async (req) => {
       : `https://lrclib.net/api/search?${params}`;
     const upstream = await fetch(url, {
       headers: { Accept: 'application/json', 'User-Agent': 'VELORA/1.0 (https://velora.audio)' },
-      signal: AbortSignal.timeout(12_000),
+      signal: AbortSignal.any([req.signal, AbortSignal.timeout(12_000)]),
     });
     const text = await upstream.text();
     let payload: unknown;

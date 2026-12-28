@@ -27,9 +27,40 @@ function getCorsHeaders(req: Request): Record<string, string> {
 const MB_USER_AGENT = 'VELORA/1.0 (https://velora.audio)';
 let mbQueue: Promise<void> = Promise.resolve();
 let lastMbCallMs = 0;
+let cachedSpotifyToken: { value: string; expiresAtMs: number } | null = null;
 const theAudioDBProxy = createTheAudioDBProxy({
   getApiKey: () => Deno.env.get('THEAUDIODB_API_KEY'),
 });
+
+async function getSpotifyClientToken(
+  clientId: string,
+  clientSecret: string,
+  signal?: AbortSignal
+): Promise<string | null> {
+  if (cachedSpotifyToken && cachedSpotifyToken.expiresAtMs > Date.now()) {
+    return cachedSpotifyToken.value;
+  }
+  const basic = btoa(`${clientId}:${clientSecret}`);
+  const timeout = AbortSignal.timeout(12_000);
+  const res = await fetch('https://accounts.spotify.com/api/token', {
+    method: 'POST',
+    headers: {
+      Authorization: `Basic ${basic}`,
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: 'grant_type=client_credentials',
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  });
+  if (!res.ok) return null;
+  const payload = (await res.json()) as { access_token?: string; expires_in?: number };
+  if (!payload.access_token) return null;
+  const ttlSec = typeof payload.expires_in === 'number' && payload.expires_in > 60 ? payload.expires_in - 60 : 300;
+  cachedSpotifyToken = {
+    value: payload.access_token,
+    expiresAtMs: Date.now() + ttlSec * 1000,
+  };
+  return payload.access_token;
+}
 
 async function waitMusicBrainzTurn(): Promise<void> {
   const nextTurn = mbQueue.then(async () => {
@@ -189,18 +220,37 @@ serve(async (req: Request) => {
     if (body.provider === 'lastfm') {
       const apiKey = Deno.env.get('LASTFM_API_KEY');
       if (!apiKey) return jsonResponse(req, { error: 'LASTFM_API_KEY secret is not configured.' }, 501);
+      const allowedMethods = new Set(['track.search', 'track.getInfo', 'artist.search', 'album.search']);
+      const method = allowedMethods.has(body.params?.method ?? '') ? body.params!.method! : 'track.search';
+      const rawLimit = Number(body.params?.limit ?? '10');
+      const limit = String(Math.max(1, Math.min(25, Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 10)));
       const params = new URLSearchParams({
-        method: body.params?.method ?? 'track.search',
-        track: body.params?.track ?? '',
-        limit: body.params?.limit ?? '10',
+        method,
+        limit,
         api_key: apiKey,
         format: 'json',
       });
+      if (body.params?.track) params.set('track', body.params.track.trim());
+      if (body.params?.artist) params.set('artist', body.params.artist.trim());
+      if (body.params?.album) params.set('album', body.params.album.trim());
+      if (body.params?.mbid) params.set('mbid', body.params.mbid.trim());
       const upstream = await fetch(`https://ws.audioscrobbler.com/2.0/?${params}`, {
         headers: { Accept: 'application/json' },
-        signal: AbortSignal.timeout(12_000),
+        signal: AbortSignal.any([req.signal, AbortSignal.timeout(12_000)]),
       });
-      return new Response(await upstream.text(), {
+      const rawText = await upstream.text();
+      if (upstream.ok) {
+        try {
+          const parsed = JSON.parse(rawText) as { error?: number; message?: string };
+          if (typeof parsed.error === 'number') {
+            const isAuth = [4, 9, 10, 14, 15, 26].includes(parsed.error);
+            return jsonResponse(req, { error: parsed.message ?? `Last.fm error ${parsed.error}` }, isAuth ? 401 : 502);
+          }
+        } catch {
+          // Pass through raw response below
+        }
+      }
+      return new Response(rawText, {
         status: upstream.status,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
@@ -239,10 +289,12 @@ serve(async (req: Request) => {
           results: [{ id: release.id, title: release.title, cover_image: cover, thumb: release.thumb }],
         });
       }
+      const rawPerPage = Number(body.params?.per_page ?? '10');
+      const perPage = String(Math.max(1, Math.min(50, Number.isFinite(rawPerPage) ? Math.floor(rawPerPage) : 10)));
       const params = new URLSearchParams({
-        q: body.params?.q ?? '',
+        q: (body.params?.q ?? '').trim(),
         type: body.params?.type ?? 'release',
-        per_page: body.params?.per_page ?? '10',
+        per_page: perPage,
       });
       const upstream = await fetch(`https://api.discogs.com/database/search?${params}`, {
         headers: {
@@ -264,33 +316,20 @@ serve(async (req: Request) => {
       if (!clientId || !clientSecret) {
         return jsonResponse(req, { error: 'SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET are not configured.' }, 501);
       }
-      const tokenUrl = 'https://accounts.spotify.com/api/token';
-      const basic = btoa(`${clientId}:${clientSecret}`);
-      const tokenResponse = await fetch(tokenUrl, {
-        method: 'POST',
-        headers: {
-          Authorization: `Basic ${basic}`,
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body: 'grant_type=client_credentials',
-        signal: AbortSignal.timeout(12_000),
-      });
-      if (!tokenResponse.ok) {
-        return new Response(await tokenResponse.text(), {
-          status: tokenResponse.status,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-      const tokenPayload = await tokenResponse.json() as { access_token?: string };
-      if (!tokenPayload.access_token) return jsonResponse(req, { error: 'Spotify did not issue an access token.' }, 502);
+      const token = await getSpotifyClientToken(clientId, clientSecret, req.signal);
+      if (!token) return jsonResponse(req, { error: 'Spotify did not issue an access token.' }, 502);
+      const rawLimit = Number(body.params?.limit ?? '10');
+      const limit = String(Math.max(1, Math.min(50, Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 10)));
+      const allowedTypes = new Set(['track', 'album', 'artist']);
+      const type = allowedTypes.has(body.params?.type ?? '') ? body.params!.type! : 'track';
       const params = new URLSearchParams({
-        q: body.params?.q ?? '',
-        type: body.params?.type ?? 'track',
-        limit: body.params?.limit ?? '10',
+        q: (body.params?.q ?? '').trim(),
+        type,
+        limit,
       });
       const upstream = await fetch(`https://api.spotify.com/v1/search?${params}`, {
-        headers: { Accept: 'application/json', Authorization: `Bearer ${tokenPayload.access_token}` },
-        signal: AbortSignal.timeout(12_000),
+        headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+        signal: AbortSignal.any([req.signal, AbortSignal.timeout(12_000)]),
       });
       return new Response(await upstream.text(), {
         status: upstream.status,
@@ -301,16 +340,18 @@ serve(async (req: Request) => {
     if (body.provider === 'youtube') {
       const apiKey = Deno.env.get('YOUTUBE_DATA_API_KEY');
       if (!apiKey) return jsonResponse(req, { error: 'YOUTUBE_DATA_API_KEY secret is not configured.' }, 501);
+      const rawMax = Number(body.params?.maxResults ?? '10');
+      const maxResults = String(Math.max(1, Math.min(25, Number.isFinite(rawMax) ? Math.floor(rawMax) : 10)));
       const params = new URLSearchParams({
         part: 'snippet',
-        q: body.params?.q ?? '',
-        type: body.params?.type ?? 'video',
-        maxResults: body.params?.maxResults ?? '10',
+        q: (body.params?.q ?? '').trim(),
+        type: 'video',
+        maxResults,
         key: apiKey,
       });
       const upstream = await fetch(`https://www.googleapis.com/youtube/v3/search?${params}`, {
         headers: { Accept: 'application/json' },
-        signal: AbortSignal.timeout(12_000),
+        signal: AbortSignal.any([req.signal, AbortSignal.timeout(12_000)]),
       });
       return new Response(await upstream.text(), {
         status: upstream.status,
@@ -321,15 +362,20 @@ serve(async (req: Request) => {
     if (body.provider === 'applemusic') {
       const token = Deno.env.get('APPLE_MUSIC_DEVELOPER_TOKEN');
       if (!token) return jsonResponse(req, { error: 'APPLE_MUSIC_DEVELOPER_TOKEN secret is not configured.' }, 501);
-      const storefront = (Deno.env.get('APPLE_MUSIC_STOREFRONT') ?? 'us').trim();
+      const rawStorefront = (Deno.env.get('APPLE_MUSIC_STOREFRONT') ?? 'us').trim().toLowerCase();
+      const storefront = /^[a-z]{2}$/.test(rawStorefront) ? rawStorefront : 'us';
+      const rawLimit = Number(body.params?.limit ?? '10');
+      const limit = String(Math.max(1, Math.min(25, Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 10)));
+      const allowedTypes = new Set(['songs', 'albums', 'artists']);
+      const types = allowedTypes.has(body.params?.types ?? '') ? body.params!.types! : 'songs';
       const params = new URLSearchParams({
-        term: body.params?.term ?? '',
-        types: body.params?.types ?? 'songs',
-        limit: body.params?.limit ?? '10',
+        term: (body.params?.term ?? '').trim(),
+        types,
+        limit,
       });
       const upstream = await fetch(`https://api.music.apple.com/v1/catalog/${encodeURIComponent(storefront)}/search?${params}`, {
         headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
-        signal: AbortSignal.timeout(12_000),
+        signal: AbortSignal.any([req.signal, AbortSignal.timeout(12_000)]),
       });
       return new Response(await upstream.text(), {
         status: upstream.status,
@@ -338,13 +384,15 @@ serve(async (req: Request) => {
     }
 
     if (body.provider === 'deezer') {
+      const rawLimit = Number(body.params?.limit ?? '10');
+      const limit = String(Math.max(1, Math.min(50, Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 10)));
       const params = new URLSearchParams({
-        q: body.params?.q ?? '',
-        limit: body.params?.limit ?? '10',
+        q: (body.params?.q ?? '').trim(),
+        limit,
       });
       const upstream = await fetch(`https://api.deezer.com/search?${params}`, {
         headers: { Accept: 'application/json' },
-        signal: AbortSignal.timeout(12_000),
+        signal: AbortSignal.any([req.signal, AbortSignal.timeout(12_000)]),
       });
       return new Response(await upstream.text(), {
         status: upstream.status,
@@ -354,15 +402,19 @@ serve(async (req: Request) => {
 
     if (body.provider === 'lrclib') {
       const params = new URLSearchParams();
-      for (const key of ['artist_name', 'track_name', 'album_name', 'duration', 'q'] as const) {
-        if (body.params?.[key]) params.set(key, body.params[key]!);
+      for (const key of ['artist_name', 'track_name', 'album_name', 'q'] as const) {
+        if (body.params?.[key]) params.set(key, body.params[key]!.trim());
       }
-      const endpoint = body.params?.duration
+      const parsedDuration = Number(body.params?.duration);
+      const hasValidDuration = Number.isFinite(parsedDuration) && parsedDuration > 0;
+      if (hasValidDuration) params.set('duration', String(Math.round(parsedDuration)));
+      const useGet = hasValidDuration && Boolean(body.params?.artist_name?.trim() && body.params?.track_name?.trim());
+      const endpoint = useGet
         ? `https://lrclib.net/api/get?${params}`
         : `https://lrclib.net/api/search?${params}`;
       const upstream = await fetch(endpoint, {
         headers: { Accept: 'application/json', 'User-Agent': 'VELORA/1.0 (https://velora.audio)' },
-        signal: AbortSignal.timeout(12_000),
+        signal: AbortSignal.any([req.signal, AbortSignal.timeout(12_000)]),
       });
       return new Response(await upstream.text(), {
         status: upstream.status,

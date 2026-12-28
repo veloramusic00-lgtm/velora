@@ -173,6 +173,13 @@ export class LastFmProvider extends ExternalMetadataProvider {
 
   public async search(query: string, limit = 10, signal?: AbortSignal): Promise<NormalizedRecordingMetadata[]> {
     const payload = await this.request({ method: 'track.search', track: query.trim(), limit: String(Math.min(25, Math.max(1, limit))) }, signal);
+    if (isRecord(payload) && typeof payload.error === 'number') {
+      throw createMusicError(
+        'METADATA_PROVIDER_UNAVAILABLE',
+        text(payload.message, `Last.fm error ${payload.error}`),
+        { provider: this.providerName, retryable: false }
+      );
+    }
     const root = isRecord(payload) ? payload.results : null;
     const matches = isRecord(root) ? root.trackmatches : null;
     const tracks = isRecord(matches) ? matches.track : [];
@@ -307,6 +314,7 @@ export class DeezerProvider extends ExternalMetadataProvider {
       const album = isRecord(row.album) ? row.album : null;
       return [this.recording(text(row.title, 'Untitled Track'), artist, {
         id: String(row.id ?? ''),
+        isrc: text(row.isrc) || undefined,
         durationSec: number(row.duration),
         albumTitle: album ? text(album.title) || null : null,
         artworkUrl: album ? text(album.cover_xl) || text(album.cover_medium) || null : null,

@@ -104,7 +104,10 @@ function classifyError(error: unknown): LyricsUnavailableReason {
   return 'network';
 }
 
-async function fetchLyrics(track: LyricsTrackLookup): Promise<LyricsLookupResult> {
+async function fetchLyrics(
+  track: LyricsTrackLookup,
+  signal?: AbortSignal
+): Promise<LyricsLookupResult> {
   const client = getOptionalSupabaseClient();
   if (!client) return { status: 'unavailable', reason: 'not-configured' };
 
@@ -118,7 +121,10 @@ async function fetchLyrics(track: LyricsTrackLookup): Promise<LyricsLookupResult
   };
   let response: { data: unknown; error: unknown };
   try {
-    response = await client.functions.invoke<LyricsProxyResponse>('lrclib-proxy', { body });
+    response = await client.functions.invoke<LyricsProxyResponse>('lrclib-proxy', {
+      body,
+      ...(signal ? { signal } : {}),
+    });
   } catch (error) {
     return { status: 'unavailable', reason: classifyError(error) };
   }
@@ -138,7 +144,10 @@ async function fetchLyrics(track: LyricsTrackLookup): Promise<LyricsLookupResult
   return { status: 'found', lyrics, syncedLines, mode, plainLines };
 }
 
-export function lookupLyrics(track: LyricsTrackLookup): Promise<LyricsLookupResult> {
+export function lookupLyrics(
+  track: LyricsTrackLookup,
+  signal?: AbortSignal
+): Promise<LyricsLookupResult> {
   const now = Date.now();
   for (const [entryKey, entry] of cache) {
     if (entry.expiresAt <= now) cache.delete(entryKey);
@@ -148,9 +157,9 @@ export function lookupLyrics(track: LyricsTrackLookup): Promise<LyricsLookupResu
   if (cached) return Promise.resolve(cached.result);
 
   const pending = inFlight.get(key);
-  if (pending) return pending;
+  if (pending && !signal) return pending;
 
-  const request = fetchLyrics(track)
+  const request = fetchLyrics(track, signal)
     .then((result) => {
       if (result.status === 'found' || result.status === 'missing') {
         const ttl = result.status === 'found' ? FOUND_CACHE_TTL_MS : MISSING_CACHE_TTL_MS;
