@@ -487,6 +487,267 @@ export function createPersonalMusicProxyHandler(options: PersonalMusicProxyOptio
         return json(headers, signed);
       }
 
+      if (
+        action === 'test_connection' ||
+        action === 'list_artists' ||
+        action === 'get_artist' ||
+        action === 'list_albums' ||
+        action === 'get_album'
+      ) {
+        const encSecret = getEncryptionSecret();
+        const playbackSecret = getPlaybackSecret();
+        if (!encSecret || !playbackSecret) {
+          return json(headers, { error: 'Personal music proxy secrets are not configured.' }, 503);
+        }
+        const provider = body.provider;
+        if (!isValidPersonalProvider(provider)) {
+          return json(headers, { error: 'Unsupported personal music provider.' }, 400);
+        }
+        const connectionId = typeof body.connectionId === 'string' ? body.connectionId.trim() : undefined;
+        const resolvedConn = await resolveOwnedConnection(user.id, provider, connectionId, headers);
+        if (!resolvedConn.ok) return resolvedConn.response;
+
+        let creds;
+        let validatedServerUrl: URL;
+        try {
+          creds = await decryptPersonalCredentials(
+            resolvedConn.connection.accessTokenCiphertext,
+            encSecret,
+            `${user.id}:${provider}`
+          );
+          validatedServerUrl = validatePersonalServerUrl(creds.serverUrl);
+        } catch (err) {
+          return json(
+            headers,
+            { error: err instanceof Error ? err.message : 'Unable to decrypt personal server credentials.' },
+            500
+          );
+        }
+
+        if (action === 'test_connection') {
+          try {
+            const pingUrl = buildSubsonicUrl(validatedServerUrl, 'ping.view', creds.username, creds.password, {
+              f: 'json',
+            });
+            const upstream = await safeUpstreamFetch(
+              pingUrl,
+              { headers: { Accept: 'application/json' }, signal: combineSignals(req.signal, 10_000) },
+              fetchFn
+            );
+            const raw = await upstream.json().catch(() => null);
+            const parsed = parseSubsonicPayload(raw);
+            if (!upstream.ok || !parsed.ok || !parsed.root) {
+              return json(
+                headers,
+                {
+                  connected: false,
+                  error: parsed.errorMessage ?? `Server returned HTTP ${upstream.status}.`,
+                },
+                upstream.status === 401 || upstream.status === 403 ? 401 : 502
+              );
+            }
+            return json(headers, {
+              connected: true,
+              connectionId: resolvedConn.connection.id,
+              provider,
+              serverType: typeof parsed.root.type === 'string' ? parsed.root.type : provider,
+              apiVersion: typeof parsed.root.version === 'string' ? parsed.root.version : '1.16.1',
+              serverVersion: typeof parsed.root.serverVersion === 'string' ? parsed.root.serverVersion : null,
+              openSubsonic: parsed.root.openSubsonic === true,
+            });
+          } catch (err) {
+            return json(
+              headers,
+              {
+                connected: false,
+                error: err instanceof Error ? err.message : 'Personal music server is unreachable.',
+              },
+              502
+            );
+          }
+        }
+
+        if (action === 'list_artists') {
+          const artistsUrl = buildSubsonicUrl(validatedServerUrl, 'getArtists.view', creds.username, creds.password, {
+            f: 'json',
+          });
+          const upstream = await safeUpstreamFetch(
+            artistsUrl,
+            { headers: { Accept: 'application/json' }, signal: combineSignals(req.signal, 12_000) },
+            fetchFn
+          );
+          const raw = await upstream.json().catch(() => null);
+          const parsed = parseSubsonicPayload(raw);
+          if (!upstream.ok || !parsed.ok || !parsed.root) {
+            return json(headers, { error: parsed.errorMessage ?? 'Unable to load artists.' }, 502);
+          }
+          const artistsRoot = record(parsed.root.artists) ? parsed.root.artists : null;
+          const indexes = artistsRoot && Array.isArray(artistsRoot.index) ? artistsRoot.index : [];
+          const artists: Array<{ id: string; name: string; albumCount: number }> = [];
+          for (const idx of indexes) {
+            if (!record(idx) || !Array.isArray(idx.artist)) continue;
+            for (const item of idx.artist) {
+              if (!record(item)) continue;
+              const id = validateTrackId(item.id);
+              if (!id) continue;
+              artists.push({
+                id,
+                name: typeof item.name === 'string' ? item.name : 'Unknown Artist',
+                albumCount: typeof item.albumCount === 'number' ? item.albumCount : 0,
+              });
+            }
+          }
+          return json(headers, { provider, connectionId: resolvedConn.connection.id, artists });
+        }
+
+        if (action === 'get_artist') {
+          const artistId = validateTrackId(body.artistId ?? body.id);
+          if (!artistId) return json(headers, { error: 'Valid artistId is required.' }, 400);
+          const url = buildSubsonicUrl(validatedServerUrl, 'getArtist.view', creds.username, creds.password, {
+            f: 'json',
+            id: artistId,
+          });
+          const upstream = await safeUpstreamFetch(
+            url,
+            { headers: { Accept: 'application/json' }, signal: combineSignals(req.signal, 12_000) },
+            fetchFn
+          );
+          const raw = await upstream.json().catch(() => null);
+          const parsed = parseSubsonicPayload(raw);
+          if (!upstream.ok || !parsed.ok || !parsed.root || !record(parsed.root.artist)) {
+            return json(headers, { error: parsed.errorMessage ?? 'Artist not found.' }, 404);
+          }
+          const artist = parsed.root.artist;
+          const albumsRaw = Array.isArray(artist.album) ? artist.album : [];
+          return json(headers, {
+            provider,
+            connectionId: resolvedConn.connection.id,
+            artist: {
+              id: artistId,
+              name: typeof artist.name === 'string' ? artist.name : 'Unknown Artist',
+              albumCount: typeof artist.albumCount === 'number' ? artist.albumCount : albumsRaw.length,
+              albums: albumsRaw.flatMap((a) => {
+                if (!record(a)) return [];
+                const albumId = validateTrackId(a.id);
+                if (!albumId) return [];
+                return [{
+                  id: albumId,
+                  title: typeof a.name === 'string' ? a.name : 'Untitled Album',
+                  year: typeof a.year === 'number' ? a.year : null,
+                  songCount: typeof a.songCount === 'number' ? a.songCount : 0,
+                }];
+              }),
+            },
+          });
+        }
+
+        if (action === 'list_albums') {
+          const allowedTypes = new Set(['newest', 'alphabeticalByName', 'alphabeticalByArtist', 'recent', 'random', 'frequent']);
+          const type = typeof body.type === 'string' && allowedTypes.has(body.type) ? body.type : 'newest';
+          const rawSize = Number(body.limit ?? 20);
+          const size = String(Math.max(1, Math.min(50, Number.isFinite(rawSize) ? Math.floor(rawSize) : 20)));
+          const rawOffset = Number(body.offset ?? 0);
+          const offset = String(Math.max(0, Math.min(10000, Number.isFinite(rawOffset) ? Math.floor(rawOffset) : 0)));
+          const url = buildSubsonicUrl(validatedServerUrl, 'getAlbumList2.view', creds.username, creds.password, {
+            f: 'json',
+            type,
+            size,
+            offset,
+          });
+          const upstream = await safeUpstreamFetch(
+            url,
+            { headers: { Accept: 'application/json' }, signal: combineSignals(req.signal, 12_000) },
+            fetchFn
+          );
+          const raw = await upstream.json().catch(() => null);
+          const parsed = parseSubsonicPayload(raw);
+          if (!upstream.ok || !parsed.ok || !parsed.root) {
+            return json(headers, { error: parsed.errorMessage ?? 'Unable to load albums.' }, 502);
+          }
+          const albumList = record(parsed.root.albumList2) ? parsed.root.albumList2 : null;
+          const rows = albumList && Array.isArray(albumList.album) ? albumList.album : [];
+          return json(headers, {
+            provider,
+            connectionId: resolvedConn.connection.id,
+            albums: rows.flatMap((a) => {
+              if (!record(a)) return [];
+              const albumId = validateTrackId(a.id);
+              if (!albumId) return [];
+              return [{
+                id: albumId,
+                title: typeof a.name === 'string' ? a.name : 'Untitled Album',
+                artist: typeof a.artist === 'string' ? a.artist : 'Unknown Artist',
+                year: typeof a.year === 'number' ? a.year : null,
+                songCount: typeof a.songCount === 'number' ? a.songCount : 0,
+              }];
+            }),
+          });
+        }
+
+        // action === 'get_album'
+        const albumId = validateTrackId(body.albumId ?? body.id);
+        if (!albumId) return json(headers, { error: 'Valid albumId is required.' }, 400);
+        const url = buildSubsonicUrl(validatedServerUrl, 'getAlbum.view', creds.username, creds.password, {
+          f: 'json',
+          id: albumId,
+        });
+        const upstream = await safeUpstreamFetch(
+          url,
+          { headers: { Accept: 'application/json' }, signal: combineSignals(req.signal, 12_000) },
+          fetchFn
+        );
+        const raw = await upstream.json().catch(() => null);
+        const parsed = parseSubsonicPayload(raw);
+        if (!upstream.ok || !parsed.ok || !parsed.root || !record(parsed.root.album)) {
+          return json(headers, { error: parsed.errorMessage ?? 'Album not found.' }, 404);
+        }
+        const album = parsed.root.album;
+        const songsRaw = Array.isArray(album.song) ? album.song : [];
+        const tracks = [];
+        for (const item of songsRaw) {
+          if (!record(item)) continue;
+          const trackId = validateTrackId(item.id);
+          if (!trackId) continue;
+          const ownership = await options.store.getTrackOrAssetOwnership({ provider, trackId });
+          if (ownership.found && ownership.ownerUserId && ownership.ownerUserId !== user.id) {
+            continue;
+          }
+          const signed = await signPlaybackToken(
+            {
+              sub: user.id,
+              cid: resolvedConn.connection.id,
+              prv: provider,
+              tid: trackId,
+            },
+            playbackSecret,
+            300,
+            nowMs()
+          );
+          tracks.push({
+            id: trackId,
+            title: typeof item.title === 'string' ? item.title : 'Untitled Track',
+            artist: typeof item.artist === 'string' ? item.artist : 'Unknown Artist',
+            album: typeof album.name === 'string' ? album.name : null,
+            duration: typeof item.duration === 'number' ? item.duration : null,
+            suffix: typeof item.suffix === 'string' ? item.suffix : null,
+            bitRate: typeof item.bitRate === 'number' ? item.bitRate : null,
+            streamUrl: buildProxyStreamUrl(req, signed.token),
+            expiresAtMs: signed.expiresAtMs,
+          });
+        }
+        return json(headers, {
+          provider,
+          connectionId: resolvedConn.connection.id,
+          album: {
+            id: albumId,
+            title: typeof album.name === 'string' ? album.name : 'Untitled Album',
+            artist: typeof album.artist === 'string' ? album.artist : 'Unknown Artist',
+            year: typeof album.year === 'number' ? album.year : null,
+            tracks,
+          },
+        });
+      }
+
       if (action === 'search' || action === 'authorize_stream') {
         const encSecret = getEncryptionSecret();
         const playbackSecret = getPlaybackSecret();

@@ -495,4 +495,147 @@ describe('personal-music-proxy handler', () => {
     );
     expect(crossRes.status).toBe(403);
   });
+
+  it('supports test_connection, capability detection, and artist/album browsing for owning user', async () => {
+    const { store, connections } = createInMemoryStore();
+    const ciphertext = await encryptPersonalCredentials(
+      { serverUrl: 'https://music.example.com', username: 'alice', password: 'pw' },
+      ENC_KEY,
+      `${USER_A}:navidrome`
+    );
+    connections.set(CONN_A, {
+      id: CONN_A,
+      userId: USER_A,
+      providerKey: 'navidrome',
+      accountLabel: 'Alice Vault',
+      status: 'connected',
+      updatedAt: '2026-12-28T00:00:00.000Z',
+      accessTokenCiphertext: ciphertext,
+      encryptionKeyVersion: 'v1',
+    });
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith('/rest/ping.view')) {
+        return new Response(
+          JSON.stringify({
+            'subsonic-response': {
+              status: 'ok',
+              version: '1.16.1',
+              type: 'navidrome',
+              serverVersion: '0.55.0',
+              openSubsonic: true,
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.pathname.endsWith('/rest/getArtists.view')) {
+        return new Response(
+          JSON.stringify({
+            'subsonic-response': {
+              status: 'ok',
+              artists: {
+                index: [{ name: 'A', artist: [{ id: 'art-1', name: 'Alice Band', albumCount: 2 }] }],
+              },
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.pathname.endsWith('/rest/getAlbumList2.view')) {
+        return new Response(
+          JSON.stringify({
+            'subsonic-response': {
+              status: 'ok',
+              albumList2: {
+                album: [{ id: 'alb-1', name: 'Studio Master', artist: 'Alice Band', year: 2025, songCount: 1 }],
+              },
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.pathname.endsWith('/rest/getAlbum.view')) {
+        return new Response(
+          JSON.stringify({
+            'subsonic-response': {
+              status: 'ok',
+              album: {
+                id: 'alb-1',
+                name: 'Studio Master',
+                artist: 'Alice Band',
+                year: 2025,
+                song: [{ id: 'trk-1', title: 'Opening', artist: 'Alice Band', duration: 185, suffix: 'flac', bitRate: 1411 }],
+              },
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response('Not found', { status: 404 });
+    });
+
+    const handler = createPersonalMusicProxyHandler({
+      store,
+      getEnv: createEnv(),
+      fetchFn: mockFetch as typeof fetch,
+    });
+
+    const testRes = await handler(
+      new Request('https://project.supabase.co/functions/v1/personal-music-proxy', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer jwt-user-a', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'test_connection', provider: 'navidrome', connectionId: CONN_A }),
+      })
+    );
+    expect(testRes.status).toBe(200);
+    expect(await testRes.json()).toMatchObject({
+      connected: true,
+      serverType: 'navidrome',
+      serverVersion: '0.55.0',
+      openSubsonic: true,
+    });
+
+    const artistsRes = await handler(
+      new Request('https://project.supabase.co/functions/v1/personal-music-proxy', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer jwt-user-a', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'list_artists', provider: 'navidrome', connectionId: CONN_A }),
+      })
+    );
+    expect(artistsRes.status).toBe(200);
+    expect((await artistsRes.json() as { artists: Array<{ name: string }> }).artists[0].name).toBe('Alice Band');
+
+    const albumsRes = await handler(
+      new Request('https://project.supabase.co/functions/v1/personal-music-proxy', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer jwt-user-a', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'list_albums', provider: 'navidrome', connectionId: CONN_A, type: 'newest' }),
+      })
+    );
+    expect(albumsRes.status).toBe(200);
+    expect((await albumsRes.json() as { albums: Array<{ title: string }> }).albums[0].title).toBe('Studio Master');
+
+    const albumRes = await handler(
+      new Request('https://project.supabase.co/functions/v1/personal-music-proxy', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer jwt-user-a', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'get_album', provider: 'navidrome', connectionId: CONN_A, albumId: 'alb-1' }),
+      })
+    );
+    expect(albumRes.status).toBe(200);
+    const albumData = (await albumRes.json()) as { album: { tracks: Array<{ streamUrl: string }> } };
+    expect(albumData.album.tracks[0].streamUrl).toContain('token=');
+
+    // Cross-user browse rejected
+    const crossBrowse = await handler(
+      new Request('https://project.supabase.co/functions/v1/personal-music-proxy', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer jwt-user-b', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'list_artists', provider: 'navidrome', connectionId: CONN_A }),
+      })
+    );
+    expect(crossBrowse.status).toBe(403);
+  });
 });

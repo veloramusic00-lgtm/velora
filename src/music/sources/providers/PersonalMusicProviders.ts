@@ -199,6 +199,84 @@ export abstract class PersonalMusicProvider implements AudioProvider {
     return data.connection as unknown as PersonalServerConnectionSummary;
   }
 
+  public async testConnection(
+    connectionId?: string,
+    signal?: AbortSignal
+  ): Promise<{
+    connected: boolean;
+    connectionId?: string;
+    serverType?: string;
+    apiVersion?: string;
+    serverVersion?: string | null;
+    openSubsonic?: boolean;
+  }> {
+    const data = await this.invokeProxy(
+      {
+        action: 'test_connection',
+        provider: this.proxyProvider,
+        ...(connectionId ? { connectionId } : {}),
+      },
+      signal
+    );
+    if (!record(data)) {
+      throw createMusicError('AUDIO_SOURCE_UNAVAILABLE', 'Unexpected connection test response.', {
+        provider: this.id,
+      });
+    }
+    const connected = data.connected === true;
+    this.activeConnectionKnown = connected;
+    return {
+      connected,
+      connectionId: typeof data.connectionId === 'string' ? data.connectionId : undefined,
+      serverType: typeof data.serverType === 'string' ? data.serverType : undefined,
+      apiVersion: typeof data.apiVersion === 'string' ? data.apiVersion : undefined,
+      serverVersion: typeof data.serverVersion === 'string' ? data.serverVersion : null,
+      openSubsonic: data.openSubsonic === true,
+    };
+  }
+
+  public async listArtists(
+    connectionId?: string,
+    signal?: AbortSignal
+  ): Promise<Array<{ id: string; name: string; albumCount: number }>> {
+    const data = await this.invokeProxy(
+      {
+        action: 'list_artists',
+        provider: this.proxyProvider,
+        ...(connectionId ? { connectionId } : {}),
+      },
+      signal
+    );
+    return record(data) && Array.isArray(data.artists)
+      ? (data.artists as Array<{ id: string; name: string; albumCount: number }>)
+      : [];
+  }
+
+  public async listAlbums(
+    options: {
+      connectionId?: string;
+      type?: 'newest' | 'alphabeticalByName' | 'alphabeticalByArtist' | 'recent' | 'random' | 'frequent';
+      limit?: number;
+      offset?: number;
+    } = {},
+    signal?: AbortSignal
+  ): Promise<Array<{ id: string; title: string; artist: string; year: number | null; songCount: number }>> {
+    const data = await this.invokeProxy(
+      {
+        action: 'list_albums',
+        provider: this.proxyProvider,
+        ...(options.connectionId ? { connectionId: options.connectionId } : {}),
+        ...(options.type ? { type: options.type } : {}),
+        ...(options.limit !== undefined ? { limit: options.limit } : {}),
+        ...(options.offset !== undefined ? { offset: options.offset } : {}),
+      },
+      signal
+    );
+    return record(data) && Array.isArray(data.albums)
+      ? (data.albums as Array<{ id: string; title: string; artist: string; year: number | null; songCount: number }>)
+      : [];
+  }
+
   public async deleteConnection(connectionId: string, signal?: AbortSignal): Promise<void> {
     await this.invokeProxy({ action: 'delete_connection', connectionId }, signal);
     await this.listConnections(signal).catch(() => {
