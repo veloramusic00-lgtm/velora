@@ -1,5 +1,5 @@
 import { createRateLimiter, getRateLimitClientKey } from '../_shared/rateLimit.ts';
-import { validateAudioStreamHeaders } from '../../../src/audio/utils/streamValidation.ts';
+import { validateAudioStreamHeaders } from '../_shared/streamValidation.ts';
 import {
   buildAllowedOrigins,
   decryptPersonalCredentials,
