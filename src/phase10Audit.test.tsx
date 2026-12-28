@@ -211,6 +211,13 @@ describe('VELORA Phase 10 Production Engineering & Audit Suite', () => {
 
   it('filters HomePage sections when selecting DiscoveryFilters pills', async () => {
     window.localStorage.setItem('velora_onboarding_done_v1', 'true');
+    window.localStorage.setItem(
+      'velora_settings_v1',
+      JSON.stringify({
+        ...DEFAULT_APP_SETTINGS,
+        general: { ...DEFAULT_APP_SETTINGS.general, demoOfflineMode: true },
+      })
+    );
     window.history.pushState({}, '', '/home');
     render(<App />);
 
