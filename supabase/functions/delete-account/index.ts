@@ -1,22 +1,77 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+const DEFAULT_ALLOWED_ORIGINS = [
+  "https://velora.veloramusic00.workers.dev",
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+  "http://localhost:4173",
+  "http://127.0.0.1:4173",
+  "capacitor://localhost",
+  "https://localhost",
+];
+
+function buildAllowedOrigins(): Set<string> {
+  const allowed = new Set(DEFAULT_ALLOWED_ORIGINS);
+  const extra = Deno.env.get("ALLOWED_ORIGINS") ?? "";
+  for (const raw of extra.split(",")) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:" || parsed.protocol === "capacitor:") {
+        allowed.add(parsed.origin);
+      }
+    } catch {
+      // Ignore malformed origin entries
+    }
+  }
+  return allowed;
+}
+
+function resolveCors(req: Request): { allowed: boolean; headers: Record<string, string> } {
+  const allowedOrigins = buildAllowedOrigins();
+  const origin = req.headers.get("origin");
+  const baseHeaders: Record<string, string> = {
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    Vary: "Origin",
+  };
+  if (!origin) return { allowed: true, headers: baseHeaders };
+  if (!allowedOrigins.has(origin)) return { allowed: false, headers: baseHeaders };
+  return {
+    allowed: true,
+    headers: {
+      ...baseHeaders,
+      "Access-Control-Allow-Origin": origin,
+    },
+  };
+}
+
+function jsonResponse(headers: Record<string, string>, payload: unknown, status = 200): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      ...headers,
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+    },
+  });
+}
 
 Deno.serve(async (req: Request) => {
+  const cors = resolveCors(req);
+  if (!cors.allowed) {
+    return jsonResponse(cors.headers, { error: "Origin not allowed" }, 403);
+  }
+  const corsHeaders = cors.headers;
+
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
 
   if (req.method !== "POST") {
-    return new Response(JSON.stringify({ error: "Method not allowed" }), {
-      status: 405,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    return jsonResponse(corsHeaders, { error: "Method not allowed" }, 405);
   }
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
@@ -24,22 +79,17 @@ Deno.serve(async (req: Request) => {
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 
   if (!supabaseUrl || !anonKey || !serviceRoleKey) {
-    return new Response(JSON.stringify({ error: "Server configuration incomplete" }), {
-      status: 500,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    return jsonResponse(corsHeaders, { error: "Server configuration incomplete" }, 503);
   }
 
   const authHeader = req.headers.get("Authorization");
   if (!authHeader?.startsWith("Bearer ")) {
-    return new Response(JSON.stringify({ error: "Missing authorization bearer token" }), {
-      status: 401,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    return jsonResponse(corsHeaders, { error: "Missing authorization bearer token" }, 401);
   }
 
   const userClient = createClient(supabaseUrl, anonKey, {
     global: { headers: { Authorization: authHeader } },
+    auth: { autoRefreshToken: false, persistSession: false },
   });
 
   const {
@@ -48,10 +98,7 @@ Deno.serve(async (req: Request) => {
   } = await userClient.auth.getUser();
 
   if (userError || !user) {
-    return new Response(JSON.stringify({ error: "Invalid or expired user session" }), {
-      status: 401,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    return jsonResponse(corsHeaders, { error: "Invalid or expired user session" }, 401);
   }
 
   const adminClient = createClient(supabaseUrl, serviceRoleKey, {
@@ -77,14 +124,8 @@ Deno.serve(async (req: Request) => {
   // Delete auth user; PostgreSQL ON DELETE CASCADE removes profiles, playlists, likes, history, settings, devices.
   const { error: deleteError } = await adminClient.auth.admin.deleteUser(user.id);
   if (deleteError) {
-    return new Response(JSON.stringify({ error: "Unable to delete user account cleanly" }), {
-      status: 500,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    return jsonResponse(corsHeaders, { error: "Unable to delete user account cleanly" }, 500);
   }
 
-  return new Response(JSON.stringify({ success: true }), {
-    status: 200,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
-  });
+  return jsonResponse(corsHeaders, { success: true }, 200);
 });
