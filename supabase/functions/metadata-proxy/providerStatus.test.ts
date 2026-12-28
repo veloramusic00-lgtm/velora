@@ -64,7 +64,7 @@ describe('collectProviderStatuses', () => {
     expect(byId.get('lastfm')?.message).toContain('Invalid API key');
     expect(byId.get('jamendo')?.state).toBe('invalid');
     expect(byId.get('jamendo')?.message).toContain('Invalid client_id');
-    expect(byId.get('supabase-storage')?.state).toBe('error');
+    expect(byId.get('supabase-storage')?.state).toBe('unavailable');
   });
 
   it('marks valid verified credentials as connected/authenticated and checks Cover Art Archive', async () => {

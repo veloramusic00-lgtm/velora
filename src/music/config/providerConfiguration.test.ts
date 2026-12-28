@@ -57,6 +57,8 @@ describe('VELORA centralized provider configuration', () => {
     expect(formatProviderStatusLabel({ state: 'configured', credentialRequired: true })).toBe('Configured');
     expect(formatProviderStatusLabel({ state: 'missing', credentialRequired: true })).toBe('Not Configured');
     expect(formatProviderStatusLabel({ state: 'invalid', credentialRequired: true })).toBe('Authentication Failed');
+    expect(formatProviderStatusLabel({ state: 'rate-limited', credentialRequired: false })).toBe('Rate Limited');
+    expect(formatProviderStatusLabel({ state: 'unavailable', credentialRequired: true })).toBe('Unavailable');
     expect(formatProviderStatusLabel({ state: 'error', credentialRequired: true })).toBe('API Error');
     expect(formatProviderStatusLabel({ state: 'connected', credentialRequired: false })).toBe('Metadata Working');
     expect(formatProviderStatusLabel({ state: 'connected', credentialRequired: true })).toBe('Connected');

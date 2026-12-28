@@ -8,6 +8,8 @@ export type ProviderCredentialState =
   | 'authenticated'
   | 'connected'
   | 'checking'
+  | 'rate-limited'
+  | 'unavailable'
   | 'error';
 
 export interface ProviderConfigurationStatus {
@@ -40,6 +42,8 @@ export type ProviderStatusLabel =
   | 'Public (Unverified)'
   | 'Not Configured'
   | 'Authentication Failed'
+  | 'Rate Limited'
+  | 'Unavailable'
   | 'API Error'
   | 'Metadata Working'
   | 'Playback Working';
@@ -56,6 +60,8 @@ export function formatProviderStatusLabel(
   if (provider.state === 'public') return 'Public (Unverified)';
   if (provider.state === 'missing') return 'Not Configured';
   if (provider.state === 'invalid') return 'Authentication Failed';
+  if (provider.state === 'rate-limited') return 'Rate Limited';
+  if (provider.state === 'unavailable') return 'Unavailable';
   if (provider.state === 'error') return 'API Error';
   return 'Not Configured';
 }

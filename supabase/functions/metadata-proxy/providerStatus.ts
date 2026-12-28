@@ -5,7 +5,16 @@ export type ProviderStatusState =
   | 'invalid'
   | 'authenticated'
   | 'connected'
+  | 'rate-limited'
+  | 'unavailable'
   | 'error';
+
+function classifyHttpErrorState(status: number): ProviderStatusState {
+  if (status === 401 || status === 403) return 'invalid';
+  if (status === 429) return 'rate-limited';
+  if (status === 502 || status === 503 || status === 504) return 'unavailable';
+  return 'error';
+}
 
 export type ProviderAuthType =
   | 'none'
@@ -125,7 +134,7 @@ export async function collectProviderStatuses(
         return entry(
           id,
           name,
-          'error',
+          classifyHttpErrorState(upstream.status),
           `Public endpoint returned HTTP ${upstream.status}.`,
           false,
           [],
@@ -147,7 +156,7 @@ export async function collectProviderStatuses(
       return entry(
         id,
         name,
-        'error',
+        'unavailable',
         'Public endpoint was unreachable or timed out.',
         false,
         [],
@@ -183,15 +192,16 @@ export async function collectProviderStatuses(
           secretStatus.push(entry('lastfm', 'Last.fm', 'invalid', 'Last.fm rejected the API key.', true, ['LASTFM_API_KEY'], 'api-key', 'https://www.last.fm/api/account/create'));
         } else if (isRecord(body) && typeof body.error === 'number') {
           const authErr = [4, 9, 10, 14, 15, 26].includes(body.error);
+          const rateErr = body.error === 29;
           const msg = typeof body.message === 'string' ? body.message : `Last.fm error ${body.error}.`;
-          secretStatus.push(entry('lastfm', 'Last.fm', authErr ? 'invalid' : 'error', msg, true, ['LASTFM_API_KEY'], 'api-key', 'https://www.last.fm/api/account/create'));
+          secretStatus.push(entry('lastfm', 'Last.fm', authErr ? 'invalid' : rateErr ? 'rate-limited' : 'error', msg, true, ['LASTFM_API_KEY'], 'api-key', 'https://www.last.fm/api/account/create'));
         } else if (!upstream.ok) {
-          secretStatus.push(entry('lastfm', 'Last.fm', 'error', `Last.fm returned HTTP ${upstream.status}.`, true, ['LASTFM_API_KEY'], 'api-key', 'https://www.last.fm/api/account/create'));
+          secretStatus.push(entry('lastfm', 'Last.fm', classifyHttpErrorState(upstream.status), `Last.fm returned HTTP ${upstream.status}.`, true, ['LASTFM_API_KEY'], 'api-key', 'https://www.last.fm/api/account/create'));
         } else {
           secretStatus.push(entry('lastfm', 'Last.fm', 'connected', 'API key accepted and Last.fm responded successfully.', true, ['LASTFM_API_KEY'], 'api-key', 'https://www.last.fm/api/account/create'));
         }
       } catch {
-        secretStatus.push(entry('lastfm', 'Last.fm', 'error', 'Last.fm connectivity timed out.', true, ['LASTFM_API_KEY'], 'api-key', 'https://www.last.fm/api/account/create'));
+        secretStatus.push(entry('lastfm', 'Last.fm', 'unavailable', 'Last.fm connectivity timed out.', true, ['LASTFM_API_KEY'], 'api-key', 'https://www.last.fm/api/account/create'));
       }
     }
   }
@@ -667,7 +677,7 @@ export async function collectProviderStatuses(
           : entry(
               'supabase-storage',
               'VELORA Cloud Storage',
-              'error',
+              classifyHttpErrorState(storageRes.status),
               `Supabase health check returned HTTP ${storageRes.status}.`,
               true,
               ['SUPABASE_URL', 'SUPABASE_ANON_KEY'],
@@ -680,7 +690,7 @@ export async function collectProviderStatuses(
         entry(
           'supabase-storage',
           'VELORA Cloud Storage',
-          'error',
+          'unavailable',
           'Supabase backend health check timed out or failed.',
           true,
           ['SUPABASE_URL', 'SUPABASE_ANON_KEY'],

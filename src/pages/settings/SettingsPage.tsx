@@ -397,7 +397,8 @@ export function SettingsPage() {
                       : statusLabel === 'Not Configured' ||
                           statusLabel === 'Configured' ||
                           statusLabel === 'Checking…' ||
-                          statusLabel === 'Public (Unverified)'
+                          statusLabel === 'Public (Unverified)' ||
+                          statusLabel === 'Rate Limited'
                         ? 'var(--v-warning)'
                         : 'var(--v-error)';
                   return (
