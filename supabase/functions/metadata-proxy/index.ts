@@ -51,6 +51,7 @@ const MB_USER_AGENT = 'VELORA/1.0 (https://velora.audio)';
 let mbQueue: Promise<void> = Promise.resolve();
 let lastMbCallMs = 0;
 let cachedSpotifyToken: { value: string; expiresAtMs: number } | null = null;
+let inFlightSpotifyToken: Promise<{ token: string | null; status: number }> | null = null;
 const theAudioDBProxy = createTheAudioDBProxy({
   getApiKey: () => Deno.env.get('THEAUDIODB_API_KEY'),
 });
@@ -58,31 +59,48 @@ const theAudioDBProxy = createTheAudioDBProxy({
 async function getSpotifyClientToken(
   clientId: string,
   clientSecret: string,
-  signal?: AbortSignal
-): Promise<string | null> {
-  if (cachedSpotifyToken && cachedSpotifyToken.expiresAtMs > Date.now()) {
-    return cachedSpotifyToken.value;
+  signal?: AbortSignal,
+  forceRefresh = false
+): Promise<{ token: string | null; status: number }> {
+  if (!forceRefresh && cachedSpotifyToken && cachedSpotifyToken.expiresAtMs > Date.now()) {
+    return { token: cachedSpotifyToken.value, status: 200 };
   }
-  const basic = btoa(`${clientId}:${clientSecret}`);
-  const timeout = AbortSignal.timeout(12_000);
-  const res = await fetch('https://accounts.spotify.com/api/token', {
-    method: 'POST',
-    headers: {
-      Authorization: `Basic ${basic}`,
-      'Content-Type': 'application/x-www-form-urlencoded',
-    },
-    body: 'grant_type=client_credentials',
-    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-  });
-  if (!res.ok) return null;
-  const payload = (await res.json()) as { access_token?: string; expires_in?: number };
-  if (!payload.access_token) return null;
-  const ttlSec = typeof payload.expires_in === 'number' && payload.expires_in > 60 ? payload.expires_in - 60 : 300;
-  cachedSpotifyToken = {
-    value: payload.access_token,
-    expiresAtMs: Date.now() + ttlSec * 1000,
-  };
-  return payload.access_token;
+  if (!forceRefresh && inFlightSpotifyToken) {
+    return inFlightSpotifyToken;
+  }
+  const request = (async (): Promise<{ token: string | null; status: number }> => {
+    const basic = btoa(`${clientId}:${clientSecret}`);
+    const timeout = AbortSignal.timeout(12_000);
+    const res = await fetch('https://accounts.spotify.com/api/token', {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${basic}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: 'grant_type=client_credentials',
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    });
+    if (!res.ok) {
+      return { token: null, status: res.status };
+    }
+    const payload = (await res.json()) as { access_token?: string; expires_in?: number };
+    if (!payload.access_token || typeof payload.access_token !== 'string') {
+      return { token: null, status: 502 };
+    }
+    const ttlSec = typeof payload.expires_in === 'number' && payload.expires_in > 60 ? payload.expires_in - 60 : 300;
+    cachedSpotifyToken = {
+      value: payload.access_token,
+      expiresAtMs: Date.now() + ttlSec * 1000,
+    };
+    return { token: payload.access_token, status: 200 };
+  })();
+
+  inFlightSpotifyToken = request;
+  try {
+    return await request;
+  } finally {
+    if (inFlightSpotifyToken === request) inFlightSpotifyToken = null;
+  }
 }
 
 async function waitMusicBrainzTurn(): Promise<void> {
@@ -348,13 +366,31 @@ serve(async (req: Request) => {
     }
 
     if (body.provider === 'spotify') {
-      const clientId = Deno.env.get('SPOTIFY_CLIENT_ID');
-      const clientSecret = Deno.env.get('SPOTIFY_CLIENT_SECRET');
+      const clientId = (Deno.env.get('SPOTIFY_CLIENT_ID') ?? '').trim();
+      const clientSecret = (Deno.env.get('SPOTIFY_CLIENT_SECRET') ?? '').trim();
       if (!clientId || !clientSecret) {
-        return jsonResponse(req, { error: 'SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET are not configured.' }, 501);
+        return jsonResponse(
+          req,
+          { error: 'Incomplete or missing SPOTIFY_CLIENT_ID / SPOTIFY_CLIENT_SECRET secrets.' },
+          501
+        );
       }
-      const token = await getSpotifyClientToken(clientId, clientSecret, req.signal);
-      if (!token) return jsonResponse(req, { error: 'Spotify did not issue an access token.' }, 502);
+      let tokenResult = await getSpotifyClientToken(clientId, clientSecret, req.signal);
+      if (!tokenResult.token) {
+        const mappedStatus =
+          tokenResult.status === 400 || tokenResult.status === 401 || tokenResult.status === 403
+            ? 401
+            : tokenResult.status === 429
+              ? 429
+              : tokenResult.status >= 500
+                ? 503
+                : 502;
+        return jsonResponse(
+          req,
+          { error: `Spotify token authentication failed (HTTP ${tokenResult.status}).` },
+          mappedStatus
+        );
+      }
       const rawLimit = Number(body.params?.limit ?? '10');
       const limit = String(Math.max(1, Math.min(50, Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 10)));
       const allowedTypes = new Set(['track', 'album', 'artist']);
@@ -364,10 +400,20 @@ serve(async (req: Request) => {
         type,
         limit,
       });
-      const upstream = await fetch(`https://api.spotify.com/v1/search?${params}`, {
-        headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+      let upstream = await fetch(`https://api.spotify.com/v1/search?${params}`, {
+        headers: { Accept: 'application/json', Authorization: `Bearer ${tokenResult.token}` },
         signal: AbortSignal.any([req.signal, AbortSignal.timeout(12_000)]),
       });
+      if (upstream.status === 401) {
+        cachedSpotifyToken = null;
+        tokenResult = await getSpotifyClientToken(clientId, clientSecret, req.signal, true);
+        if (tokenResult.token) {
+          upstream = await fetch(`https://api.spotify.com/v1/search?${params}`, {
+            headers: { Accept: 'application/json', Authorization: `Bearer ${tokenResult.token}` },
+            signal: AbortSignal.any([req.signal, AbortSignal.timeout(12_000)]),
+          });
+        }
+      }
       return new Response(await upstream.text(), {
         status: upstream.status,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },

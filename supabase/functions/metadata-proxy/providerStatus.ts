@@ -362,20 +362,26 @@ export async function collectProviderStatuses(
           body: 'grant_type=client_credentials',
           signal: AbortSignal.timeout(8_000),
         });
-        if (upstream.status === 400 || upstream.status === 401) {
-          secretStatus.push(entry('spotify', 'Spotify', 'invalid', 'Spotify OAuth credentials were rejected.', true, ['SPOTIFY_CLIENT_ID', 'SPOTIFY_CLIENT_SECRET'], 'oauth', 'https://developer.spotify.com/dashboard'));
+        if (upstream.status === 400 || upstream.status === 401 || upstream.status === 403) {
+          secretStatus.push(entry('spotify', 'Spotify', 'invalid', 'Spotify Client Credentials were rejected.', true, ['SPOTIFY_CLIENT_ID', 'SPOTIFY_CLIENT_SECRET'], 'oauth', 'https://developer.spotify.com/dashboard'));
         } else if (!upstream.ok) {
-          secretStatus.push(entry('spotify', 'Spotify', 'error', `Spotify returned HTTP ${upstream.status}.`, true, ['SPOTIFY_CLIENT_ID', 'SPOTIFY_CLIENT_SECRET'], 'oauth', 'https://developer.spotify.com/dashboard'));
+          const errState = classifyHttpErrorState(upstream.status);
+          const errMsg = errState === 'rate-limited'
+            ? 'Spotify temporarily rate-limited authentication requests.'
+            : errState === 'unavailable'
+              ? `Spotify is temporarily unavailable (HTTP ${upstream.status}).`
+              : `Spotify returned HTTP ${upstream.status}.`;
+          secretStatus.push(entry('spotify', 'Spotify', errState, errMsg, true, ['SPOTIFY_CLIENT_ID', 'SPOTIFY_CLIENT_SECRET'], 'oauth', 'https://developer.spotify.com/dashboard'));
         } else {
           const payload = await upstream.json().catch(() => null);
           secretStatus.push(
             isRecord(payload) && typeof payload.access_token === 'string' && payload.access_token.length > 0
-              ? entry('spotify', 'Spotify', 'authenticated', 'Spotify client credentials authenticated successfully (metadata only).', true, ['SPOTIFY_CLIENT_ID', 'SPOTIFY_CLIENT_SECRET'], 'oauth', 'https://developer.spotify.com/dashboard')
+              ? entry('spotify', 'Spotify', 'authenticated', 'Spotify Client Credentials authenticated successfully (metadata only).', true, ['SPOTIFY_CLIENT_ID', 'SPOTIFY_CLIENT_SECRET'], 'oauth', 'https://developer.spotify.com/dashboard')
               : entry('spotify', 'Spotify', 'error', 'Spotify did not issue an access token.', true, ['SPOTIFY_CLIENT_ID', 'SPOTIFY_CLIENT_SECRET'], 'oauth', 'https://developer.spotify.com/dashboard')
           );
         }
       } catch {
-        secretStatus.push(entry('spotify', 'Spotify', 'error', 'Spotify authentication timed out.', true, ['SPOTIFY_CLIENT_ID', 'SPOTIFY_CLIENT_SECRET'], 'oauth', 'https://developer.spotify.com/dashboard'));
+        secretStatus.push(entry('spotify', 'Spotify', 'unavailable', 'Spotify authentication timed out or was unreachable.', true, ['SPOTIFY_CLIENT_ID', 'SPOTIFY_CLIENT_SECRET'], 'oauth', 'https://developer.spotify.com/dashboard'));
       }
     }
   }

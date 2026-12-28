@@ -98,4 +98,20 @@ describe('collectProviderStatuses', () => {
     expect(byId.get('coverartarchive')?.state).toBe('connected');
     expect(byId.get('supabase-storage')?.state).toBe('connected');
   });
+
+  it('classifies Spotify HTTP 400, 401, 429, 503, and timeout failures accurately', async () => {
+    const checkWith = async (fn: typeof fetch) => {
+      const statuses = await collectProviderStatuses({
+        getEnv: makeEnv({ SPOTIFY_CLIENT_ID: 'sp-id', SPOTIFY_CLIENT_SECRET: 'sp-secret' }),
+        fetchFn: fn,
+      });
+      return statuses.find((s) => s.id === 'spotify')?.state;
+    };
+
+    expect(await checkWith(async () => new Response('bad', { status: 400 }))).toBe('invalid');
+    expect(await checkWith(async () => new Response('unauth', { status: 401 }))).toBe('invalid');
+    expect(await checkWith(async () => new Response('limit', { status: 429 }))).toBe('rate-limited');
+    expect(await checkWith(async () => new Response('down', { status: 503 }))).toBe('unavailable');
+    expect(await checkWith(async () => { throw new Error('timeout'); })).toBe('unavailable');
+  });
 });

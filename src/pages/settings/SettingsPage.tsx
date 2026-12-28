@@ -496,7 +496,10 @@ export function SettingsPage() {
                           Variables: {provider.configuredVariables.join(', ')}
                         </p>
                       )}
-                      {provider.registrationUrl && (
+                      {provider.registrationUrl &&
+                        (provider.state === 'missing' ||
+                          provider.state === 'invalid' ||
+                          provider.state === 'configured') && (
                         <a
                           href={provider.registrationUrl}
                           target="_blank"
