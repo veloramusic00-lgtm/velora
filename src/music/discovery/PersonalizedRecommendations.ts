@@ -80,6 +80,16 @@ export function getPersonalizedRecommendations({
   const playlistTracks = new Set(playlistTrackIds);
   const excluded = new Set([...excludeTrackIds, ...recentlyPlayedTrackIds]);
 
+  // Factor playlist curation activity into artist and genre affinity
+  playlistTrackIds.forEach((trackId) => {
+    const track = tracksById.get(trackId);
+    if (!track) return;
+    artistAffinity.set(track.artistId, (artistAffinity.get(track.artistId) ?? 0) + 1.5);
+    track.genreIds.forEach((genreId) => {
+      genreAffinity.set(genreId, (genreAffinity.get(genreId) ?? 0) + 1);
+    });
+  });
+
   preferredGenreIds.forEach((genreId) => {
     genreAffinity.set(genreId, (genreAffinity.get(genreId) ?? 0) + 4);
   });
@@ -121,4 +131,65 @@ export function getPersonalizedRecommendations({
     artistCount.set(item.track.artistId, count + 1);
   }
   return diversified.map(({ track }) => track);
+}
+
+export function getSimilarTracks(
+  seedTrack: Track,
+  tracks: Track[],
+  options: { limit?: number; excludeTrackIds?: string[] } = {}
+): Track[] {
+  const limit = Math.max(0, options.limit ?? 8);
+  const excluded = new Set([seedTrack.id, ...(options.excludeTrackIds ?? [])]);
+  const seedGenres = new Set(seedTrack.genreIds);
+
+  return tracks
+    .filter((candidate) => !excluded.has(candidate.id) && isPlayableTrack(candidate))
+    .map((candidate) => {
+      const sameArtist = Boolean(candidate.artistId && candidate.artistId === seedTrack.artistId);
+      const genreMatches = candidate.genreIds.filter((genreId) => seedGenres.has(genreId)).length;
+      if (!sameArtist && genreMatches === 0) {
+        return { candidate, score: 0 };
+      }
+      let score = (sameArtist ? 4 : 0) + genreMatches * 3;
+      if (candidate.language && candidate.language === seedTrack.language) score += 1;
+      if (
+        seedTrack.releaseYear > 0 &&
+        candidate.releaseYear > 0 &&
+        Math.abs(candidate.releaseYear - seedTrack.releaseYear) <= 5
+      ) {
+        score += 1;
+      }
+      return { candidate, score };
+    })
+    .filter(({ score }) => score > 0)
+    .sort((a, b) => b.score - a.score || a.candidate.id.localeCompare(b.candidate.id))
+    .slice(0, limit)
+    .map(({ candidate }) => candidate);
+}
+
+/**
+ * Derives genuine short-skip signals from real listening history entries
+ * (incomplete plays lasting under 30 seconds). Never fabricates activity.
+ */
+export function deriveSkippedTrackIdsFromHistory(
+  history: ListeningHistoryEntry[],
+  skipThresholdSec = 30
+): string[] {
+  const counts = new Map<string, { skips: number; completes: number }>();
+  for (const entry of history) {
+    const prev = counts.get(entry.trackId) ?? { skips: 0, completes: 0 };
+    if (entry.completed) {
+      prev.completes += 1;
+    } else if (
+      Number.isFinite(entry.durationListenedSec) &&
+      entry.durationListenedSec > 0 &&
+      entry.durationListenedSec < skipThresholdSec
+    ) {
+      prev.skips += 1;
+    }
+    counts.set(entry.trackId, prev);
+  }
+  return [...counts.entries()]
+    .filter(([, stats]) => stats.skips > stats.completes)
+    .map(([trackId]) => trackId);
 }

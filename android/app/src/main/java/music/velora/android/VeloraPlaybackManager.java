@@ -215,7 +215,8 @@ public class VeloraPlaybackManager {
                             ? "Native playback failed."
                             : error.getMessage();
                     lastErrorRecoverable =
-                            error.errorCode != PlaybackException.ERROR_CODE_UNSUPPORTED_FORMAT;
+                            error.errorCode != PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
+                                    && error.errorCode != PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED;
                 }
                 for (StateListener listener : new ArrayList<>(listeners)) {
                     listener.onError(
@@ -465,7 +466,7 @@ public class VeloraPlaybackManager {
         return VeloraAudioDiagnostics.getDiagnostics(
                 context,
                 player,
-                getSourceQuality(),
+                new org.json.JSONObject(getSourceQuality()),
                 puristMode
         );
     }

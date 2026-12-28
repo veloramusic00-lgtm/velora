@@ -70,11 +70,14 @@ export const searchCache = {
     if (memoryEntry && (memoryEntry.staleUntilMs ?? memoryEntry.expiresAtMs) > Date.now()) {
       memoryCache.delete(key);
       memoryCache.set(key, memoryEntry);
+      const isStale = memoryEntry.expiresAtMs <= Date.now();
       recordSearchMetric('cache_lookup_ms', performance.now() - startedAt, 'memory');
-      return { ...memoryEntry, isStale: memoryEntry.expiresAtMs <= Date.now() };
+      recordSearchMetric('cache_hit', 0, isStale ? 'memory-stale' : 'memory');
+      return { ...memoryEntry, isStale };
     }
     if (!isIndexedDbAvailable()) {
       recordSearchMetric('cache_lookup_ms', performance.now() - startedAt, 'unavailable');
+      recordSearchMetric('cache_miss', 0, 'unavailable');
       return null;
     }
 
@@ -88,12 +91,14 @@ export const searchCache = {
             | (ProgressiveSearchCacheEntry & { key: string })
             | undefined;
           if (!row || (row.staleUntilMs ?? row.expiresAtMs) <= Date.now()) {
+            recordSearchMetric('cache_miss', 0, 'indexeddb');
             resolve(null);
             return;
           }
           const entry = { ...row, isStale: row.expiresAtMs <= Date.now() };
           remember(key, entry);
           recordSearchMetric('cache_lookup_ms', performance.now() - startedAt, 'indexeddb');
+          recordSearchMetric('cache_hit', 0, entry.isStale ? 'indexeddb-stale' : 'indexeddb');
           resolve(entry);
         };
         request.onerror = () =>

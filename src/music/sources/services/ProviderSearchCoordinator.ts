@@ -170,7 +170,7 @@ function mergeAndRank(
     const verifiedHiRes =
       verifiedLossless &&
       ((candidate.quality?.sampleRateHz ?? 0) >= 88200 ||
-        (candidate.quality?.bitDepth ?? 0) >= 24);
+        ((candidate.quality?.bitDepth ?? 0) >= 24 && (candidate.quality?.sampleRateHz ?? 0) >= 48000));
     if (qualityMode === 'lossless-priority' && !verifiedLossless) continue;
     if (qualityMode === 'hi-res-priority' && !verifiedHiRes) continue;
 

@@ -5,19 +5,23 @@ export type QualityPreferenceMode =
   | 'automatic'
   | 'highest-available'
   | 'lossless-preferred'
-  | 'data-saving';
+  | 'hi-res-preferred'
+  | 'data-saving'
+  | 'lowest-latency'
+  | 'local-preferred';
 
 export function mapSettingsQualityPreference(
   preference?: AppSettings['playback']['defaultQualityPreference']
 ): QualityPreferenceMode {
   switch (preference) {
+    case 'High Resolution (Demo)':
+      return 'hi-res-preferred';
     case 'Lossless Preferred':
     case 'Lossless (Demo)':
       return 'lossless-preferred';
     case 'Balanced (AAC/Opus)':
       return 'data-saving';
     case 'High Quality':
-    case 'High Resolution (Demo)':
     default:
       return 'highest-available';
   }
@@ -36,6 +40,13 @@ function isEligibleCandidate(candidate: AudioSourceCandidate): boolean {
 
 function isVerifiedLossless(candidate: AudioSourceCandidate): boolean {
   return candidate.quality?.verifiedBySignature === true && candidate.quality?.isLossless === true;
+}
+
+export function isVerifiedHiRes(candidate: AudioSourceCandidate): boolean {
+  if (!isVerifiedLossless(candidate)) return false;
+  const sr = candidate.quality?.sampleRateHz ?? 0;
+  const bd = candidate.quality?.bitDepth ?? 0;
+  return sr >= 88_200 || (bd >= 24 && sr >= 48_000);
 }
 
 function qualityScore(candidate: AudioSourceCandidate): number {
@@ -118,6 +129,18 @@ export function selectBestCandidateForQualityPreference(
   }
 
   const bestIsVerifiedLossless = isVerifiedLossless(best);
+  const bestIsVerifiedHiRes = isVerifiedHiRes(best);
+
+  if (preference === 'hi-res-preferred' && !bestIsVerifiedHiRes) {
+    return {
+      candidate: best,
+      verifiedLossless: bestIsVerifiedLossless,
+      isFallback: true,
+      reason: bestIsVerifiedLossless
+        ? 'No verified Hi-Res source was available; returning verified lossless source.'
+        : 'No verified Hi-Res or lossless source was available; returning the highest-ranked available stream.',
+    };
+  }
 
   if (preference === 'lossless-preferred' && !bestIsVerifiedLossless) {
     return {
@@ -125,6 +148,15 @@ export function selectBestCandidateForQualityPreference(
       verifiedLossless: false,
       isFallback: true,
       reason: 'No verified lossless source was available; returning the highest-ranked available stream.',
+    };
+  }
+
+  if (bestIsVerifiedHiRes) {
+    return {
+      candidate: best,
+      verifiedLossless: true,
+      isFallback: false,
+      reason: 'Selected verified Hi-Res lossless source.',
     };
   }
 

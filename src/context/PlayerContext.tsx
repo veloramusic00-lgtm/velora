@@ -58,6 +58,8 @@ import { offlineManager } from '../music/offline/OfflineManager';
 import type { QualityVersionOption } from '../music/quality/Quality.types';
 import { audioQualityAnalyzer } from '../music/quality/AudioQualityAnalyzer';
 import { mapSettingsQualityPreference } from '../music/quality/qualitySelection';
+import { fallbackOrchestrator } from '../music/sources/fallbackOrchestrator';
+import { userFriendlyPlaybackError } from '../audio/playback/playbackStateMachine';
 import { defaultAcquisitionManager } from '../music/sources/services/AcquisitionManager';
 import {
   audioSourceResolver,
@@ -1756,42 +1758,45 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       sourceFailoverInProgressRef.current.add(trackId);
       const attempted = attemptedAudioUrlsRef.current.get(trackId) ?? new Set<string>();
       attemptedAudioUrlsRef.current.set(trackId, attempted);
+      const qualityPreference = mapSettingsQualityPreference(
+        settings.playback.defaultQualityPreference
+      );
 
-      void audioSourceResolver
-        .resolveTrack(track)
-        .catch(() => null)
-        .then((refreshedOutcome) => {
-          const refreshed = refreshedOutcome?.candidate;
-          const refreshedCandidates =
-            refreshed?.streamUrl && !attempted.has(refreshed.streamUrl) ? [refreshed] : [];
-          const qualityPreference = mapSettingsQualityPreference(
-            settings.playback.defaultQualityPreference
-          );
-          return audioSourceResolver
-            .findAlternativeSources(track, attempted, undefined, qualityPreference)
-            .then((alternatives) => [...refreshedCandidates, ...alternatives]);
-        })
-        .then(async (candidates) => {
-          if (currentTrackRef.current?.id !== trackId) return;
-          for (const candidate of candidates) {
-            if (!candidate.streamUrl || attempted.has(candidate.streamUrl)) continue;
-            attempted.add(candidate.streamUrl);
-            const started = await startTrackInEngine(
+      void fallbackOrchestrator
+        .runFallback({
+          track,
+          error,
+          failedProviderId: track.providerId ?? undefined,
+          failedUrl: track.audioUrl ?? undefined,
+          positionSec: Math.max(0, audioEngine.getCurrentTime()),
+          attemptedUrls: attempted,
+          qualityPreference,
+          collectCandidates: async (excludedUrls) => {
+            const refreshedOutcome = await audioSourceResolver.resolveTrack(track).catch(() => null);
+            const refreshed = refreshedOutcome?.candidate;
+            const refreshedCandidates =
+              refreshed?.streamUrl && !excludedUrls.has(refreshed.streamUrl) ? [refreshed] : [];
+            const alternatives = await audioSourceResolver.findAlternativeSources(
               track,
-              Math.max(0, audioEngine.getCurrentTime()),
-              true,
-              candidate
+              excludedUrls,
+              undefined,
+              qualityPreference
             );
-            if (started) return;
-          }
-
-          if (currentTrackRef.current?.id === trackId) {
+            return [...refreshedCandidates, ...alternatives];
+          },
+          attemptPlayback: (candidate, startPositionSec) =>
+            startTrackInEngine(track, startPositionSec, true, candidate),
+          isPositionSeekable: (candidate) => candidate.sourceType !== 'unavailable',
+          isTrackStillActive: () => currentTrackRef.current?.id === trackId,
+        })
+        .then((outcome) => {
+          if (outcome.status === 'exhausted' && currentTrackRef.current?.id === trackId) {
             sourceFailoverExhaustedRef.current.add(trackId);
             setPlaybackStatus('error');
             setIsPlaying(false);
             setPlaybackError({
               code: 'NETWORK_ERROR',
-              message: `Couldn't play "${track.title}" from the available sources. Try again later or choose another track.`,
+              message: userFriendlyPlaybackError(error),
               recoverable: true,
             });
           }
@@ -1803,7 +1808,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
             setIsPlaying(false);
             setPlaybackError({
               code: 'NETWORK_ERROR',
-              message: `Couldn't play "${track.title}" from the available sources. Try again later or choose another track.`,
+              message: userFriendlyPlaybackError(error),
               recoverable: true,
             });
           }
@@ -1812,7 +1817,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           sourceFailoverInProgressRef.current.delete(trackId);
         });
     },
-    [settings.general.demoOfflineMode, startTrackInEngine]
+    [settings.general.demoOfflineMode, settings.playback.defaultQualityPreference, startTrackInEngine]
   );
 
   useEffect(() => {

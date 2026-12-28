@@ -12,7 +12,10 @@ import { useAppState } from '../../context/AppStateContext';
 import { useAuthContext } from '../../context/AuthContext';
 import { usePlayer } from '../../context/PlayerContext';
 import { GENRES } from '../../data/catalog';
-import { getPersonalizedRecommendations } from '../../music/discovery/PersonalizedRecommendations';
+import {
+  deriveSkippedTrackIdsFromHistory,
+  getPersonalizedRecommendations,
+} from '../../music/discovery/PersonalizedRecommendations';
 
 function SectionHeader({ title, to }: { title: string; to: string }) {
   return (
@@ -57,6 +60,10 @@ export function HomePage() {
     history: settings.privacy.saveListeningHistory ? history : [],
     likedTrackIds,
     followedArtistIds,
+    skippedTrackIds: settings.privacy.saveListeningHistory
+      ? deriveSkippedTrackIdsFromHistory(history)
+      : [],
+    playlistTrackIds: playlists.flatMap((playlist) => playlist.trackIds),
   });
 
   const visibleTracks = allTracks.filter((t) => {

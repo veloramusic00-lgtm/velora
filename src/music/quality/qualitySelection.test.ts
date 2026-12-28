@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AudioSourceCandidate } from '../sources/types/source.types';
 import {
+  isVerifiedHiRes,
   mapSettingsQualityPreference,
   rankCandidatesForQualityPreference,
   selectBestCandidateForQualityPreference,
@@ -117,8 +118,37 @@ describe('selectBestCandidateForQualityPreference', () => {
     expect(mapSettingsQualityPreference('Lossless (Demo)')).toBe('lossless-preferred');
     expect(mapSettingsQualityPreference('Balanced (AAC/Opus)')).toBe('data-saving');
     expect(mapSettingsQualityPreference('High Quality')).toBe('highest-available');
-    expect(mapSettingsQualityPreference('High Resolution (Demo)')).toBe('highest-available');
+    expect(mapSettingsQualityPreference('High Resolution (Demo)')).toBe('hi-res-preferred');
     expect(mapSettingsQualityPreference(undefined)).toBe('highest-available');
+  });
+
+  it('handles hi-res-preferred selection and falls back honestly to verified CD lossless', () => {
+    const cd = makeCandidate({
+      id: 'cd-flac',
+      quality: { isLossless: true, verifiedBySignature: true, sampleRateHz: 44100, bitDepth: 16 },
+    });
+    const hiRes = makeCandidate({
+      id: 'hires-flac',
+      quality: { isLossless: true, verifiedBySignature: true, sampleRateHz: 96000, bitDepth: 24 },
+    });
+    const fake24_44 = makeCandidate({
+      id: 'cd-rate-24bit',
+      quality: { isLossless: true, verifiedBySignature: true, sampleRateHz: 44100, bitDepth: 24 },
+    });
+
+    expect(isVerifiedHiRes(hiRes)).toBe(true);
+    expect(isVerifiedHiRes(cd)).toBe(false);
+    expect(isVerifiedHiRes(fake24_44)).toBe(false);
+
+    const exact = selectBestCandidateForQualityPreference([cd, hiRes], 'hi-res-preferred');
+    expect(exact.candidate?.id).toBe('hires-flac');
+    expect(exact.verifiedLossless).toBe(true);
+    expect(exact.isFallback).toBe(false);
+
+    const fallback = selectBestCandidateForQualityPreference([cd], 'hi-res-preferred');
+    expect(fallback.candidate?.id).toBe('cd-flac');
+    expect(fallback.verifiedLossless).toBe(true);
+    expect(fallback.isFallback).toBe(true);
   });
 
   it('ranks verified lossless above higher-claimed unverified sources', () => {

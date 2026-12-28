@@ -21,6 +21,8 @@ import { searchCache } from '../../music/search/SearchCache';
 import { recordSearchMetric } from '../../music/search/SearchTelemetry';
 import { audioSourceResolver } from '../../music/sources/services/AudioSourceResolver';
 import type { AudioSourceCandidate } from '../../music/sources/types/source.types';
+import { matchMetadataRecordingsToSources } from '../../music/metadata/services/metadataSourceMatcher';
+import { mapSettingsQualityPreference } from '../../music/quality/qualitySelection';
 import { formatDuration } from '../../utils/format';
 
 type SearchTab = 'all' | 'songs' | 'local' | 'cloud' | 'artists' | 'albums' | 'playlists';
@@ -156,8 +158,23 @@ export function SearchPage() {
     results.genres.length;
 
   const topResultTrack = results.songs[0]?.track;
-  const visibleRecordings = metadataQuery === q ? mbRecordings : [];
-  const visibleCandidates = candidateQuery === q ? openAudioCandidates : [];
+  const visibleRecordings = useMemo(
+    () => (metadataQuery === q ? mbRecordings : []),
+    [metadataQuery, q, mbRecordings]
+  );
+  const visibleCandidates = useMemo(
+    () => (candidateQuery === q ? openAudioCandidates : []),
+    [candidateQuery, q, openAudioCandidates]
+  );
+  const matchedRecordings = useMemo(
+    () =>
+      matchMetadataRecordingsToSources(
+        visibleRecordings,
+        visibleCandidates,
+        mapSettingsQualityPreference(settings.playback.defaultQualityPreference)
+      ),
+    [visibleRecordings, visibleCandidates, settings.playback.defaultQualityPreference]
+  );
 
   useEffect(() => {
     if (allTracks.length === 0) return;
@@ -778,8 +795,18 @@ export function SearchPage() {
                             </div>
                           </div>
                         </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          {cand.quality?.format && <span className="v-badge">{cand.quality.format}</span>}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <span className="v-badge">{cand.providerLabel}</span>
+                          {cand.quality?.verifiedBySignature && cand.quality.isLossless ? (
+                            <span className="v-badge" style={{ color: 'var(--v-success)', borderColor: 'var(--v-success)' }}>
+                              Verified Lossless
+                            </span>
+                          ) : cand.quality?.format ? (
+                            <span className="v-badge">{cand.quality.format}</span>
+                          ) : null}
+                          {cand.license.licenseName && (
+                            <span className="v-badge">{cand.license.licenseName}</span>
+                          )}
                           <button
                             type="button"
                             className="v-btn v-btn--primary"
@@ -797,13 +824,13 @@ export function SearchPage() {
                 </section>
               )}
 
-              {visibleRecordings.length > 0 && (
+              {matchedRecordings.length > 0 && (
                 <section aria-label="Verified metadata catalogue">
                   <h2 className="v-section-head__title" style={{ marginBottom: 12 }}>
-                    Catalogue Matches (Metadata Only)
+                    Catalogue Matches
                   </h2>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {visibleRecordings.map((rec) => (
+                    {matchedRecordings.map(({ recording: rec, matchedCandidate, alternativeCandidates, playable, matchMethod }) => (
                       <div
                         key={rec.mbid ?? rec.title}
                         className="v-card"
@@ -845,15 +872,60 @@ export function SearchPage() {
                         </div>
                         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                           {rec.primaryIsrc && <span className="v-badge">ISRC: {rec.primaryIsrc}</span>}
-                          <span className="v-badge">Verified Metadata</span>
-                          <button
-                            type="button"
-                            className="v-btn v-btn--secondary"
-                            style={{ minHeight: 30, padding: '0 10px', fontSize: 12 }}
-                            onClick={() => updateSearchQuery(`${rec.title} ${rec.artistName}`)}
-                          >
-                            Search recording
-                          </button>
+                          {playable && alternativeCandidates.length > 0 && (
+                            <span className="v-badge">+{alternativeCandidates.length} alt</span>
+                          )}
+                          {playable && matchedCandidate && (
+                            <span className="v-badge">{matchedCandidate.providerLabel}</span>
+                          )}
+                          <span className="v-badge">
+                            {playable
+                              ? matchMethod === 'isrc'
+                                ? 'Matched (ISRC)'
+                                : matchMethod === 'musicbrainz-id'
+                                  ? 'Matched (MBID)'
+                                  : 'Matched Source'
+                              : 'Metadata Only'}
+                          </span>
+                          {playable && matchedCandidate ? (
+                            <>
+                              <button
+                                type="button"
+                                className="v-btn v-btn--primary"
+                                style={{ minHeight: 30, padding: '0 12px', fontSize: 12 }}
+                                onClick={() => {
+                                  const trk = registerExternalTrack(matchedCandidate);
+                                  playTrack(trk.id);
+                                }}
+                              >
+                                <Play size={13} fill="currentColor" /> Play Match
+                              </button>
+                              {alternativeCandidates.map((alt) => (
+                                <button
+                                  key={alt.id}
+                                  type="button"
+                                  className="v-btn v-btn--secondary"
+                                  style={{ minHeight: 30, padding: '0 10px', fontSize: 11.5 }}
+                                  onClick={() => {
+                                    const trk = registerExternalTrack(alt);
+                                    playTrack(trk.id);
+                                  }}
+                                >
+                                  Play {alt.providerLabel}
+                                  {alt.quality?.format ? ` (${alt.quality.format})` : ''}
+                                </button>
+                              ))}
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              className="v-btn v-btn--secondary"
+                              style={{ minHeight: 30, padding: '0 10px', fontSize: 12 }}
+                              onClick={() => updateSearchQuery(`${rec.title} ${rec.artistName}`)}
+                            >
+                              Search recording
+                            </button>
+                          )}
                         </div>
                       </div>
                     ))}

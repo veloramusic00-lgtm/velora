@@ -3,61 +3,24 @@ import { isSafeAudioUrl } from '../../../audio/sources/AudioSourceManager';
 import { providerAccountManager } from '../../accounts/ProviderAccountManager';
 import { createMusicError, type MusicInfrastructureError } from '../../errors/musicErrors';
 import { offlineManager } from '../../offline/OfflineManager';
-import { audiusAudioProvider } from '../providers/AudiusAudioProvider';
-import { internetArchiveAudioProvider } from '../providers/InternetArchiveAudioProvider';
-import { jamendoAudioProvider } from '../providers/JamendoAudioProvider';
-import { localAudioProvider } from '../providers/LocalAudioProvider';
-import { qobuzProvider } from '../providers/QobuzProvider';
-import { bandcampProvider } from '../providers/BandcampProvider';
-import { soundCloudProvider } from '../providers/SoundCloudProvider';
-import { supabaseAudioProvider } from '../providers/SupabaseAudioProvider';
-import { navidromeProvider, subsonicProvider } from '../providers/PersonalMusicProviders';
-import { ampacheProvider, funkwhaleProvider, mopidyProvider } from '../providers/OpenServerProviders';
 import type { AudioProvider, AudioSourceCandidate } from '../types/source.types';
 import { ProviderSearchCoordinator } from './ProviderSearchCoordinator';
 import { nexusProviderRegistry } from '../nexusProviderRegistry';
+import { addonManager } from '../../addons/addonManager';
+import { sourceHealthTracker } from '../sourceHealthTracker';
 import type { ProviderSearchResults } from './ProviderSearchCoordinator';
 import { isNativeAndroidPlaybackAvailable } from '../../../platform/nativePlaybackBridge';
 import { nativeGetDownloadTasks } from '../../../platform/nativeDownloadBridge';
 import {
-  computeStringSimilarity,
-  extractEditionTag,
-  normalizeSearchKey,
-} from '../../metadata/utils/metadataNormalizer';
-import { validateIsrc } from '../../metadata/utils/metadataValidator';
-import { getSearchTelemetrySnapshot } from '../../search/SearchTelemetry';
-import {
-  rankCandidatesForQualityPreference,
-  type QualityPreferenceMode,
-} from '../../quality/qualitySelection';
+  getSearchTelemetrySnapshot,
+} from '../../search/SearchTelemetry';
+import { type QualityPreferenceMode } from '../../quality/qualitySelection';
+import { rankSourceCandidatesForTrack } from '../sourceRankingEngine';
 
 export interface ResolvedSourceOutcome {
   candidate: AudioSourceCandidate | null;
   checkedProviders: string[];
   error?: MusicInfrastructureError;
-}
-
-function matchesTrackIdentity(track: Track, candidate: AudioSourceCandidate): boolean {
-  const expectedEdition = track.editionTag ?? extractEditionTag(track.title) ?? '';
-  const candidateEdition = extractEditionTag(candidate.title) ?? '';
-  if (expectedEdition.toLowerCase() !== candidateEdition.toLowerCase()) return false;
-
-  const trackIsrc = validateIsrc(track.isrc);
-  const candidateIsrc = validateIsrc(candidate.isrc);
-  if (trackIsrc.valid && candidateIsrc.valid) {
-    return trackIsrc.normalized === candidateIsrc.normalized;
-  }
-  if (track.musicbrainzRecordingId && candidate.mbRecordingId) {
-    return track.musicbrainzRecordingId === candidate.mbRecordingId;
-  }
-
-  return (
-    computeStringSimilarity(track.title, candidate.title) >= 0.99 &&
-    normalizeSearchKey(track.artistName) === normalizeSearchKey(candidate.artistName) &&
-    (track.durationSec <= 0 ||
-      candidate.durationSec == null ||
-      Math.abs(track.durationSec - candidate.durationSec) <= Math.max(3, track.durationSec * 0.02))
-  );
 }
 
 export class AudioSourceResolver {
@@ -66,28 +29,22 @@ export class AudioSourceResolver {
   private readonly searchCoordinator: ProviderSearchCoordinator;
 
   constructor(providers?: AudioProvider[], searchProviders?: AudioProvider[]) {
-    this.providers = providers ?? [
-      localAudioProvider,
-      supabaseAudioProvider,
-      audiusAudioProvider,
-      internetArchiveAudioProvider,
-      jamendoAudioProvider,
-      navidromeProvider,
-      subsonicProvider,
-    ];
-    this.searchProviders = searchProviders ?? [
-      audiusAudioProvider,
-      internetArchiveAudioProvider,
-      jamendoAudioProvider,
-      qobuzProvider,
-      soundCloudProvider,
-      bandcampProvider,
-      navidromeProvider,
-      subsonicProvider,
-      ampacheProvider,
-      funkwhaleProvider,
-      mopidyProvider,
-    ];
+    const registered = nexusProviderRegistry.list();
+    this.providers =
+      providers ??
+      registered
+        .filter((reg) => reg.capabilities.fullPlayback || reg.capabilities.previewPlayback)
+        .map((reg) => reg.provider);
+    this.searchProviders =
+      searchProviders ??
+      registered
+        .filter(
+          (reg) =>
+            reg.provider.id !== 'local-device' &&
+            reg.provider.id !== 'supabase-storage' &&
+            (reg.capabilities.catalogueSearch || reg.capabilities.metadataSearch)
+        )
+        .map((reg) => reg.provider);
     this.searchCoordinator = new ProviderSearchCoordinator(this.searchProviders);
   }
 
@@ -244,8 +201,11 @@ export class AudioSourceResolver {
         });
         if (!eligibility.eligible) continue;
       }
+      if (!addonManager.isAddonEnabled(provider.id)) continue;
+      if (provider.id !== 'local-device' && sourceHealthTracker.isInCooldown(provider.id)) continue;
       if (!provider.isConfigured()) continue;
       checked.push(provider.id);
+      const attemptStartedAt = Date.now();
       try {
         const candidate = await provider.resolveForTrack(track, signal);
         if (candidate && candidate.available && candidate.streamUrl) {
@@ -260,10 +220,15 @@ export class AudioSourceResolver {
               ),
             };
           }
+          sourceHealthTracker.recordSuccess(provider.id, Date.now() - attemptStartedAt);
           return { candidate, checkedProviders: checked };
         }
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') throw err;
+        sourceHealthTracker.recordFailure(
+          provider.id,
+          err instanceof Error ? err.message : 'Source resolution failed.'
+        );
         if (
           typeof err === 'object' &&
           err !== null &&
@@ -414,6 +379,7 @@ export class AudioSourceResolver {
   ): Promise<ProviderSearchResults> {
     const eligibleProviderIds = this.searchProviders
       .filter((provider) => {
+        if (!addonManager.isAddonEnabled(provider.id)) return false;
         const registration = nexusProviderRegistry.list().find((item) => item.provider.id === provider.id);
         return (
           !registration ||
@@ -469,6 +435,8 @@ export class AudioSourceResolver {
     const eligibleProviderIds = this.searchProviders
       .filter((provider) => {
         if (provider.id === 'local-device') return false;
+        if (!addonManager.isAddonEnabled(provider.id)) return false;
+        if (sourceHealthTracker.isInCooldown(provider.id)) return false;
         const registration = nexusProviderRegistry.list().find((item) => item.provider.id === provider.id);
         if (!registration) return true;
         const providerAccounts = activeAccounts.filter((account) => account.providerId === provider.id);
@@ -494,34 +462,17 @@ export class AudioSourceResolver {
       throw new DOMException('Source resolution cancelled', 'AbortError');
     }
 
-    const providerPriority = new Map(this.searchProviders.map((provider, index) => [provider.id, index]));
     const candidates = results.flatMap((result) =>
       result.status === 'fulfilled' ? result.value : []
     );
 
-    const filtered = candidates.filter(
-      (candidate) =>
-        candidate.available &&
-        candidate.streamUrl &&
-        !excludedUrls.has(candidate.streamUrl) &&
-        isSafeAudioUrl(candidate.streamUrl) &&
-        matchesTrackIdentity(track, candidate)
-    );
-
-    const ranked = rankCandidatesForQualityPreference(filtered, qualityPreference);
-    const rankedOrder = new Map(ranked.map((candidate, index) => [candidate, index]));
-
-    return ranked.sort((a, b) => {
-      const rankDiff =
-        (rankedOrder.get(a) ?? Number.MAX_SAFE_INTEGER) -
-        (rankedOrder.get(b) ?? Number.MAX_SAFE_INTEGER);
-      if (rankDiff !== 0) return rankDiff;
-      return (
-        (providerPriority.get(a.providerId) ?? Number.MAX_SAFE_INTEGER) -
-          (providerPriority.get(b.providerId) ?? Number.MAX_SAFE_INTEGER) ||
-        a.providerId.localeCompare(b.providerId)
-      );
+    const ranked = rankSourceCandidatesForTrack(track, candidates, {
+      preference: qualityPreference,
+      healthTracker: sourceHealthTracker,
+      excludedUrls,
     });
+
+    return ranked.map((entry) => entry.candidate);
   }
 }
 

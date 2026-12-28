@@ -7,7 +7,6 @@ import android.media.AudioManager;
 import android.media.AudioTrack;
 import android.media.MediaCodecInfo;
 import android.media.MediaCodecList;
-import android.os.Build;
 
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.common.C;
@@ -60,27 +59,13 @@ final class VeloraAudioDiagnostics {
                 put(entry, "supportedEncodings", encodingNames(device.getEncodings()));
                 devices.put(entry);
             }
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                android.media.AudioAttributes attributes = new android.media.AudioAttributes.Builder()
-                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
-                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build();
-                for (AudioDeviceInfo device : audioManager.getDevicesForAttributes(attributes)) {
-                    JSONObject route = new JSONObject();
-                    put(route, "id", device.getId());
-                    put(route, "name", device.getProductName() == null ? "Unnamed audio device" : device.getProductName().toString());
-                    put(route, "type", deviceTypeName(device.getType()));
-                    put(route, "usb", isUsbDeviceType(device.getType()));
-                    activeRoute.put(route);
-                }
-            }
         }
 
         put(result, "sourceQuality", sourceQuality);
         put(result, "outputDevices", devices);
         put(result, "activeOutputRoute", activeRoute);
-        put(result, "activeRouteKnown", Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU);
+        // AudioManager.getDevicesForAttributes() is @SystemApi (not in the public Android SDK).
+        put(result, "activeRouteKnown", false);
         put(result, "usbAudioDeviceConnected", usbConnected);
         put(result, "audioSessionId", player == null ? -1 : player.getAudioSessionId());
         int nativeRate = AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC);

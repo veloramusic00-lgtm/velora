@@ -14,6 +14,8 @@ import {
   formatProviderStatusLabel,
   type ProviderConfigurationStatus,
 } from '../../music/config/providerConfiguration';
+import { addonManager } from '../../music/addons/addonManager';
+import { getSearchTelemetrySummary } from '../../music/search/SearchTelemetry';
 
 const CATEGORIES = [
   'General',
@@ -43,6 +45,8 @@ export function SettingsPage() {
   const [confirmClearType, setConfirmClearType] = useState<'history' | 'search' | null>(null);
   const [providerStatuses, setProviderStatuses] = useState<ProviderConfigurationStatus[]>([]);
   const [providerStatusLoading, setProviderStatusLoading] = useState(false);
+  const [addons, setAddons] = useState(() => addonManager.listAddons());
+  const telemetrySummary = activeCat === 'Provider Connections' ? getSearchTelemetrySummary() : null;
 
   useEffect(() => {
     if (activeCat !== 'Provider Connections') return;
@@ -365,7 +369,82 @@ export function SettingsPage() {
         )}
 
         {activeCat === 'Provider Connections' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            {telemetrySummary && (
+              <section aria-label="Search telemetry health" className="v-card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                  <strong style={{ fontSize: 14 }}>Integration &amp; Search Health</strong>
+                  <span style={{ fontSize: 11, color: 'var(--v-text-muted)' }}>
+                    {telemetrySummary.totalSamples} recorded samples
+                  </span>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 10 }}>
+                  <div>
+                    <div style={{ fontSize: 11, color: 'var(--v-text-muted)' }}>Cache hit rate</div>
+                    <div className="tabular-nums" style={{ fontSize: 18, fontWeight: 700 }}>
+                      {Math.round(telemetrySummary.cacheHitRate * 100)}%
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 11, color: 'var(--v-text-muted)' }}>Hits / Misses</div>
+                    <div className="tabular-nums" style={{ fontSize: 18, fontWeight: 700 }}>
+                      {telemetrySummary.cacheHits} / {telemetrySummary.cacheMisses}
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 11, color: 'var(--v-text-muted)' }}>Failures / Timeouts</div>
+                    <div className="tabular-nums" style={{ fontSize: 18, fontWeight: 700 }}>
+                      {telemetrySummary.providerFailures} / {telemetrySummary.providerTimeouts}
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 11, color: 'var(--v-text-muted)' }}>Provider P50 / P95</div>
+                    <div className="tabular-nums" style={{ fontSize: 18, fontWeight: 700 }}>
+                      {telemetrySummary.byMetric.provider_response_ms
+                        ? `${Math.round(telemetrySummary.byMetric.provider_response_ms.p50Ms)} / ${Math.round(telemetrySummary.byMetric.provider_response_ms.p95Ms)} ms`
+                        : '—'}
+                    </div>
+                  </div>
+                </div>
+              </section>
+            )}
+
+            <section aria-label="Modular provider addons" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <strong style={{ fontSize: 14 }}>Source Addons &amp; Lifecycle</strong>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 10 }}>
+                {addons.map((addon) => {
+                  const enabled = addon.state === 'enabled';
+                  return (
+                    <div key={addon.manifest.id} className="v-card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                        <strong style={{ fontSize: 13 }}>{addon.manifest.name}</strong>
+                        <span className="v-badge" style={{ textTransform: 'capitalize' }}>
+                          {addon.state}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 11, color: 'var(--v-text-muted)' }}>
+                        {addon.manifest.kind} • v{addon.manifest.version} • Priority {addon.manifest.priority}
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 4 }}>
+                        <button
+                          type="button"
+                          className={`v-btn ${enabled ? 'v-btn--secondary' : 'v-btn--primary'}`}
+                          style={{ minHeight: 28, padding: '0 10px', fontSize: 11.5 }}
+                          onClick={() => {
+                            if (enabled) addonManager.disableAddon(addon.manifest.id);
+                            else addonManager.enableAddon(addon.manifest.id);
+                            setAddons(addonManager.listAddons());
+                          }}
+                        >
+                          {enabled ? 'Disable' : 'Enable'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
               <p style={{ margin: 0, maxWidth: 720, fontSize: 13, color: 'var(--v-text-secondary)', lineHeight: 1.5 }}>
                 Provider activation uses Supabase Edge Function secrets. VELORA never displays or exposes credential values.

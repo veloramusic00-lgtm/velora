@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { ListeningHistoryEntry, Track } from '../../../types/velora';
-import { getPersonalizedRecommendations } from '../PersonalizedRecommendations';
+import {
+  deriveSkippedTrackIdsFromHistory,
+  getPersonalizedRecommendations,
+  getSimilarTracks,
+} from '../PersonalizedRecommendations';
 
 function track(
   id: string,
@@ -88,5 +92,43 @@ describe('personalized recommendations', () => {
     });
 
     expect(recommendations.map(({ id }) => id)).toEqual(['followed']);
+  });
+
+  it('factors playlist curation activity and penalizes skipped tracks', () => {
+    const curated = track('curated', 'artist-1', ['jazz']);
+    const peer = track('peer', 'artist-1', ['jazz']);
+    const skipped = track('skipped', 'artist-1', ['jazz']);
+
+    const recommendations = getPersonalizedRecommendations({
+      tracks: [curated, peer, skipped],
+      history: [],
+      likedTrackIds: [],
+      followedArtistIds: [],
+      playlistTrackIds: ['curated'],
+      skippedTrackIds: ['skipped'],
+    });
+
+    expect(recommendations.map(({ id }) => id)).toEqual(['peer']);
+  });
+
+  it('finds similar playable tracks ordered by artist, genre, and language affinity', () => {
+    const seed = track('seed', 'artist-1', ['ambient', 'electronic']);
+    const sameArtistAndGenre = track('both', 'artist-1', ['ambient']);
+    const sameGenreOnly = track('genre', 'artist-2', ['ambient', 'electronic']);
+    const unrelated = track('other', 'artist-3', ['metal']);
+    const unavailable = track('unavail', 'artist-1', ['ambient'], 'unavailable');
+
+    const similar = getSimilarTracks(seed, [seed, sameArtistAndGenre, sameGenreOnly, unrelated, unavailable]);
+    expect(similar.map(({ id }) => id)).toEqual(['both', 'genre']);
+  });
+
+  it('derives skipped track IDs from genuine short incomplete history events', () => {
+    const skipped = deriveSkippedTrackIdsFromHistory([
+      { id: 'h1', trackId: 'skip-me', playedAtIso: '2026-12-20T10:00:00Z', durationListenedSec: 12, completed: false },
+      { id: 'h2', trackId: 'skip-me', playedAtIso: '2026-12-20T11:00:00Z', durationListenedSec: 8, completed: false },
+      { id: 'h3', trackId: 'liked-track', playedAtIso: '2026-12-20T12:00:00Z', durationListenedSec: 10, completed: false },
+      { id: 'h4', trackId: 'liked-track', playedAtIso: '2026-12-20T13:00:00Z', durationListenedSec: 200, completed: true },
+    ]);
+    expect(skipped).toEqual(['skip-me']);
   });
 });
