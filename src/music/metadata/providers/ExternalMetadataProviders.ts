@@ -33,14 +33,21 @@ export abstract class ExternalMetadataProvider {
   protected abstract readonly proxyProvider: 'lastfm' | 'discogs' | 'spotify' | 'youtube' | 'applemusic' | 'deezer';
   public abstract readonly providerName: MetadataProviderName;
 
+  private credentialConfirmed = false;
+
   constructor(config: ExternalMetadataConfig = {}) {
     this.fetchFn = config.fetchFn;
     this.endpoint = config.endpoint ?? '/functions/v1/metadata-proxy';
     this.timeoutMs = config.timeoutMs ?? 12_000;
   }
 
+  public setCredentialConfirmed(confirmed: boolean): void {
+    this.credentialConfirmed = confirmed;
+  }
+
   public isConfigured(): boolean {
-    return Boolean(this.fetchFn || getOptionalSupabaseClient());
+    if (this.fetchFn) return true;
+    return Boolean(getOptionalSupabaseClient() && this.credentialConfirmed);
   }
 
   protected async request(params: Record<string, string>, signal?: AbortSignal): Promise<unknown> {
@@ -286,6 +293,10 @@ export class AppleMusicProvider extends ExternalMetadataProvider {
 export class DeezerProvider extends ExternalMetadataProvider {
   protected readonly proxyProvider = 'deezer' as const;
   public readonly providerName = 'deezer' as const;
+
+  public override isConfigured(): boolean {
+    return Boolean(this.fetchFn || getOptionalSupabaseClient());
+  }
 
   public async search(query: string, limit = 10, signal?: AbortSignal): Promise<NormalizedRecordingMetadata[]> {
     const payload = await this.request({ q: query.trim(), limit: String(Math.min(100, Math.max(1, limit))) }, signal);

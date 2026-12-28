@@ -34,6 +34,10 @@ export interface PublicProviderConfiguration {
 
 export type ProviderStatusLabel =
   | 'Connected'
+  | 'Authenticated'
+  | 'Configured'
+  | 'Checking…'
+  | 'Public (Unverified)'
   | 'Not Configured'
   | 'Authentication Failed'
   | 'API Error'
@@ -46,11 +50,13 @@ export function formatProviderStatusLabel(
   if (provider.state === 'connected') {
     return provider.credentialRequired ? 'Connected' : 'Metadata Working';
   }
-  if (provider.state === 'authenticated') return 'Connected';
+  if (provider.state === 'authenticated') return 'Authenticated';
+  if (provider.state === 'configured') return 'Configured';
+  if (provider.state === 'checking') return 'Checking…';
+  if (provider.state === 'public') return 'Public (Unverified)';
   if (provider.state === 'missing') return 'Not Configured';
   if (provider.state === 'invalid') return 'Authentication Failed';
   if (provider.state === 'error') return 'API Error';
-  if (provider.state === 'public') return 'API Error';
   return 'Not Configured';
 }
 

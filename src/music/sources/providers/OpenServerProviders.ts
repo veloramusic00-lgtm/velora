@@ -38,13 +38,20 @@ export abstract class OpenServerProvider implements AudioProvider {
   protected readonly timeoutMs: number;
   protected abstract readonly proxyProvider: 'ampache' | 'funkwhale' | 'mopidy';
 
+  private serverConfigured = false;
+
   constructor(options: ServerOptions = {}) {
     this.fetchFn = options.fetchFn;
     this.timeoutMs = options.timeoutMs ?? 12_000;
   }
 
+  public setServerConfigured(configured: boolean): void {
+    this.serverConfigured = configured;
+  }
+
   public isConfigured(): boolean {
-    return Boolean(this.fetchFn || getOptionalSupabaseClient());
+    if (this.fetchFn) return true;
+    return Boolean(getOptionalSupabaseClient() && this.serverConfigured);
   }
 
   public getConfigurationNotice(): string | null {

@@ -389,9 +389,15 @@ export function SettingsPage() {
                 {providerStatuses.map((provider) => {
                   const statusLabel = formatProviderStatusLabel(provider);
                   const color =
-                    statusLabel === 'Connected' || statusLabel === 'Metadata Working' || statusLabel === 'Playback Working'
+                    statusLabel === 'Connected' ||
+                    statusLabel === 'Authenticated' ||
+                    statusLabel === 'Metadata Working' ||
+                    statusLabel === 'Playback Working'
                       ? 'var(--v-success)'
-                      : statusLabel === 'Not Configured'
+                      : statusLabel === 'Not Configured' ||
+                          statusLabel === 'Configured' ||
+                          statusLabel === 'Checking…' ||
+                          statusLabel === 'Public (Unverified)'
                         ? 'var(--v-warning)'
                         : 'var(--v-error)';
                   return (
