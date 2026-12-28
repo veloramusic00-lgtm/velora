@@ -1,3 +1,4 @@
+import { isSafeAudioUrl } from '../../../audio/sources/AudioSourceManager';
 import { createMusicError } from '../../errors/musicErrors';
 import { RateLimitedScheduler } from '../../metadata/providers/RateLimitedScheduler';
 import { normalizeUnicodeText } from '../../metadata/utils/metadataNormalizer';
@@ -43,20 +44,49 @@ function isPermittedOpenLicense(licenseUrl?: string): boolean {
   return PERMITTED_OPEN_LICENSES.some((prefix) => lower.includes(prefix));
 }
 
-function selectBestAudioFile(files: IaItemFile[]): { file: IaItemFile; codec: string; lossless: boolean } | null {
-  const candidates: Array<{ file: IaItemFile; codec: string; lossless: boolean; rank: number }> = [];
+function classifyIaFile(file: IaItemFile): { codec: string; format: string; reportedLossless: boolean; rank: number } | null {
+  if (!file.name) return null;
+  const lowerName = file.name.toLowerCase();
+  const lowerFormat = (file.format ?? '').toLowerCase();
+
+  // Prefer provider media format metadata when present so misnamed files are not misclassified
+  if (lowerFormat.includes('mp3')) {
+    return { codec: 'MP3', format: 'MP3', reportedLossless: false, rank: 60 };
+  }
+  if (lowerFormat.includes('vorbis') || lowerFormat.includes('ogg')) {
+    return { codec: 'OGG Vorbis', format: 'OGG', reportedLossless: false, rank: 70 };
+  }
+  if (lowerFormat.includes('opus')) {
+    return { codec: 'Opus', format: 'Opus', reportedLossless: false, rank: 75 };
+  }
+  if (lowerFormat.includes('flac') && lowerName.endsWith('.flac')) {
+    return { codec: 'FLAC', format: 'FLAC', reportedLossless: true, rank: 100 };
+  }
+  if ((lowerFormat.includes('wave') || lowerFormat === 'wav') && lowerName.endsWith('.wav')) {
+    return { codec: 'PCM (WAV)', format: 'WAV', reportedLossless: true, rank: 95 };
+  }
+  if (!lowerFormat) {
+    if (lowerName.endsWith('.flac')) return { codec: 'FLAC', format: 'FLAC', reportedLossless: true, rank: 100 };
+    if (lowerName.endsWith('.wav')) return { codec: 'PCM (WAV)', format: 'WAV', reportedLossless: true, rank: 95 };
+    if (lowerName.endsWith('.ogg')) return { codec: 'OGG Vorbis', format: 'OGG', reportedLossless: false, rank: 70 };
+    if (lowerName.endsWith('.mp3')) return { codec: 'MP3', format: 'MP3', reportedLossless: false, rank: 60 };
+  }
+  return null;
+}
+
+function selectBestAudioFile(files: IaItemFile[]): { file: IaItemFile; codec: string; format: string; lossless: boolean } | null {
+  const candidates: Array<{ file: IaItemFile; codec: string; format: string; lossless: boolean; rank: number }> = [];
   for (const f of files) {
-    if (!f.name) continue;
-    const lower = f.name.toLowerCase();
-    if (lower.endsWith('.flac')) {
-      candidates.push({ file: f, codec: 'FLAC', lossless: true, rank: 100 });
-    } else if (lower.endsWith('.wav')) {
-      candidates.push({ file: f, codec: 'WAV', lossless: true, rank: 95 });
-    } else if (lower.endsWith('.ogg')) {
-      candidates.push({ file: f, codec: 'OGG Vorbis', lossless: false, rank: 70 });
-    } else if (lower.endsWith('.mp3')) {
-      candidates.push({ file: f, codec: 'MP3', lossless: false, rank: 60 });
-    }
+    const classified = classifyIaFile(f);
+    if (!classified) continue;
+    candidates.push({
+      file: f,
+      codec: classified.codec,
+      format: classified.format,
+      // Remote archive files are not binary-signature verified yet
+      lossless: false,
+      rank: classified.rank,
+    });
   }
   candidates.sort((a, b) => b.rank - a.rank);
   return candidates[0] ?? null;
@@ -66,35 +96,12 @@ function collectAvailableVersions(cleanId: string, files: IaItemFile[]): Quality
   const seen = new Set<string>();
   const versions: QualityVersionOption[] = [];
   for (const f of files) {
-    if (!f.name) continue;
-    const lower = f.name.toLowerCase();
-    let format = '';
-    let codec = '';
-    let lossless = false;
-    let tier: QualityVersionOption['tier'] = 'lossy';
-    if (lower.endsWith('.flac')) {
-      format = 'FLAC';
-      codec = 'FLAC';
-      lossless = true;
-      tier = 'lossless';
-    } else if (lower.endsWith('.wav')) {
-      format = 'WAV';
-      codec = 'PCM (WAV)';
-      lossless = true;
-      tier = 'lossless';
-    } else if (lower.endsWith('.ogg')) {
-      format = 'OGG';
-      codec = 'Vorbis';
-      lossless = false;
-      tier = 'lossy';
-    } else if (lower.endsWith('.mp3')) {
-      format = 'MP3';
-      codec = 'MP3';
-      lossless = false;
-      tier = 'lossy';
-    } else {
-      continue;
-    }
+    const classified = classifyIaFile(f);
+    if (!classified || !f.name) continue;
+    const { format, codec, reportedLossless } = classified;
+    const tier: QualityVersionOption['tier'] = reportedLossless ? 'unknown' : 'lossy';
+    const downloadUrl = `https://archive.org/download/${encodeURIComponent(cleanId)}/${encodeURIComponent(f.name)}`;
+    if (!isSafeAudioUrl(downloadUrl)) continue;
 
     const dedupeKey = `${format}:${f.name}`;
     if (seen.has(dedupeKey)) continue;
@@ -103,17 +110,17 @@ function collectAvailableVersions(cleanId: string, files: IaItemFile[]): Quality
     const sizeBytes = f.size && Number.isFinite(Number(f.size)) ? Number(f.size) : null;
     versions.push({
       id: `ia-ver-${cleanId}-${f.name}`,
-      formatLabel: lossless
-        ? `${format} container (file signature not inspected)`
+      formatLabel: reportedLossless
+        ? `${format} container (signature unverified)`
         : `${format} (provider-reported archive file)`,
       codec,
       sampleRateHz: null,
       bitDepth: null,
       bitrateKbps: null,
       fileSizeBytes: sizeBytes,
-      isLossless: lossless,
+      isLossless: false,
       tier,
-      downloadUrl: `https://archive.org/download/${encodeURIComponent(cleanId)}/${encodeURIComponent(f.name)}`,
+      downloadUrl,
       downloadEligible: true,
       licenseNote: 'Public / Creative Commons Open Archive Download',
     });
@@ -220,6 +227,7 @@ export class InternetArchiveAudioProvider implements AudioProvider {
         : normalizeUnicodeText(artistRaw ?? 'Public Domain Contributor');
       const title = normalizeUnicodeText(payload.metadata?.title ?? cleanId);
       const streamUrl = `https://archive.org/download/${encodeURIComponent(cleanId)}/${encodeURIComponent(best.file.name)}`;
+      if (!isSafeAudioUrl(streamUrl)) return null;
       const isPublicDomain = licenseUrl!.toLowerCase().includes('publicdomain') || licenseUrl!.toLowerCase().includes('zero');
 
       const durationSec = best.file.length ? Math.round(Number(best.file.length)) : null;

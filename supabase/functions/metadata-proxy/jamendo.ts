@@ -31,18 +31,34 @@ function getResponseFormat(url: string | undefined, requested: JamendoAudioForma
   return requested;
 }
 
+function sanitizeHttpsUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' ? parsed.toString() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function formatTrack(
   track: JamendoTrack,
   streamRequested: JamendoAudioFormat,
   downloadRequested: JamendoAudioFormat = streamRequested
 ): JamendoTrack {
+  const safeAudio = sanitizeHttpsUrl(track.audio);
+  const safeDownload = track.audiodownload_allowed === true ? sanitizeHttpsUrl(track.audiodownload) : undefined;
   return {
     ...track,
-    ...(track.audio
-      ? { _veloraAudioFormat: getResponseFormat(track.audio, streamRequested) }
+    ...(safeAudio ? { audio: safeAudio } : { audio: undefined }),
+    ...(safeDownload ? { audiodownload: safeDownload } : { audiodownload: undefined }),
+    ...(safeAudio
+      ? { _veloraAudioFormat: getResponseFormat(safeAudio, streamRequested) }
       : {}),
-    ...(track.audiodownload && track.audiodownload_allowed === true
-      ? { _veloraDownloadFormat: getResponseFormat(track.audiodownload, downloadRequested) }
+    ...(safeDownload
+      ? { _veloraDownloadFormat: getResponseFormat(safeDownload, downloadRequested) }
       : {}),
   };
 }
@@ -94,6 +110,20 @@ export async function searchJamendoTracks(
       body: {
         ...fallback.payload,
         results: (fallback.payload.results ?? []).map((track) => formatTrack(track, 'mp32')),
+      },
+    };
+  }
+
+  const primaryHeaders =
+    primary.payload && typeof primary.payload.headers === 'object' && primary.payload.headers !== null
+      ? (primary.payload.headers as { status?: string; code?: number; error_message?: string })
+      : null;
+  if (primaryHeaders && primaryHeaders.status === 'failed') {
+    const authFailure = primaryHeaders.code === 5 || primaryHeaders.code === 6;
+    return {
+      status: authFailure ? 401 : 502,
+      body: {
+        error: primaryHeaders.error_message || 'Jamendo API rejected the request.',
       },
     };
   }

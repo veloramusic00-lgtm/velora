@@ -1,3 +1,4 @@
+import { isSafeAudioUrl } from '../../../audio/sources/AudioSourceManager';
 import { getOptionalSupabaseClient } from '../../../lib/supabase';
 import { createMusicError } from '../../errors/musicErrors';
 import type { Track } from '../../../types/velora';
@@ -31,6 +32,16 @@ function formatName(format?: JamendoFormat): string {
   if (format === 'mp31' || format === 'mp32') return 'MP3';
   if (format === 'ogg') return 'OGG';
   return 'Unknown';
+}
+
+function isSafeLicenseUrl(raw?: string): boolean {
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
 }
 
 function formatTier(format?: JamendoFormat): 'lossy' | 'unknown' {
@@ -175,12 +186,17 @@ export class JamendoAudioProvider implements AudioProvider {
     }
 
     return (payload.results ?? [])
-      .filter((track) => Boolean(track.audio))
+      .filter((track) => Boolean(track.audio && isSafeAudioUrl(track.audio)))
       .map((track) => {
+        const streamUrl = track.audio && isSafeAudioUrl(track.audio) ? track.audio : null;
         const streamFormat = track._veloraAudioFormat;
-        const downloadPermitted = track.audiodownload_allowed === true;
-        const downloadUrl = downloadPermitted ? track.audiodownload ?? null : null;
-        const downloadFormat = downloadPermitted ? track._veloraDownloadFormat : undefined;
+        const hasValidLicense = isSafeLicenseUrl(track.license_ccurl);
+        const downloadPermitted = track.audiodownload_allowed === true && hasValidLicense;
+        const downloadUrl =
+          downloadPermitted && track.audiodownload && isSafeAudioUrl(track.audiodownload)
+            ? track.audiodownload
+            : null;
+        const downloadFormat = downloadUrl ? track._veloraDownloadFormat : undefined;
         const streamFormatName = formatName(streamFormat);
         const downloadFormatName = formatName(downloadFormat);
 
@@ -190,7 +206,7 @@ export class JamendoAudioProvider implements AudioProvider {
           providerId: this.id,
           providerLabel: this.displayName,
           sourceType: 'remote-url' as const,
-          streamUrl: track.audio ?? null,
+          streamUrl,
           downloadUrl,
           requiresCors: true,
           title: track.name ?? 'Untitled Track',

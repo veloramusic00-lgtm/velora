@@ -127,4 +127,41 @@ describe('Jamendo metadata proxy', () => {
     expect(result.body).toEqual({ results: [] });
     expect(fetchFn).toHaveBeenCalledTimes(1);
   });
+
+  it('rejects HTTP 200 failed Jamendo API envelopes and strips non-HTTPS audio URLs', async () => {
+    const failedFetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            headers: { status: 'failed', code: 5, error_message: 'Invalid client_id' },
+            results: [],
+          }),
+          { status: 200 }
+        )
+    );
+    const failed = await searchJamendoTracks('bad-id', { search: 'ambient' }, failedFetch as typeof fetch);
+    expect(failed.status).toBe(401);
+    expect(failed.body).toEqual({ error: 'Invalid client_id' });
+
+    const mixedFetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            results: [
+              {
+                id: 'insecure',
+                audio: 'http://audio.example/insecure?format=flac',
+                audiodownload: 'http://audio.example/insecure-dl?format=flac',
+                audiodownload_allowed: true,
+              },
+            ],
+          }),
+          { status: 200 }
+        )
+    );
+    const mixed = await searchJamendoTracks('ok-id', { search: 'ambient' }, mixedFetch as typeof fetch);
+    const body = mixed.body as { results: Array<Record<string, unknown>> };
+    expect(body.results[0].audio).toBeUndefined();
+    expect(body.results[0].audiodownload).toBeUndefined();
+  });
 });

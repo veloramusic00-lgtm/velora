@@ -1,3 +1,4 @@
+import { isSafeAudioUrl } from '../../../audio/sources/AudioSourceManager';
 import { createMusicError } from '../../errors/musicErrors';
 import { RateLimitedScheduler } from '../../metadata/providers/RateLimitedScheduler';
 import { normalizeUnicodeText } from '../../metadata/utils/metadataNormalizer';
@@ -166,12 +167,14 @@ export class AudiusAudioProvider implements AudioProvider {
     const streamEligible = t.is_streamable !== false;
     const downloadEligible = Boolean(t.is_downloadable ?? t.downloadable);
 
-    const streamUrl = streamEligible
+    const rawStreamUrl = streamEligible
       ? `${AUDIUS_API_BASE}/tracks/${encodeURIComponent(trackId)}/stream?app_name=${encodeURIComponent(this.appName)}`
       : null;
-    const downloadUrl = downloadEligible
+    const rawDownloadUrl = downloadEligible
       ? `${AUDIUS_API_BASE}/tracks/${encodeURIComponent(trackId)}/download?app_name=${encodeURIComponent(this.appName)}`
       : null;
+    const streamUrl = rawStreamUrl && isSafeAudioUrl(rawStreamUrl) ? rawStreamUrl : null;
+    const downloadUrl = rawDownloadUrl && isSafeAudioUrl(rawDownloadUrl) ? rawDownloadUrl : null;
 
     const versions: QualityVersionOption[] = [];
     if (downloadUrl) {
