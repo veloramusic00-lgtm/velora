@@ -380,7 +380,11 @@ function AppRoutes() {
         />
         <Route
           path="/acquire"
-          element={<Navigate to={`/search${location.search}`} replace />}
+          element={(() => {
+            const params = new URLSearchParams(location.search);
+            if (!params.has('intent')) params.set('intent', 'acquire');
+            return <Navigate to={`/search?${params.toString()}`} replace />;
+          })()}
         />
         <Route
           path="/downloads"

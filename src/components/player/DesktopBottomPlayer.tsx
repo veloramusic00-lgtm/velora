@@ -27,7 +27,7 @@ const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 2];
 
 export function DesktopBottomPlayer() {
   const navigate = useNavigate();
-  const { settings } = useAppState();
+  const { settings, notify } = useAppState();
   const {
     currentTrack,
     isPlaying,
@@ -246,12 +246,21 @@ export function DesktopBottomPlayer() {
           <button
             type="button"
             className="v-badge"
-            title={playbackError.message}
-            aria-label={playbackError.message}
+            title={
+              playbackError.code === 'UNAVAILABLE_SOURCE'
+                ? 'No playable source found. Click to search for an alternative.'
+                : `${playbackError.message} — Click to dismiss.`
+            }
+            aria-label={
+              playbackError.code === 'UNAVAILABLE_SOURCE'
+                ? `No playable source for ${currentTrack.title}. Find an alternative source.`
+                : `Playback issue: ${playbackError.message}. Click to dismiss.`
+            }
             onClick={() => {
               if (playbackError.code === 'UNAVAILABLE_SOURCE') {
-                navigate('/local-music');
+                navigate(`/search?q=${encodeURIComponent(currentTrack.title)}&intent=acquire`);
               } else {
+                notify(playbackError.message, 'warning');
                 clearPlaybackError();
               }
             }}
@@ -263,7 +272,7 @@ export function DesktopBottomPlayer() {
               whiteSpace: 'nowrap',
             }}
           >
-            {playbackError.code === 'UNAVAILABLE_SOURCE' ? 'No Audio' : 'Err'}
+            {playbackError.code === 'UNAVAILABLE_SOURCE' ? 'Find source' : 'Playback issue'}
           </button>
         )}
         <button

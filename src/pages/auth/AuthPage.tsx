@@ -7,7 +7,7 @@ import { useAuthContext } from '../../context/AuthContext';
 
 type AuthMode = 'signin' | 'signup' | 'forgot';
 const SUPABASE_MISSING_MESSAGE =
-  'Supabase environment variables are missing. Configure VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.';
+  'Cloud sign-in is not configured in this build yet. You can continue listening locally as a guest.';
 
 export function AuthPage() {
   const navigate = useNavigate();
@@ -115,7 +115,7 @@ export function AuthPage() {
     setErrorMsg(null);
     setInfoMsg(null);
     if (!supabaseReady) {
-      setErrorMsg('Supabase configuration missing.');
+      setErrorMsg(SUPABASE_MISSING_MESSAGE);
       return;
     }
     setGoogleLoading(true);

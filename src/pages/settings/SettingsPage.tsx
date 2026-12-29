@@ -105,8 +105,8 @@ export function SettingsPage() {
         <div>
           <h1 style={{ fontSize: 24, fontWeight: 700, letterSpacing: '-0.025em' }}>Settings</h1>
           <p style={{ fontSize: 13, color: 'var(--v-text-secondary)' }}>
-            All 13 VELORA preference categories •{' '}
-            {isAuthenticated ? 'Cloud synchronized to your Supabase account.' : 'Stored locally in guest mode.'}
+            Preferences &amp; connected services •{' '}
+            {isAuthenticated ? 'Cloud synchronized to your account.' : 'Stored locally on this device.'}
           </p>
         </div>
         <button type="button" className="v-btn v-btn--secondary" onClick={resetSettings}>
@@ -271,7 +271,7 @@ export function SettingsPage() {
               />
             </label>
             <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>Volume normalisation (ReplayGain Track Mode)</span>
+              <span>Keep tracks at a balanced volume (ReplayGain)</span>
               <input
                 type="checkbox"
                 checked={settings.playback.volumeNormalisation}

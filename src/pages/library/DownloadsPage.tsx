@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { AddMusicNav } from '../../components/library/AddMusicNav';
 import { QualityBadge } from '../../components/ui/QualityBadge';
 import { useAppState } from '../../context/AppStateContext';
 import { usePlayer } from '../../context/PlayerContext';
@@ -637,7 +638,13 @@ export function DownloadsPage() {
         paddingTop: 'calc(12px + env(safe-area-inset-top, 0px))',
       }}
     >
-      <h1 style={{ fontSize: 28, fontWeight: 600 }}>Downloads &amp; Storage Dashboard</h1>
+      <div>
+        <h1 style={{ fontSize: 28, fontWeight: 600 }}>Downloads &amp; Storage Dashboard</h1>
+        <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', marginTop: 4 }}>
+          Track permitted offline downloads, verify saved files, and manage device storage.
+        </p>
+      </div>
+      <AddMusicNav active="downloads" />
       <DownloadsSection />
     </div>
   );

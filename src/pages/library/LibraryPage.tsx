@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AlbumCard, ArtistCard, PlaylistCard } from '../../components/music/MediaCard';
 import { TrackRow } from '../../components/music/TrackRow';
+import { AddMusicNav } from '../../components/library/AddMusicNav';
 import { BottomSheet } from '../../components/spotify-ui/BottomSheet';
 import { ArtworkImage } from '../../components/ui/ArtworkImage';
 import { DialogModal } from '../../components/ui/DialogModal';
@@ -80,6 +81,8 @@ export function LibraryPage() {
   const [editTitle, setEditTitle] = useState('');
   const [editArtist, setEditArtist] = useState('');
   const [editAlbum, setEditAlbum] = useState('');
+  const [confirmDeleteCloudId, setConfirmDeleteCloudId] = useState<string | null>(null);
+  const [deletingCloudId, setDeletingCloudId] = useState<string | null>(null);
 
   const changeTab = (next: LibraryTab) => {
     setSearchParams(next === 'all' ? {} : { tab: next });
@@ -490,8 +493,11 @@ export function LibraryPage() {
         <section>
           <h2 className="sp-section-head__title" style={{ fontSize: 17, marginBottom: 12 }}>Albums ({savedAlbums.length})</h2>
           {savedAlbums.length === 0 ? (
-            <div className="v-card" style={{ padding: 20, fontSize: 13, color: 'var(--v-text-secondary)' }}>
-              No saved albums yet. Explore releases to bookmark albums to your library.
+            <div className="v-card" style={{ padding: 20, fontSize: 13, color: 'var(--v-text-secondary)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+              <span>No saved albums yet. Explore releases to bookmark albums to your library.</span>
+              <Link to="/explore" className="v-btn v-btn--secondary" style={{ minHeight: 34, padding: '0 12px', fontSize: 12 }}>
+                Explore Albums
+              </Link>
             </div>
           ) : viewMode === 'list' ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -527,8 +533,11 @@ export function LibraryPage() {
         <section>
           <h2 className="sp-section-head__title" style={{ fontSize: 17, marginBottom: 12 }}>Artists ({libraryArtists.length})</h2>
           {libraryArtists.length === 0 ? (
-            <div className="v-card" style={{ padding: 20, fontSize: 13, color: 'var(--v-text-secondary)' }}>
-              No followed artists yet.
+            <div className="v-card" style={{ padding: 20, fontSize: 13, color: 'var(--v-text-secondary)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+              <span>No followed artists yet.</span>
+              <Link to="/explore" className="v-btn v-btn--secondary" style={{ minHeight: 34, padding: '0 12px', fontSize: 12 }}>
+                Discover Artists
+              </Link>
             </div>
           ) : viewMode === 'list' ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -560,8 +569,16 @@ export function LibraryPage() {
         <section>
           <h2 className="sp-section-head__title" style={{ fontSize: 17, marginBottom: 10 }}>Songs ({filteredTracks.length})</h2>
           {filteredTracks.length === 0 ? (
-            <div className="v-card" style={{ padding: 20, fontSize: 13, color: 'var(--v-text-secondary)' }}>
-              No matching tracks loaded in this session. Import local files or acquire open-licensed tracks to listen.
+            <div className="v-card" style={{ padding: 20, fontSize: 13, color: 'var(--v-text-secondary)', display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'flex-start' }}>
+              <span>No matching tracks loaded in this session. Search open-licensed music or import your own files to listen.</span>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <Link to="/search?intent=acquire" className="v-btn v-btn--primary" style={{ minHeight: 34, padding: '0 12px', fontSize: 12 }}>
+                  Find Open Music
+                </Link>
+                <Link to="/local-music" className="v-btn v-btn--secondary" style={{ minHeight: 34, padding: '0 12px', fontSize: 12 }}>
+                  Import Local Files
+                </Link>
+              </div>
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -575,6 +592,7 @@ export function LibraryPage() {
 
       {tab === 'music' && (
         <section style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+          <AddMusicNav active="cloud" />
           <div className="v-card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
               <div>
@@ -679,13 +697,45 @@ export function LibraryPage() {
                       </button>
                       <button
                         type="button"
-                        className="v-icon-btn v-icon-btn--plain"
-                        aria-label={`Delete ${track.title} from My Music`}
-                        onClick={() => void deletePrivateAudioTrack(track.id)}
-                        style={{ width: 36, height: 36, flexShrink: 0 }}
+                        className={confirmDeleteCloudId === track.id ? 'v-btn v-btn--secondary' : 'v-icon-btn v-icon-btn--plain'}
+                        disabled={deletingCloudId === track.id}
+                        aria-label={
+                          confirmDeleteCloudId === track.id
+                            ? `Confirm deletion of ${track.title} from My Music`
+                            : `Delete ${track.title} from My Music`
+                        }
+                        onClick={() => {
+                          if (confirmDeleteCloudId !== track.id) {
+                            setConfirmDeleteCloudId(track.id);
+                            return;
+                          }
+                          setDeletingCloudId(track.id);
+                          void deletePrivateAudioTrack(track.id).finally(() => {
+                            setDeletingCloudId(null);
+                            setConfirmDeleteCloudId(null);
+                          });
+                        }}
+                        style={
+                          confirmDeleteCloudId === track.id
+                            ? { minHeight: 32, padding: '0 10px', fontSize: 11.5, color: 'var(--v-error)', flexShrink: 0 }
+                            : { width: 36, height: 36, flexShrink: 0 }
+                        }
                       >
-                        <Trash2 size={16} />
+                        <Trash2 size={15} aria-hidden="true" />
+                        {confirmDeleteCloudId === track.id && (
+                          <span>{deletingCloudId === track.id ? 'Deleting…' : 'Confirm'}</span>
+                        )}
                       </button>
+                      {confirmDeleteCloudId === track.id && deletingCloudId !== track.id && (
+                        <button
+                          type="button"
+                          className="v-btn v-btn--ghost"
+                          style={{ minHeight: 32, padding: '0 8px', fontSize: 11.5, flexShrink: 0 }}
+                          onClick={() => setConfirmDeleteCloudId(null)}
+                        >
+                          Cancel
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>

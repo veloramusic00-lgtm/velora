@@ -128,7 +128,7 @@ export function MobileMiniPlayer() {
           >
             {playbackError
               ? playbackError.code === 'UNAVAILABLE_SOURCE'
-                ? 'No audio asset — tap to open'
+                ? 'No playable source — tap for options'
                 : playbackError.message
               : busy
                 ? 'Buffering audio...'

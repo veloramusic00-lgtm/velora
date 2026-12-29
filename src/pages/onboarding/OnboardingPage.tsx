@@ -70,14 +70,16 @@ export function OnboardingPage() {
   };
 
   const handleSaveAuth = (asGuest: boolean) => {
-    if (!asGuest && nameInput.trim().length < 2) {
-      setAuthError('Enter at least 2 characters for your local listener profile, or continue as Guest.');
+    const trimmed = nameInput.trim();
+    const useGuest = asGuest || trimmed.length === 0;
+    if (!useGuest && trimmed.length < 2) {
+      setAuthError('Enter at least 2 characters for your local name, or leave it blank to continue as Guest.');
       return;
     }
     setAuthError('');
     updateProfile({
-      displayName: asGuest ? 'Listener' : nameInput.trim(),
-      accountMode: asGuest ? 'Local Guest' : 'Local Profile',
+      displayName: useGuest ? 'Listener' : trimmed,
+      accountMode: useGuest ? 'Local Guest' : 'Local Profile',
     });
     setStage('preferences');
   };
@@ -303,10 +305,10 @@ export function OnboardingPage() {
               <>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                   <UserCheck size={20} color="var(--v-accent-soft)" />
-                  <h1 style={{ fontSize: 22, fontWeight: 600 }}>VELORA Account & Listener Profile</h1>
+                  <h1 style={{ fontSize: 22, fontWeight: 600 }}>Get Started</h1>
                 </div>
                 <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', lineHeight: 1.5 }}>
-                  Sign in with your VELORA account or Google to sync your library across devices, or continue locally as a guest.
+                  Sign in to sync your playlists and library across devices, or start listening right away as a guest on this device.
                 </p>
 
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
@@ -427,8 +429,7 @@ export function OnboardingPage() {
                   <h1 style={{ fontSize: 22, fontWeight: 600 }}>Initial Audio Profile</h1>
                 </div>
                 <p style={{ fontSize: 13, color: 'var(--v-text-secondary)' }}>
-                  Pick a starting 10-band equalizer curve. You can adjust every frequency band anytime in the Audio
-                  Control Centre.
+                  Start with Flat for unaltered playback, or pick a gentle preset. You can adjust the equalizer anytime in Settings or the Audio Centre.
                 </p>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
                   {EQUALIZER_PRESETS.slice(0, 6).map((preset) => {
@@ -442,7 +443,7 @@ export function OnboardingPage() {
                         style={{ justifyContent: 'flex-start', minHeight: 42 }}
                         onClick={() => setSelectedPreset(preset.id)}
                       >
-                        {preset.name}
+                        {preset.id === 'flat' ? `${preset.name} (Recommended)` : preset.name}
                       </button>
                     );
                   })}

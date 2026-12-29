@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { TrackRow } from '../../components/music/TrackRow';
+import { AddMusicNav } from '../../components/library/AddMusicNav';
 import { ConversionPanel } from '../../components/library/ConversionPanel';
 import { useAppState } from '../../context/AppStateContext';
 import { useAuthContext } from '../../context/AuthContext';
@@ -115,12 +116,12 @@ export function LocalMusicSection({ searchQuery = '' }: { searchQuery?: string }
       <div className="v-card" style={{ padding: 18, display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 14 }}>
         <div style={{ flex: 1, minWidth: 240 }}>
           <h2 style={{ fontSize: 16, fontWeight: 600 }}>
-            {isAndroid ? 'Android Local Music Library' : 'Browser Local Audio &amp; Folder Importer'}
+            {isAndroid ? 'Android Local Music Library' : 'Browser Local Audio & Folder Importer'}
           </h2>
           <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', marginTop: 4, lineHeight: 1.5 }}>
             {isAndroid
-              ? 'Choose audio files or a folder with Android’s system picker. VELORA stores persistent read access and rebuilds the index after restart; original files stay where they are.'
-              : 'Select individual files or folders in supported browsers (FLAC, WAV, AIFF, ALAC, MP3, AAC, M4A, OGG, Opus). Tags and artwork are extracted where supported; technical properties are shown only when inspected from file headers. Files stay on this device unless you explicitly save a copy to your private cloud vault.'}
+              ? 'Choose audio files or a folder with Android’s system picker. VELORA stores read access and rebuilds your index after restart. Your original files are never deleted or overwritten.'
+              : 'Select files or folders (FLAC, WAV, AIFF, ALAC, MP3, AAC, M4A, OGG, Opus). VELORA never deletes or overwrites your original files. They stay on this device unless you choose to save a copy to your private cloud library.'}
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -192,10 +193,12 @@ export function LocalMusicSection({ searchQuery = '' }: { searchQuery?: string }
               </button>
             </>
           )}
-          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--v-text-secondary)' }}>
             Organize
             <select
               aria-label="Organize local music"
+              className="v-input"
+              style={{ width: 'auto', minHeight: 36, padding: '4px 10px', fontSize: 12.5 }}
               value={groupBy}
               onChange={(event) => setGroupBy(event.target.value as typeof groupBy)}
             >
@@ -436,7 +439,13 @@ export function LocalMusicSection({ searchQuery = '' }: { searchQuery?: string }
 export function LocalMusicPage() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18, paddingTop: 'calc(12px + env(safe-area-inset-top, 0px))' }}>
-      <h1 style={{ fontSize: 28, fontWeight: 600 }}>Local Music</h1>
+      <div>
+        <h1 style={{ fontSize: 28, fontWeight: 600 }}>Local Music</h1>
+        <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', marginTop: 4 }}>
+          Play audio directly from your device without altering or deleting original files.
+        </p>
+      </div>
+      <AddMusicNav active="local" />
       <LocalMusicSection />
       <ConversionPanel />
       <PrivateCloudAudioSection />

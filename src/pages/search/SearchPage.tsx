@@ -1,6 +1,6 @@
-import { Disc3, Play, Search, X } from 'lucide-react';
+import { Disc3, Download, FolderOpen, Heart, ListPlus, Play, RefreshCw, Search, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AlbumCard, ArtistCard, GenreCard, PlaylistCard } from '../../components/music/MediaCard';
 import { TrackRow } from '../../components/music/TrackRow';
 import { ArtworkImage } from '../../components/ui/ArtworkImage';
@@ -68,14 +68,32 @@ function externalCandidateKey(candidate: AudioSourceCandidate): string {
 
 export function SearchPage() {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const initialQuery = searchParams.get('q') ?? '';
+  const isAcquireIntent = searchParams.get('intent') === 'acquire';
   const { catalogBundle } = useAuthContext();
-  const { profile, settings, recentSearches, addRecentSearch, clearRecentSearches } = useAppState();
-  const { allTracks, playlists, history, playTrack, registerExternalTrack } = usePlayer();
+  const {
+    profile,
+    settings,
+    recentSearches,
+    addRecentSearch,
+    clearRecentSearches,
+    openAddToPlaylistModal,
+  } = useAppState();
+  const {
+    allTracks,
+    playlists,
+    history,
+    playTrack,
+    registerExternalTrack,
+    isLiked,
+    toggleLike,
+    downloadTrackOffline,
+  } = usePlayer();
 
   const [rawQuery, setRawQuery] = useState(initialQuery);
   const [debouncedQuery, setDebouncedQuery] = useState(initialQuery);
+  const [acquireBannerDismissed, setAcquireBannerDismissed] = useState(false);
   const [tab, setTab] = useState<SearchTab>('all');
   const [songPageSize, setSongPageSize] = useState(20);
 
@@ -205,6 +223,14 @@ export function SearchPage() {
     recordSearchMetric('external_results_ui_commit_ms', performance.now() - receivedAt);
     pendingUiUpdateAtRef.current = null;
   }, [openAudioCandidates, mbRecordings]);
+
+  const paramQuery = searchParams.get('q') ?? '';
+  const [lastUrlQuery, setLastUrlQuery] = useState(paramQuery);
+  if (paramQuery !== lastUrlQuery) {
+    setLastUrlQuery(paramQuery);
+    setRawQuery(paramQuery);
+    setDebouncedQuery(paramQuery.trim());
+  }
 
   const updateSearchQuery = (queryText: string) => {
     searchGenerationRef.current += 1;
@@ -480,6 +506,54 @@ export function SearchPage() {
         </form>
       </header>
 
+      {isAcquireIntent && !acquireBannerDismissed && (
+        <section
+          aria-label="Find, play, and save music"
+          className="v-card"
+          style={{
+            padding: 14,
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            borderColor: 'var(--v-accent-border)',
+            background: 'var(--v-accent-surface)',
+          }}
+        >
+          <div style={{ flex: '1 1 260px', minWidth: 0 }}>
+            <strong style={{ fontSize: 13.5, display: 'block' }}>
+              Find, play &amp; save music in one place
+            </strong>
+            <p style={{ fontSize: 12.5, color: 'var(--v-text-secondary)', marginTop: 3, lineHeight: 1.45 }}>
+              Search open-licensed streams below to play instantly, like, or add to a playlist. Tracks that allow downloads show a Save Offline button; stream-only tracks are labeled clearly.
+            </p>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <Link to="/local-music" className="v-btn v-btn--secondary" style={{ minHeight: 34, padding: '0 12px', fontSize: 12 }}>
+              <FolderOpen size={14} aria-hidden="true" /> Import Local Files
+            </Link>
+            <Link to="/downloads" className="v-btn v-btn--secondary" style={{ minHeight: 34, padding: '0 12px', fontSize: 12 }}>
+              <Download size={14} aria-hidden="true" /> Downloads
+            </Link>
+            <button
+              type="button"
+              className="v-icon-btn v-icon-btn--plain"
+              aria-label="Dismiss guide"
+              style={{ width: 32, height: 32, minWidth: 32, minHeight: 32 }}
+              onClick={() => {
+                setAcquireBannerDismissed(true);
+                const next = new URLSearchParams(searchParams);
+                next.delete('intent');
+                setSearchParams(next, { replace: true });
+              }}
+            >
+              <X size={16} />
+            </button>
+          </div>
+        </section>
+      )}
+
       {/* Initial / Empty query state */}
       {!q && (
         <>
@@ -581,8 +655,31 @@ export function SearchPage() {
           )}
 
           {externalError && (
-            <div role="alert" className="v-card" style={{ padding: 14, color: 'var(--v-warning)', fontSize: 13 }}>
-              {externalError}
+            <div
+              role="alert"
+              className="v-card"
+              style={{
+                padding: 12,
+                color: 'var(--v-warning)',
+                fontSize: 13,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                flexWrap: 'wrap',
+              }}
+            >
+              <span>{externalError}</span>
+              {!settings.general.demoOfflineMode && (
+                <button
+                  type="button"
+                  className="v-btn v-btn--secondary"
+                  style={{ minHeight: 32, padding: '0 10px', fontSize: 12 }}
+                  onClick={() => void handleExternalDiscovery()}
+                >
+                  <RefreshCw size={13} aria-hidden="true" /> Retry
+                </button>
+              )}
             </div>
           )}
 
@@ -593,15 +690,23 @@ export function SearchPage() {
             <div className="v-card" style={{ padding: 32, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
               <div style={{ fontSize: 16, fontWeight: 600 }}>No results for "{debouncedQuery}"</div>
               <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', maxWidth: 420 }}>
-                Try another title, Hindi/English script, artist name, ISRC, or broaden the query.
+                Try another title, Hindi/English script, artist name, ISRC, or broaden the query. You can also import your own audio files or check saved offline downloads.
               </p>
-              <button
-                type="button"
-                className="v-btn v-btn--secondary"
-                onClick={() => updateSearchQuery('')}
-              >
-                Clear Search
-              </button>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+                <button
+                  type="button"
+                  className="v-btn v-btn--secondary"
+                  onClick={() => updateSearchQuery('')}
+                >
+                  Clear Search
+                </button>
+                <Link to="/local-music" className="v-btn v-btn--secondary">
+                  <FolderOpen size={14} aria-hidden="true" /> Import Local Files
+                </Link>
+                <Link to="/downloads" className="v-btn v-btn--secondary">
+                  <Download size={14} aria-hidden="true" /> Downloads
+                </Link>
+              </div>
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
@@ -765,70 +870,133 @@ export function SearchPage() {
                 </section>
               )}
 
-              {visibleCandidates.length > 0 && (
+              {(tab === 'all' || tab === 'songs') && visibleCandidates.length > 0 && (
                 <section aria-label="Open licensed playable audio">
-                  <h2 className="v-section-head__title" style={{ marginBottom: 12 }}>
-                    Playable Matches
-                  </h2>
+                  <div style={{ marginBottom: 12 }}>
+                    <h2 className="v-section-head__title">Playable Matches</h2>
+                    <p style={{ fontSize: 12, color: 'var(--v-text-muted)', marginTop: 2 }}>
+                      Authorized open-licensed streams. Quality is only marked verified after inspecting the audio header.
+                    </p>
+                  </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    {visibleCandidates.map((cand) => (
-                      <div
-                        key={externalCandidateKey(cand)}
-                        className="v-card"
-                        style={{ padding: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 200, flex: 1 }}>
-                          <div style={{ width: 48, height: 48, borderRadius: 10, overflow: 'hidden', flexShrink: 0 }}>
-                            <ArtworkImage
-                              src={cand.artworkUrl || ''}
-                              alt={cand.title}
-                              style={{ width: '100%', height: '100%' }}
-                            />
-                          </div>
-                          <div style={{ minWidth: 0 }}>
-                            <div style={{ fontSize: 14, fontWeight: 600 }}>{cand.title}</div>
-                            <div style={{ fontSize: 12, color: 'var(--v-text-secondary)' }}>
-                              {cand.artistName}
-                              {cand.albumTitle ? ` • ${cand.albumTitle}` : ''}
-                              {cand.durationSec ? ` • ${formatDuration(cand.durationSec)}` : ''}
-                              {cand.license.attribution ? ` • ${cand.license.attribution}` : ''}
+                    {visibleCandidates.map((cand) => {
+                      const liked = isLiked(cand.trackId);
+                      const canDownload =
+                        cand.license.downloadEligible && cand.license.offlinePermitted !== false;
+                      return (
+                        <div
+                          key={externalCandidateKey(cand)}
+                          className="v-card"
+                          style={{ padding: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 200, flex: 1 }}>
+                            <div style={{ width: 48, height: 48, borderRadius: 10, overflow: 'hidden', flexShrink: 0 }}>
+                              <ArtworkImage
+                                src={cand.artworkUrl || ''}
+                                alt={cand.title}
+                                style={{ width: '100%', height: '100%' }}
+                              />
+                            </div>
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontSize: 14, fontWeight: 600 }}>{cand.title}</div>
+                              <div style={{ fontSize: 12, color: 'var(--v-text-secondary)' }}>
+                                {cand.artistName}
+                                {cand.albumTitle ? ` • ${cand.albumTitle}` : ''}
+                                {cand.durationSec ? ` • ${formatDuration(cand.durationSec)}` : ''}
+                                {cand.license.attribution ? ` • ${cand.license.attribution}` : ''}
+                              </div>
                             </div>
                           </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <span className="v-badge">{cand.providerLabel}</span>
+                            {cand.quality?.verifiedBySignature && cand.quality.isLossless ? (
+                              <span className="v-badge" style={{ color: 'var(--v-success)', borderColor: 'var(--v-success)' }}>
+                                Verified Lossless
+                              </span>
+                            ) : cand.quality?.format ? (
+                              <span className="v-badge" title="Reported by provider; file header not yet inspected">
+                                {cand.quality.format}
+                              </span>
+                            ) : null}
+                            {cand.license.licenseName && (
+                              <span className="v-badge">{cand.license.licenseName}</span>
+                            )}
+                            {!canDownload && (
+                              <span className="v-badge" style={{ color: 'var(--v-text-muted)' }}>
+                                Stream only
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              className="v-icon-btn v-icon-btn--plain"
+                              aria-label={liked ? `Remove ${cand.title} from liked songs` : `Save ${cand.title} to liked songs`}
+                              aria-pressed={liked}
+                              style={{ width: 34, height: 34, minWidth: 34, minHeight: 34 }}
+                              onClick={() => {
+                                const trk = registerExternalTrack(cand);
+                                toggleLike(trk.id);
+                              }}
+                            >
+                              <Heart
+                                size={16}
+                                fill={liked ? 'var(--v-accent)' : 'none'}
+                                color={liked ? 'var(--v-accent)' : 'currentColor'}
+                              />
+                            </button>
+                            <button
+                              type="button"
+                              className="v-icon-btn v-icon-btn--plain"
+                              aria-label={`Add ${cand.title} to playlist`}
+                              style={{ width: 34, height: 34, minWidth: 34, minHeight: 34 }}
+                              onClick={() => {
+                                const trk = registerExternalTrack(cand);
+                                openAddToPlaylistModal(trk);
+                              }}
+                            >
+                              <ListPlus size={16} />
+                            </button>
+                            {canDownload && (
+                              <button
+                                type="button"
+                                className="v-btn v-btn--secondary"
+                                aria-label={`Save ${cand.title} offline`}
+                                style={{ minHeight: 34, padding: '0 10px', fontSize: 12 }}
+                                onClick={() => {
+                                  const trk = registerExternalTrack(cand);
+                                  void downloadTrackOffline(trk);
+                                }}
+                              >
+                                <Download size={13} aria-hidden="true" /> Save Offline
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="v-btn v-btn--primary"
+                              aria-label={`Play stream ${cand.title} by ${cand.artistName}`}
+                              style={{ minHeight: 34, padding: '0 12px', fontSize: 12.5 }}
+                              onClick={() => {
+                                const trk = registerExternalTrack(cand);
+                                playTrack(trk.id);
+                              }}
+                            >
+                              <Play size={14} fill="currentColor" aria-hidden="true" /> Play Stream
+                            </button>
+                          </div>
                         </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                          <span className="v-badge">{cand.providerLabel}</span>
-                          {cand.quality?.verifiedBySignature && cand.quality.isLossless ? (
-                            <span className="v-badge" style={{ color: 'var(--v-success)', borderColor: 'var(--v-success)' }}>
-                              Verified Lossless
-                            </span>
-                          ) : cand.quality?.format ? (
-                            <span className="v-badge">{cand.quality.format}</span>
-                          ) : null}
-                          {cand.license.licenseName && (
-                            <span className="v-badge">{cand.license.licenseName}</span>
-                          )}
-                          <button
-                            type="button"
-                            className="v-btn v-btn--primary"
-                            onClick={() => {
-                              const trk = registerExternalTrack(cand);
-                              playTrack(trk.id);
-                            }}
-                          >
-                            <Play size={14} fill="currentColor" /> Play Stream
-                          </button>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </section>
               )}
 
-              {matchedRecordings.length > 0 && (
+              {(tab === 'all' || tab === 'songs') && matchedRecordings.length > 0 && (
                 <section aria-label="Verified metadata catalogue">
-                  <h2 className="v-section-head__title" style={{ marginBottom: 12 }}>
-                    Catalogue Matches
-                  </h2>
+                  <div style={{ marginBottom: 12 }}>
+                    <h2 className="v-section-head__title">Catalogue Matches</h2>
+                    <p style={{ fontSize: 12, color: 'var(--v-text-muted)', marginTop: 2 }}>
+                      Recording details from open metadata databases. Entries marked Metadata Only have no authorized stream yet.
+                    </p>
+                  </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     {matchedRecordings.map(({ recording: rec, matchedCandidate, alternativeCandidates, playable, matchMethod }) => (
                       <div
@@ -891,20 +1059,34 @@ export function SearchPage() {
                             <>
                               <button
                                 type="button"
+                                className="v-icon-btn v-icon-btn--plain"
+                                aria-label={`Add ${rec.title} to playlist`}
+                                style={{ width: 30, height: 30, minWidth: 30, minHeight: 30 }}
+                                onClick={() => {
+                                  const trk = registerExternalTrack(matchedCandidate);
+                                  openAddToPlaylistModal(trk);
+                                }}
+                              >
+                                <ListPlus size={15} />
+                              </button>
+                              <button
+                                type="button"
                                 className="v-btn v-btn--primary"
+                                aria-label={`Play matched recording ${rec.title} by ${rec.artistName}`}
                                 style={{ minHeight: 30, padding: '0 12px', fontSize: 12 }}
                                 onClick={() => {
                                   const trk = registerExternalTrack(matchedCandidate);
                                   playTrack(trk.id);
                                 }}
                               >
-                                <Play size={13} fill="currentColor" /> Play Match
+                                <Play size={13} fill="currentColor" aria-hidden="true" /> Play Match
                               </button>
                               {alternativeCandidates.map((alt) => (
                                 <button
                                   key={alt.id}
                                   type="button"
                                   className="v-btn v-btn--secondary"
+                                  aria-label={`Play ${rec.title} from ${alt.providerLabel}`}
                                   style={{ minHeight: 30, padding: '0 10px', fontSize: 11.5 }}
                                   onClick={() => {
                                     const trk = registerExternalTrack(alt);
@@ -920,10 +1102,11 @@ export function SearchPage() {
                             <button
                               type="button"
                               className="v-btn v-btn--secondary"
+                              aria-label={`Search for playable source for ${rec.title} by ${rec.artistName}`}
                               style={{ minHeight: 30, padding: '0 10px', fontSize: 12 }}
                               onClick={() => updateSearchQuery(`${rec.title} ${rec.artistName}`)}
                             >
-                              Search recording
+                              Find source
                             </button>
                           )}
                         </div>
