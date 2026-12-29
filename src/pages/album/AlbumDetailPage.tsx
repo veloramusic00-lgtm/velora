@@ -12,7 +12,7 @@ import { artworkResolver } from '../../music/artwork/services/ArtworkResolver';
 import type { ResolvedArtworkRecord } from '../../music/artwork/types/artwork.types';
 import { musicBrainzProvider } from '../../music/metadata/providers/MusicBrainzProvider';
 import { shareContent } from '../../platform';
-import { formatTotalCollectionDuration } from '../../utils/format';
+import { deriveInitials, formatTotalCollectionDuration } from '../../utils/format';
 
 export function AlbumDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -79,8 +79,8 @@ export function AlbumDetailPage() {
       setResolvedArtwork(art);
       notify(
         art.isFallback
-          ? 'No Cover Art Archive entry found; using VELORA curated artwork.'
-          : 'Retrieved release cover artwork from Cover Art Archive.',
+          ? 'No verified release artwork found; showing placeholder.'
+          : 'Updated release cover art.',
         art.isFallback ? 'info' : 'success'
       );
     } catch {
@@ -134,7 +134,13 @@ export function AlbumDetailPage() {
       >
         <div style={{ display: 'flex', justifyContent: 'center' }}>
           <div style={{ width: 208, maxWidth: '72vw', aspectRatio: '1 / 1', borderRadius: 8, overflow: 'hidden', boxShadow: '0 18px 44px rgba(0,0,0,0.55)' }}>
-            <ArtworkImage src={activeCoverUrl} alt={`${album.title} cover`} eager style={{ width: '100%', height: '100%' }} />
+            <ArtworkImage
+              src={activeCoverUrl}
+              alt={`${album.title} cover`}
+              eager
+              initials={deriveInitials(album.title)}
+              style={{ width: '100%', height: '100%' }}
+            />
           </div>
         </div>
 
@@ -153,7 +159,7 @@ export function AlbumDetailPage() {
             <span> • {album.albumType} • {album.releaseYear} • {tracks.length} songs</span>
           </div>
           <div style={{ fontSize: 12, color: 'var(--v-text-muted)' }}>
-            {formatTotalCollectionDuration(totalSec)} • {playableCount > 0 ? `${playableCount} Playable` : 'Metadata Catalogue'}
+            {formatTotalCollectionDuration(totalSec)} • {playableCount > 0 ? `${playableCount} Playable` : 'No playable audio available'}
           </div>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>
@@ -188,7 +194,7 @@ export function AlbumDetailPage() {
               disabled={lookingUpArt}
               onClick={() => void handleLookupArtwork()}
             >
-              <Image size={14} /> {lookingUpArt ? 'Checking CAA...' : 'Cover Art Archive'}
+              <Image size={14} /> {lookingUpArt ? 'Searching…' : 'Find Cover Art'}
             </button>
             <button type="button" className="v-icon-btn v-icon-btn--plain" aria-label="Share album" onClick={handleShare}>
               <Share2 size={18} />

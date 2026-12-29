@@ -233,8 +233,24 @@ export function TrackDetailPage() {
             <dt style={{ fontSize: 11, color: 'var(--v-text-muted)' }}>Licence</dt>
             <dd style={{ margin: '2px 0 0', fontSize: 13, fontWeight: 500 }}>
               {track.licenseName ?? 'Not specified'}
+              {track.licenseUrl && (
+                <>
+                  {' '}
+                  <a href={track.licenseUrl} target="_blank" rel="noreferrer" style={{ color: 'var(--v-accent-soft)', fontSize: 12 }}>
+                    View terms
+                  </a>
+                </>
+              )}
             </dd>
           </div>
+          {track.audioMetadata.audioSource && (
+            <div>
+              <dt style={{ fontSize: 11, color: 'var(--v-text-muted)' }}>Source Credit</dt>
+              <dd style={{ margin: '2px 0 0', fontSize: 13, fontWeight: 500 }}>
+                {track.audioMetadata.audioSource}
+              </dd>
+            </div>
+          )}
         </dl>
 
         {mbCandidate && (

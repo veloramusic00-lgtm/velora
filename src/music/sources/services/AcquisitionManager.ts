@@ -182,7 +182,7 @@ export class AcquisitionManager {
       artistId: `ext-${candidate.providerId}`,
       artistName: candidate.artistName,
       albumId: `ext-album-${candidate.trackId}`,
-      albumTitle: candidate.albumTitle ?? `${candidate.providerLabel} Discovery`,
+      albumTitle: candidate.albumTitle ?? '',
       durationSec: candidate.durationSec ?? 0,
       artworkUrl: candidate.artworkUrl ?? '',
       genreIds: [],

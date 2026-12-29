@@ -259,15 +259,31 @@ export function TechnicalAudioModal() {
           </dl>
         </div>
 
-        <p style={{ fontSize: 12, color: 'var(--v-text-secondary)', lineHeight: 1.5 }}>
-          {meta.isDemonstration
-            ? 'Catalogue entry without an attached playable stream URL. Load a local FLAC, WAV, or MP3 file to inspect and play real audio headers.'
-            : verified?.notes ||
-              meta.notes ||
-              (nativePlayback
-                ? 'Native source values come from the Media3 input Format after stream parsing; unknown values are left unknown. Android may mix or resample output.'
-                : 'Source properties are parsed from file headers; output hardware clock rate remains browser/OS-managed.')}
-        </p>
+        <div style={{ fontSize: 12, color: 'var(--v-text-secondary)', lineHeight: 1.5, display: 'flex', flexDirection: 'column', gap: 4 }}>
+          {(meta.audioSource || targetTrack.licenseName) && (
+            <div>
+              <strong style={{ color: 'var(--v-text-primary)' }}>Credits &amp; Rights: </strong>
+              {[meta.audioSource, targetTrack.licenseName].filter(Boolean).join(' • ')}
+              {targetTrack.licenseUrl && (
+                <>
+                  {' '}
+                  <a href={targetTrack.licenseUrl} target="_blank" rel="noreferrer" style={{ color: 'var(--v-accent-soft)' }}>
+                    License details
+                  </a>
+                </>
+              )}
+            </div>
+          )}
+          <p style={{ margin: 0 }}>
+            {meta.isDemonstration
+              ? 'No playable audio stream is attached to this entry. Import a local FLAC, WAV, or MP3 file to inspect and play real audio headers.'
+              : verified?.notes ||
+                meta.notes ||
+                (nativePlayback
+                  ? 'Native source values come from the Media3 input Format after stream parsing; unknown values are left unknown. Android may mix or resample output.'
+                  : 'Source properties are parsed from file headers; output hardware clock rate remains browser/OS-managed.')}
+          </p>
+        </div>
       </div>
     </DialogModal>
   );

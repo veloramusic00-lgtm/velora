@@ -311,6 +311,7 @@ interface PlayerContextValue {
   deletePrivateAudioTrack: (trackId: string) => Promise<boolean>;
   externalOpenTracks: Track[];
   registerExternalTrack: (candidate: AudioSourceCandidate) => Track;
+  playCandidate: (candidate: AudioSourceCandidate, queueCandidates?: AudioSourceCandidate[]) => void;
   offlineAssets: OfflineStoredAssetRecord[];
   offlineStorageUsage: { usageBytes: number | null; quotaBytes: number | null; storedBytes: number };
   refreshOfflineLibrary: () => Promise<void>;
@@ -536,6 +537,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   eqStateRef.current = eqState;
 
   const [externalOpenTracks, setExternalOpenTracks] = useState<Track[]>([]);
+  const registeredExternalTracksRef = useRef<Map<string, Track>>(new Map());
   const privateAudioLoadRef = useRef(0);
   const privateAudioOwnerRef = useRef<string | null>(null);
   const [localImportDetails, setLocalImportDetails] = useState<Record<string, ImportedLocalAudioItem>>({});
@@ -633,7 +635,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   );
 
   const getTrackById = useCallback(
-    (id: string) => allTracks.find((t) => t.id === id || t.dbId === id),
+    (id: string) =>
+      allTracks.find((t) => t.id === id || t.dbId === id) ??
+      registeredExternalTracksRef.current.get(id),
     [allTracks]
   );
 
@@ -1547,6 +1551,75 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           });
       }
 
+      // Fast path: when a valid direct candidate is already resolved on browser, start playback
+      // synchronously during the original user gesture without an extra async hop or re-resolution.
+      if (
+        sourceOverride?.streamUrl &&
+        !isNativeAndroidPlaybackAvailable() &&
+        (!settings.general.demoOfflineMode ||
+          sourceOverride.sourceType === 'blob' ||
+          sourceOverride.sourceType === 'local-file')
+      ) {
+        const directHydrated: Track = {
+          ...track,
+          sourceKind: sourceOverride.sourceType,
+          localObjectUrl:
+            sourceOverride.sourceType === 'blob' || sourceOverride.sourceType === 'local-file'
+              ? sourceOverride.streamUrl
+              : track.localObjectUrl,
+          audioUrl:
+            sourceOverride.sourceType === 'remote-url' || sourceOverride.sourceType === 'supabase-storage'
+              ? sourceOverride.streamUrl
+              : track.audioUrl,
+          signedUrlExpiresAt: sourceOverride.expiresAtMs ?? track.signedUrlExpiresAt,
+          storageBucket: sourceOverride.storageBucket ?? track.storageBucket,
+          storagePath: sourceOverride.storagePath ?? track.storagePath,
+        };
+        const attempted = attemptedAudioUrlsRef.current.get(track.id) ?? new Set<string>();
+        attempted.add(sourceOverride.streamUrl);
+        attemptedAudioUrlsRef.current.set(track.id, attempted);
+
+        return audioEngine
+          .loadTrack(directHydrated, {
+            positionSec: startSec,
+            autoplay,
+            directCandidate: {
+              url: sourceOverride.streamUrl,
+              sourceType: sourceOverride.sourceType,
+              requiresCors: sourceOverride.requiresCors,
+            },
+            onTrackEnded: () => {
+              recordHistoryRef.current(track, true, track.durationSec);
+              nextTrackRef.current();
+            },
+            onCrossfadeTransition: handleCrossfadeTransition,
+          })
+          .then((ok) => {
+            if (!ok) {
+              const latest = audioEngine.getPlaybackState().error;
+              if (latest?.code === 'AUTOPLAY_BLOCKED') {
+                notify('Tap Play to resume audio — your browser paused automatic playback.', 'info');
+              } else if (latest?.code === 'UNAVAILABLE_SOURCE') {
+                notify(`No playable audio source is available for "${track.title}".`, 'warning');
+              } else if (latest) {
+                notify(latest.message, 'error');
+              }
+            } else {
+              const nextId = queueManagerRef.current?.peekNextTrackId();
+              if (nextId) {
+                const upcoming = getTrackById(nextId) ?? null;
+                void audioEngine.preloadTrack(upcoming);
+              }
+            }
+            return ok;
+          })
+          .catch((err) => {
+            const msg = err instanceof Error ? err.message : 'Unable to play this track right now.';
+            notify(msg, 'error');
+            return false;
+          });
+      }
+
       const sourceResolution: Promise<ResolvedSourceOutcome> = sourceOverride
         ? Promise.resolve({
             candidate: sourceOverride,
@@ -1856,12 +1929,19 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       const target = getTrackById(trackId);
       if (!target) return;
 
+      if (!isNativeAndroidPlaybackAvailable()) {
+        audioEngine.preparePlaybackForUserGesture();
+      }
+
       const snapshot = queueManagerRef.current!.playTrack(target.id, queueTrackIds);
       setUpNextIds(snapshot.queue.upNextIds);
       setCurrentTrackId(target.id);
       setPositionSec(0);
+      setPlaybackError(null);
+      setPlaybackStatus('loading');
+      setIsLoadingAudio(true);
       setHasActiveSession(true);
-      startTrackInEngine(target, 0, true);
+      void startTrackInEngine(target, 0, true);
     },
     [getTrackById, startTrackInEngine]
   );
@@ -3155,6 +3235,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const registerExternalTrack = useCallback((candidate: AudioSourceCandidate): Track => {
     const newTrack = defaultAcquisitionManager.candidateToPlayableTrack(candidate);
+    registeredExternalTracksRef.current.set(newTrack.id, newTrack);
 
     setExternalOpenTracks((prev) =>
       prev.some((t) => t.id === newTrack.id)
@@ -3163,6 +3244,51 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     );
     return newTrack;
   }, []);
+
+  const playCandidate = useCallback(
+    (candidate: AudioSourceCandidate, queueCandidates?: AudioSourceCandidate[]) => {
+      const target = defaultAcquisitionManager.candidateToPlayableTrack(candidate);
+      registeredExternalTracksRef.current.set(target.id, target);
+
+      const batchTracks: Track[] = [target];
+      const queueIds: string[] = [];
+      if (queueCandidates && queueCandidates.length > 0) {
+        for (const item of queueCandidates) {
+          const mapped =
+            item.trackId === candidate.trackId
+              ? target
+              : defaultAcquisitionManager.candidateToPlayableTrack(item);
+          registeredExternalTracksRef.current.set(mapped.id, mapped);
+          if (!batchTracks.some((t) => t.id === mapped.id)) batchTracks.push(mapped);
+          queueIds.push(mapped.id);
+        }
+      }
+
+      setExternalOpenTracks((prev) => {
+        const byId = new Map(prev.map((t) => [t.id, t]));
+        for (const trk of batchTracks) byId.set(trk.id, trk);
+        return Array.from(byId.values());
+      });
+
+      if (!isNativeAndroidPlaybackAvailable()) {
+        audioEngine.preparePlaybackForUserGesture();
+      }
+
+      const snapshot = queueManagerRef.current!.playTrack(
+        target.id,
+        queueIds.length > 0 ? queueIds : undefined
+      );
+      setUpNextIds(snapshot.queue.upNextIds);
+      setCurrentTrackId(target.id);
+      setPositionSec(0);
+      setPlaybackError(null);
+      setPlaybackStatus('loading');
+      setIsLoadingAudio(true);
+      setHasActiveSession(true);
+      void startTrackInEngine(target, 0, true, candidate);
+    },
+    [startTrackInEngine]
+  );
 
   const applyVerifiedMetadataToLocalTrack = useCallback(
     (trackId: string, outcome: IdentificationOutcome) => {
@@ -3687,6 +3813,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         deletePrivateAudioTrack,
         externalOpenTracks,
         registerExternalTrack,
+        playCandidate,
         offlineAssets,
         offlineStorageUsage,
         refreshOfflineLibrary,

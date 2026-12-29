@@ -54,7 +54,7 @@ export async function fetchPlaylistsForUser(
     title: row.name,
     description: row.description,
     creatorName: row.creator_name ?? 'VELORA Listener',
-    artworkUrl: row.artwork_url ?? '/artwork/grand-piano.jpg',
+    artworkUrl: row.artwork_url ?? '',
     category: (row.category as Playlist['category']) ?? 'User',
     trackIds: tracksByPlaylist.get(row.id) ?? [],
     isTrending: row.is_trending,
@@ -104,7 +104,7 @@ export async function fetchSharedPlaylistByKey(
     title: payload.name,
     description: payload.description ?? '',
     creatorName: payload.creatorName ?? 'VELORA Listener',
-    artworkUrl: payload.artworkUrl || '/artwork/grand-piano.jpg',
+    artworkUrl: payload.artworkUrl || '',
     category: (payload.category as Playlist['category']) ?? 'User',
     trackIds: (payload.tracks ?? []).map((t) => t.trackSlug || t.trackId || '').filter(Boolean),
   };

@@ -107,7 +107,7 @@ export async function runLocalToSupabaseMigration(params: {
         name: pl.title,
         description: pl.description,
         creatorName: localProfile?.displayName || pl.creatorName || 'Listener',
-        artworkUrl: pl.artworkUrl || '/artwork/grand-piano.jpg',
+        artworkUrl: pl.artworkUrl || '',
         initialTrackUuids: mappedTrackUuids,
         visibility: 'private',
         sourceLocalId: pl.id,

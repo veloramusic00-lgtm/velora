@@ -1,7 +1,7 @@
 import type { Track } from '../../types/velora';
 import { detectAudioCapabilities } from '../capabilities/AudioCapabilities';
 import { AudioProcessingGraph, type DeckId } from '../processing/AudioProcessingGraph';
-import { AudioSourceManager } from '../sources/AudioSourceManager';
+import { AudioSourceManager, isSafeAudioUrl } from '../sources/AudioSourceManager';
 import {
   extractReplayGainFromHeader,
   replayGainCalculator,
@@ -33,6 +33,11 @@ import {
 export interface LoadTrackOptions {
   positionSec?: number;
   autoplay?: boolean;
+  directCandidate?: {
+    url: string;
+    sourceType: PlaybackEngineState['sourceType'];
+    requiresCors: boolean;
+  };
   onTrackEnded?: () => void;
   onCrossfadeTransition?: (nextTrack: Track) => void;
 }
@@ -149,6 +154,15 @@ export class AudioEngine {
     }
   }
 
+  /**
+   * Synchronously primes the Web Audio context and active deck graph during a user gesture
+   * so subsequent media playback is not blocked by browser autoplay policies.
+   */
+  public preparePlaybackForUserGesture(): void {
+    this.graph.ensureContext();
+    this.graph.connectDeckToGraph(this.activeDeck);
+  }
+
   public async loadTrack(track: Track, options: LoadTrackOptions = {}): Promise<boolean> {
     const myGen = ++this.loadGeneration;
     this.clearCrossfadeTimer();
@@ -232,7 +246,30 @@ export class AudioEngine {
       standbyEl.pause();
     }
 
-    const { resolved, error } = await this.sourceManager.resolveTrackSource(track);
+    const { resolved, error } = options.directCandidate
+      ? isSafeAudioUrl(options.directCandidate.url)
+        ? {
+            resolved: {
+              url: options.directCandidate.url,
+              sourceType: options.directCandidate.sourceType,
+              requiresCors: options.directCandidate.requiresCors,
+              verifiedProperties: track.audioProperties ?? undefined,
+            },
+            error: undefined,
+          }
+        : {
+            resolved: {
+              url: null,
+              sourceType: 'unavailable' as const,
+              requiresCors: false,
+            },
+            error: createAudioError(
+              'UNAVAILABLE_SOURCE',
+              'The selected audio source URL is not permitted for playback.',
+              false
+            ),
+          }
+      : await this.sourceManager.resolveTrackSource(track);
     if (myGen !== this.loadGeneration) {
       return false;
     }

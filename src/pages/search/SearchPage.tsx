@@ -1,4 +1,4 @@
-import { Disc3, Download, FolderOpen, Heart, ListPlus, Play, RefreshCw, Search, X } from 'lucide-react';
+import { Download, FolderOpen, Heart, Info, ListPlus, Pause, Play, RefreshCw, Search, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AlbumCard, ArtistCard, GenreCard, PlaylistCard } from '../../components/music/MediaCard';
@@ -23,7 +23,7 @@ import { audioSourceResolver } from '../../music/sources/services/AudioSourceRes
 import type { AudioSourceCandidate } from '../../music/sources/types/source.types';
 import { matchMetadataRecordingsToSources } from '../../music/metadata/services/metadataSourceMatcher';
 import { mapSettingsQualityPreference } from '../../music/quality/qualitySelection';
-import { formatDuration } from '../../utils/format';
+import { deriveInitials, formatDuration } from '../../utils/format';
 
 type SearchTab = 'all' | 'songs' | 'local' | 'cloud' | 'artists' | 'albums' | 'playlists';
 
@@ -84,11 +84,16 @@ export function SearchPage() {
     allTracks,
     playlists,
     history,
+    currentTrack,
+    isPlaying,
     playTrack,
+    playCandidate,
+    togglePlayPause,
     registerExternalTrack,
     isLiked,
     toggleLike,
     downloadTrackOffline,
+    openAudioInfoForTrack,
   } = usePlayer();
 
   const [rawQuery, setRawQuery] = useState(initialQuery);
@@ -192,6 +197,57 @@ export function SearchPage() {
         mapSettingsQualityPreference(settings.playback.defaultQualityPreference)
       ),
     [visibleRecordings, visibleCandidates, settings.playback.defaultQualityPreference]
+  );
+
+  const playableDiscoveryCards = useMemo(() => {
+    const matchedIds = new Set<string>();
+    const cards: Array<{
+      key: string;
+      title: string;
+      artistName: string;
+      albumTitle?: string | null;
+      durationSec?: number | null;
+      artworkUrl: string;
+      candidate: AudioSourceCandidate;
+    }> = [];
+
+    for (const entry of matchedRecordings) {
+      if (entry.playable && entry.matchedCandidate) {
+        matchedIds.add(entry.matchedCandidate.trackId);
+        for (const alt of entry.alternativeCandidates) matchedIds.add(alt.trackId);
+        const rec = entry.recording;
+        const cand = entry.matchedCandidate;
+        cards.push({
+          key: rec.mbid ?? externalCandidateKey(cand),
+          title: rec.editionTag ? `${rec.title} (${rec.editionTag})` : rec.title,
+          artistName: rec.artistName || cand.artistName,
+          albumTitle: rec.albumTitle ?? cand.albumTitle,
+          durationSec: rec.durationSec ?? cand.durationSec,
+          artworkUrl: (rec.mbid && mbArtworkById[rec.mbid]) || cand.artworkUrl || '',
+          candidate: cand,
+        });
+      }
+    }
+
+    for (const cand of visibleCandidates) {
+      if (matchedIds.has(cand.trackId)) continue;
+      cards.push({
+        key: externalCandidateKey(cand),
+        title: cand.title,
+        artistName: cand.artistName,
+        albumTitle: cand.albumTitle,
+        durationSec: cand.durationSec,
+        artworkUrl: cand.artworkUrl || '',
+        candidate: cand,
+      });
+    }
+
+    return cards;
+  }, [matchedRecordings, visibleCandidates, mbArtworkById]);
+
+  const unavailableRecordings = useMemo(
+    () => matchedRecordings.filter((entry) => !entry.playable || !entry.matchedCandidate),
+    [matchedRecordings]
   );
 
   useEffect(() => {
@@ -870,56 +926,73 @@ export function SearchPage() {
                 </section>
               )}
 
-              {(tab === 'all' || tab === 'songs') && visibleCandidates.length > 0 && (
-                <section aria-label="Open licensed playable audio">
+              {(tab === 'all' || tab === 'songs') && playableDiscoveryCards.length > 0 && (
+                <section aria-label="Songs you can play">
                   <div style={{ marginBottom: 12 }}>
-                    <h2 className="v-section-head__title">Playable Matches</h2>
+                    <h2 className="v-section-head__title">Available to Play</h2>
                     <p style={{ fontSize: 12, color: 'var(--v-text-muted)', marginTop: 2 }}>
-                      Authorized open-licensed streams. Quality is only marked verified after inspecting the audio header.
+                      Tap Play once to start listening immediately. Source selection and quality checks happen automatically.
                     </p>
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    {visibleCandidates.map((cand) => {
+                    {playableDiscoveryCards.map((item) => {
+                      const cand = item.candidate;
                       const liked = isLiked(cand.trackId);
+                      const isCurrent = currentTrack?.id === cand.trackId;
+                      const activePlaying = isCurrent && isPlaying;
                       const canDownload =
                         cand.license.downloadEligible && cand.license.offlinePermitted !== false;
                       return (
                         <div
-                          key={externalCandidateKey(cand)}
+                          key={item.key}
                           className="v-card"
-                          style={{ padding: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}
+                          style={{
+                            padding: 12,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 12,
+                            flexWrap: 'wrap',
+                            borderColor: isCurrent ? 'var(--v-accent-border)' : undefined,
+                            backgroundColor: isCurrent ? 'var(--v-accent-surface)' : undefined,
+                          }}
                         >
                           <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 200, flex: 1 }}>
                             <div style={{ width: 48, height: 48, borderRadius: 10, overflow: 'hidden', flexShrink: 0 }}>
                               <ArtworkImage
-                                src={cand.artworkUrl || ''}
-                                alt={cand.title}
+                                src={item.artworkUrl}
+                                alt={item.title}
+                                initials={deriveInitials(item.title)}
                                 style={{ width: '100%', height: '100%' }}
                               />
                             </div>
                             <div style={{ minWidth: 0 }}>
-                              <div style={{ fontSize: 14, fontWeight: 600 }}>{cand.title}</div>
-                              <div style={{ fontSize: 12, color: 'var(--v-text-secondary)' }}>
-                                {cand.artistName}
-                                {cand.albumTitle ? ` • ${cand.albumTitle}` : ''}
-                                {cand.durationSec ? ` • ${formatDuration(cand.durationSec)}` : ''}
-                                {cand.license.attribution ? ` • ${cand.license.attribution}` : ''}
+                              <div
+                                style={{
+                                  fontSize: 14,
+                                  fontWeight: 600,
+                                  color: isCurrent ? 'var(--v-accent-soft)' : 'var(--v-text-primary)',
+                                }}
+                              >
+                                {item.title}
                               </div>
+                              <div style={{ fontSize: 12, color: 'var(--v-text-secondary)' }}>
+                                {item.artistName}
+                                {item.albumTitle ? ` • ${item.albumTitle}` : ''}
+                                {item.durationSec ? ` • ${formatDuration(item.durationSec)}` : ''}
+                              </div>
+                              {cand.license.attribution && (
+                                <div style={{ fontSize: 11, color: 'var(--v-text-muted)', marginTop: 2 }}>
+                                  {cand.license.attribution}
+                                </div>
+                              )}
                             </div>
                           </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                            <span className="v-badge">{cand.providerLabel}</span>
-                            {cand.quality?.verifiedBySignature && cand.quality.isLossless ? (
+                            {cand.quality?.verifiedBySignature && cand.quality.isLossless && (
                               <span className="v-badge" style={{ color: 'var(--v-success)', borderColor: 'var(--v-success)' }}>
                                 Verified Lossless
                               </span>
-                            ) : cand.quality?.format ? (
-                              <span className="v-badge" title="Reported by provider; file header not yet inspected">
-                                {cand.quality.format}
-                              </span>
-                            ) : null}
-                            {cand.license.licenseName && (
-                              <span className="v-badge">{cand.license.licenseName}</span>
                             )}
                             {!canDownload && (
                               <span className="v-badge" style={{ color: 'var(--v-text-muted)' }}>
@@ -929,7 +1002,7 @@ export function SearchPage() {
                             <button
                               type="button"
                               className="v-icon-btn v-icon-btn--plain"
-                              aria-label={liked ? `Remove ${cand.title} from liked songs` : `Save ${cand.title} to liked songs`}
+                              aria-label={liked ? `Remove ${item.title} from liked songs` : `Save ${item.title} to liked songs`}
                               aria-pressed={liked}
                               style={{ width: 34, height: 34, minWidth: 34, minHeight: 34 }}
                               onClick={() => {
@@ -946,7 +1019,7 @@ export function SearchPage() {
                             <button
                               type="button"
                               className="v-icon-btn v-icon-btn--plain"
-                              aria-label={`Add ${cand.title} to playlist`}
+                              aria-label={`Add ${item.title} to playlist`}
                               style={{ width: 34, height: 34, minWidth: 34, minHeight: 34 }}
                               onClick={() => {
                                 const trk = registerExternalTrack(cand);
@@ -955,11 +1028,23 @@ export function SearchPage() {
                             >
                               <ListPlus size={16} />
                             </button>
+                            <button
+                              type="button"
+                              className="v-icon-btn v-icon-btn--plain"
+                              aria-label={`Track info and rights for ${item.title}`}
+                              style={{ width: 34, height: 34, minWidth: 34, minHeight: 34 }}
+                              onClick={() => {
+                                const trk = registerExternalTrack(cand);
+                                openAudioInfoForTrack(trk.id);
+                              }}
+                            >
+                              <Info size={16} />
+                            </button>
                             {canDownload && (
                               <button
                                 type="button"
                                 className="v-btn v-btn--secondary"
-                                aria-label={`Save ${cand.title} offline`}
+                                aria-label={`Save ${item.title} offline`}
                                 style={{ minHeight: 34, padding: '0 10px', fontSize: 12 }}
                                 onClick={() => {
                                   const trk = registerExternalTrack(cand);
@@ -972,14 +1057,32 @@ export function SearchPage() {
                             <button
                               type="button"
                               className="v-btn v-btn--primary"
-                              aria-label={`Play stream ${cand.title} by ${cand.artistName}`}
-                              style={{ minHeight: 34, padding: '0 12px', fontSize: 12.5 }}
+                              aria-label={
+                                activePlaying
+                                  ? `Pause ${item.title} by ${item.artistName}`
+                                  : `Play ${item.title} by ${item.artistName}`
+                              }
+                              style={{ minHeight: 34, padding: '0 14px', fontSize: 12.5 }}
                               onClick={() => {
-                                const trk = registerExternalTrack(cand);
-                                playTrack(trk.id);
+                                if (isCurrent) {
+                                  togglePlayPause();
+                                } else {
+                                  playCandidate(
+                                    cand,
+                                    playableDiscoveryCards.map((c) => c.candidate)
+                                  );
+                                }
                               }}
                             >
-                              <Play size={14} fill="currentColor" aria-hidden="true" /> Play Stream
+                              {activePlaying ? (
+                                <>
+                                  <Pause size={14} fill="currentColor" aria-hidden="true" /> Pause
+                                </>
+                              ) : (
+                                <>
+                                  <Play size={14} fill="currentColor" aria-hidden="true" /> Play
+                                </>
+                              )}
                             </button>
                           </div>
                         </div>
@@ -989,43 +1092,30 @@ export function SearchPage() {
                 </section>
               )}
 
-              {(tab === 'all' || tab === 'songs') && matchedRecordings.length > 0 && (
-                <section aria-label="Verified metadata catalogue">
+              {(tab === 'all' || tab === 'songs') && unavailableRecordings.length > 0 && (
+                <section aria-label="Unavailable recordings">
                   <div style={{ marginBottom: 12 }}>
-                    <h2 className="v-section-head__title">Catalogue Matches</h2>
+                    <h2 className="v-section-head__title">More in Music Catalogue</h2>
                     <p style={{ fontSize: 12, color: 'var(--v-text-muted)', marginTop: 2 }}>
-                      Recording details from open metadata databases. Entries marked Metadata Only have no authorized stream yet.
+                      Verified recordings without an authorized playable stream right now.
                     </p>
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {matchedRecordings.map(({ recording: rec, matchedCandidate, alternativeCandidates, playable, matchMethod }) => (
+                    {unavailableRecordings.map(({ recording: rec }) => (
                       <div
                         key={rec.mbid ?? rec.title}
                         className="v-card"
-                        style={{ padding: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}
+                        style={{ padding: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', opacity: 0.85 }}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 220, flex: 1 }}>
-                          {rec.mbid && mbArtworkById[rec.mbid] ? (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 200, flex: 1 }}>
+                          <div style={{ width: 44, height: 44, borderRadius: 8, overflow: 'hidden', flexShrink: 0 }}>
                             <ArtworkImage
-                              src={mbArtworkById[rec.mbid]}
+                              src={(rec.mbid && mbArtworkById[rec.mbid]) || ''}
                               alt={rec.title}
-                              style={{ width: 44, height: 44, borderRadius: 8, flexShrink: 0 }}
+                              initials={deriveInitials(rec.title)}
+                              style={{ width: '100%', height: '100%' }}
                             />
-                          ) : (
-                            <div
-                              style={{
-                                width: 44,
-                                height: 44,
-                                borderRadius: 8,
-                                background: 'var(--v-surface-hover)',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                              }}
-                            >
-                              <Disc3 size={18} color="var(--v-text-muted)" />
-                            </div>
-                          )}
+                          </div>
                           <div style={{ minWidth: 0 }}>
                             <div style={{ fontSize: 14, fontWeight: 600 }}>
                               {rec.title}
@@ -1038,78 +1128,9 @@ export function SearchPage() {
                             </div>
                           </div>
                         </div>
-                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                          {rec.primaryIsrc && <span className="v-badge">ISRC: {rec.primaryIsrc}</span>}
-                          {playable && alternativeCandidates.length > 0 && (
-                            <span className="v-badge">+{alternativeCandidates.length} alt</span>
-                          )}
-                          {playable && matchedCandidate && (
-                            <span className="v-badge">{matchedCandidate.providerLabel}</span>
-                          )}
-                          <span className="v-badge">
-                            {playable
-                              ? matchMethod === 'isrc'
-                                ? 'Matched (ISRC)'
-                                : matchMethod === 'musicbrainz-id'
-                                  ? 'Matched (MBID)'
-                                  : 'Matched Source'
-                              : 'Metadata Only'}
-                          </span>
-                          {playable && matchedCandidate ? (
-                            <>
-                              <button
-                                type="button"
-                                className="v-icon-btn v-icon-btn--plain"
-                                aria-label={`Add ${rec.title} to playlist`}
-                                style={{ width: 30, height: 30, minWidth: 30, minHeight: 30 }}
-                                onClick={() => {
-                                  const trk = registerExternalTrack(matchedCandidate);
-                                  openAddToPlaylistModal(trk);
-                                }}
-                              >
-                                <ListPlus size={15} />
-                              </button>
-                              <button
-                                type="button"
-                                className="v-btn v-btn--primary"
-                                aria-label={`Play matched recording ${rec.title} by ${rec.artistName}`}
-                                style={{ minHeight: 30, padding: '0 12px', fontSize: 12 }}
-                                onClick={() => {
-                                  const trk = registerExternalTrack(matchedCandidate);
-                                  playTrack(trk.id);
-                                }}
-                              >
-                                <Play size={13} fill="currentColor" aria-hidden="true" /> Play Match
-                              </button>
-                              {alternativeCandidates.map((alt) => (
-                                <button
-                                  key={alt.id}
-                                  type="button"
-                                  className="v-btn v-btn--secondary"
-                                  aria-label={`Play ${rec.title} from ${alt.providerLabel}`}
-                                  style={{ minHeight: 30, padding: '0 10px', fontSize: 11.5 }}
-                                  onClick={() => {
-                                    const trk = registerExternalTrack(alt);
-                                    playTrack(trk.id);
-                                  }}
-                                >
-                                  Play {alt.providerLabel}
-                                  {alt.quality?.format ? ` (${alt.quality.format})` : ''}
-                                </button>
-                              ))}
-                            </>
-                          ) : (
-                            <button
-                              type="button"
-                              className="v-btn v-btn--secondary"
-                              aria-label={`Search for playable source for ${rec.title} by ${rec.artistName}`}
-                              style={{ minHeight: 30, padding: '0 10px', fontSize: 12 }}
-                              onClick={() => updateSearchQuery(`${rec.title} ${rec.artistName}`)}
-                            >
-                              Find source
-                            </button>
-                          )}
-                        </div>
+                        <span className="v-badge" style={{ color: 'var(--v-text-muted)' }}>
+                          No authorized stream
+                        </span>
                       </div>
                     ))}
                   </div>

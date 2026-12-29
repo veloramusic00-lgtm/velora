@@ -9,6 +9,8 @@ interface ArtworkImageProps {
   eager?: boolean;
   circular?: boolean;
   aspectRatio?: string;
+  /** Optional short initials (1-2 chars) shown inside the neutral placeholder when no verified image exists. */
+  initials?: string;
 }
 
 export function ArtworkImage({
@@ -16,15 +18,17 @@ export function ArtworkImage({
   alt,
   className = '',
   style,
-  eager: _eager = false,
+  eager = false,
   circular = false,
   aspectRatio = '1 / 1',
+  initials,
 }: ArtworkImageProps) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const cleanSrc = src.trim();
   const failed = !cleanSrc || failedSrc === cleanSrc;
 
   if (failed) {
+    const badgeText = initials?.trim().slice(0, 2).toUpperCase() ?? '';
     return (
       <div
         role={alt ? 'img' : undefined}
@@ -34,16 +38,19 @@ export function ArtworkImage({
         style={{
           aspectRatio,
           borderRadius: circular ? '50%' : undefined,
-          background:
-            'radial-gradient(circle at 35% 30%, rgba(255,255,255,0.08), var(--v-surface-solid) 75%)',
+          background: 'var(--v-surface-solid)',
           border: '1px solid var(--v-border)',
           display: 'grid',
           placeItems: 'center',
           color: 'var(--v-text-muted)',
+          fontWeight: 600,
+          fontSize: 13,
+          letterSpacing: '0.04em',
+          userSelect: 'none',
           ...style,
         }}
       >
-        <Disc3 size={22} aria-hidden="true" />
+        {badgeText ? <span aria-hidden="true">{badgeText}</span> : <Disc3 size={22} aria-hidden="true" />}
       </div>
     );
   }
@@ -52,7 +59,7 @@ export function ArtworkImage({
     <img
       src={cleanSrc}
       alt={alt}
-      loading={_eager ? 'eager' : 'eager'}
+      loading={eager ? 'eager' : 'lazy'}
       decoding="async"
       onError={() => setFailedSrc(cleanSrc)}
       className={className}

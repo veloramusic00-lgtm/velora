@@ -7,7 +7,7 @@ import type { ResolvedArtworkRecord } from '../types/artwork.types';
 import { discogsArtworkProvider, type DiscogsArtworkProvider } from '../providers/DiscogsArtworkProvider';
 import { TheAudioDBProvider } from '../../metadata/providers/TheAudioDBProvider';
 
-const DEFAULT_FALLBACK_ARTWORK = '/artwork/vocal-crimson-blue.jpg';
+const DEFAULT_FALLBACK_ARTWORK = '';
 
 export interface ArtworkLookupParams {
   releaseMbid?: string | null;
@@ -53,7 +53,7 @@ export class ArtworkResolver {
       backCover: null,
       booklets: [],
       sourceProvider: 'catalog-fallback',
-      attribution: 'VELORA Local Curated Artwork',
+      attribution: safeFallback ? 'Verified release artwork' : 'No verified artwork available',
       retrievedAtIso: now,
       expiresAtIso: new Date(Date.now() + 1000 * 60 * 60).toISOString(),
       isFallback: true,

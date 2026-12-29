@@ -1,5 +1,6 @@
 import { Check, Music, Play, Shuffle, UserPlus } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
+import { deriveInitials } from '../../utils/format';
 import { AlbumCard, ArtistCard } from '../../components/music/MediaCard';
 import { TrackRow } from '../../components/music/TrackRow';
 import { ArtworkImage } from '../../components/ui/ArtworkImage';
@@ -63,7 +64,13 @@ export function ArtistDetailPage() {
         }}
       >
         <div aria-hidden="true" style={{ position: 'absolute', inset: 0 }}>
-          <ArtworkImage src={artist.imageUrl} alt="" eager style={{ width: '100%', height: '100%' }} />
+          <ArtworkImage
+            src={artist.imageUrl}
+            alt=""
+            eager
+            initials={deriveInitials(artist.name)}
+            style={{ width: '100%', height: '100%' }}
+          />
           <div
             style={{
               position: 'absolute',
@@ -78,12 +85,19 @@ export function ArtistDetailPage() {
           <h1 style={{ fontSize: 'clamp(30px, 6vw, 48px)', fontWeight: 800, letterSpacing: '-0.03em', color: '#ffffff', lineHeight: 1.05 }}>
             {artist.name}
           </h1>
-          <div style={{ fontSize: 13, color: 'var(--v-text-secondary)' }}>
-            {artist.origin} Artist • {artist.monthlyListenersLabel}
-            {artist.country ? ` • ${artist.country}` : ''}
-          </div>
+          {(artist.origin || artist.monthlyListenersLabel || artist.country) && (
+            <div style={{ fontSize: 13, color: 'var(--v-text-secondary)' }}>
+              {[
+                artist.origin ? `${artist.origin} Artist` : '',
+                artist.monthlyListenersLabel || '',
+                artist.country || '',
+              ]
+                .filter(Boolean)
+                .join(' • ')}
+            </div>
+          )}
           <p style={{ fontSize: 13, color: 'var(--v-text-secondary)', lineHeight: 1.45, maxWidth: 640 }}>
-            {artist.bio}
+            {artist.bio?.trim() ? artist.bio : 'Verified artist biography is unavailable.'}
           </p>
 
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: 4 }}>
@@ -132,7 +146,7 @@ export function ArtistDetailPage() {
 
       {popularTracks.length > 0 && (
         <section>
-          <h2 className="sp-section-head__title" style={{ fontSize: 18, marginBottom: 10 }}>Popular</h2>
+          <h2 className="sp-section-head__title" style={{ fontSize: 18, marginBottom: 10 }}>Tracks</h2>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
             {popularTracks.map((t, i) => (
               <TrackRow key={t.id} track={t} index={i} queueIds={popularTracks.map((x) => x.id)} />
